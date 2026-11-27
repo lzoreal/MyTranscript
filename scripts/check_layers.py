@@ -16,7 +16,6 @@ KERNEL = PARTS[0]
 
 IMPORT_RE = re.compile(r"(?:from\s+|import\s+)['\"]([^'\"]+)['\"]")
 
-# kernel 里不允许出现的运行时依赖（纯函数层不读 DOM / 全局状态 / 不做网络）
 FORBIDDEN = [
     r"\bstate\b", r"\bapp\b", r"\bprefs\b", r"\bdocument\b", r"\bwindow\b",
     r"\baudio\b", r"\bfetch\(", r"\bXHR\b", r"$\(", r"\bshowToast\b", r"\bLIVE_HOST\b",

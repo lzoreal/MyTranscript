@@ -1,10 +1,10 @@
-// 学英语的数据引擎：设置、缓存、生词本、词状态与 SRS 复习节奏都由插件持有。
-// 宿主只保留渲染与播放控制；没有本引擎时宿主仍用本地回退（网页版/旧安装）。
+
+
 const STUDY_ENGINE_SETTINGS_KEY = 'myt-study';
 const STUDY_ENGINE_CACHE_KEY = 'myt-study-cache';
 const STUDY_ENGINE_VOCAB_KEY = 'myt-study-vocab';
 const STUDY_ENGINE_STATUS_KEY = 'myt-study-status';
-// AI 服务商的地址/模型只在这里维护一份；运行时和渲染层都通过 engine.providers 读。
+
 const STUDY_PROVIDERS = {
   openai: { name: 'OpenAI', endpoint: 'https://api.openai.com/v1', model: 'gpt-4o-mini', hint: 'OpenAI 官方或任意 OpenAI 兼容接口', modelHint: '建议用支持中文的通用模型，如 gpt-4o-mini', keyHint: 'sk-...' },
   claude: { name: 'Claude', endpoint: 'https://api.anthropic.com/v1/messages', model: 'claude-3-5-sonnet-latest', hint: 'Anthropic Messages API，Key 以 sk-ant- 开头', modelHint: '如 claude-3-5-sonnet-latest，可手动换成当前可用模型', keyHint: 'sk-ant-...' },

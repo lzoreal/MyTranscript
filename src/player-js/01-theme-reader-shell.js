@@ -37,8 +37,7 @@ const closeThemePop = lazyFn('10-desktop-bridge-tail', 'closeThemePop');
 const openModal = lazyFn('10-desktop-bridge-tail', 'openModal');
 const PluginHost = layerObject('04-local-audio-plugin-host', 'PluginHost');
 const app = layerObject('05-transport-transcript-nav', 'app');
-/* layer: view —— 主题、阅读器、导入、壁纸；module 入口与 kernel 解构
-   本片只做该层的事，跨层调用走 kernel / host() / setState。 */
+
 
 const overlayTriggers = { drawer: null, details: null, typeSheet: null, dockSheet: null };
 function rememberOverlayTrigger(key, overlay) {
@@ -56,8 +55,7 @@ function setDrawerBackgroundInert(on) {
     if (element) element.inert = on;
   });
 }
-/* 主题的一切（应用、卡片、编辑器、随包主题种子、初始恢复）都在 13-theme；
-   这里只留同名转发，04 / 07 / 08 / 10 的 lazyFn 调用零改动。 */
+
 const setTheme = lazyFn('13-theme', 'setTheme');
 const applyCustomTheme = lazyFn('13-theme', 'applyCustomTheme');
 const applyCustomThemePreset = lazyFn('13-theme', 'applyCustomThemePreset');
@@ -75,7 +73,7 @@ const sanitizeCustomHtml = lazyFn('13-theme', 'sanitizeCustomHtml');
 const customPreviewColor = lazyFn('13-theme', 'customPreviewColor');
 const customThemeActiveName = lazyFn('13-theme', 'customThemeActiveName');
 const newCustomPresetId = lazyFn('13-theme', 'newCustomPresetId');
-/* 导出字幕 / 分享当前句仍是本层的事：弹层与分享都走 10 / 06。 */
+
 $('exportSubBtn').onclick = () => {
   openModal('<div class="modal-head"><h3>导出字幕</h3><button class="mini-btn" data-close-modal>✕</button></div>' +
     '<div class="modal-note">导出当前单集的文字稿；双语会同时写入两种语言。</div>' +
@@ -96,8 +94,7 @@ const readerFields = [
   ['pending', 'rdPending', 'outPending', v => v + '%'],
 ];
 let reader = { ...READER_DEFAULTS };
-/* 大屏默认把版心放宽：用户没动过宽度（仍是默认 780）时，1700 宽下约 1100，
-   两侧不再空出近 500px；一旦用户自己拖过滑块，就完全按用户的值。 */
+
 function readerWidth() {
   const base = Number(reader.width) || READER_DEFAULTS.width;
   if (base !== READER_DEFAULTS.width || !window.innerWidth) return base;
@@ -181,8 +178,7 @@ const ensurePlayerPage = lazyFn('05-transport-transcript-nav', 'ensurePlayerPage
 $('typeBtn').onclick = e => {
   e.stopPropagation();
   if ($('typeSheet').classList.contains('on')) { closeTypeSheet(); return; }
-  /* .typesheet 在 `body:not(.player-open)` 时是 display:none：首页点它只会翻 class。
-     排版是字幕页上的东西，先切到这一集的播放页再开面板。 */
+  
   if (!ensurePlayerPage()) return;
   openTypeSheet();
 };
@@ -396,10 +392,10 @@ function resolveFinalAudioUrl(url) {
     }).catch(() => resolve(null)).finally(() => clearTimeout(timer));
   });
 }
-// 音频常包在 dts.podtrac.com / pdst.fm / tracking.swap.fm 的跳转链里；浏览器
-// 追踪防护或广告拦截会拦掉这些域名，而 /track/<id>/ 和 /redirect.mp3/ 之后就是
-// 直连 CDN 地址。直连省掉一次 TLS 握手和 302（实测首播快约 4 s）；广告由 CDN
-// 侧按会话插播，直连拿到的仍是同一条带广告的流。
+
+
+
+
 function directAudioUrl(url) {
   const s = String(url || '');
   const m = /\/track\/[^/?#]+\/([^/?#]+\/.*)$/.exec(s)
@@ -412,7 +408,7 @@ function directAudioUrl(url) {
 }
 function preferredAudioUrl(item) {
   if (item?.localPath && host() && typeof host().asset === 'function') return host().asset(item.localPath);
-  // 本集有离线副本就优先用本地文件（asset: 协议，断网也能播）
+  
   const off = (typeof app !== 'undefined' && app && app.offline) || null;
   const showSlug = (item && item.showKey) || (typeof state !== 'undefined' && state.show ? state.show.slug : '');
   const local = item && off && off.size ? off.get(offlineKeyOf(showSlug, item.id)) : null;
@@ -451,7 +447,7 @@ async function onAudioError() {
   const item = state.current;
   if (!item || audio.dataset.ep !== item.id) return;
   if (!item.url) {
-    // 本地导入的音频没有远程 URL；文件被移动/删除时原来会静默失败。
+    
     showToast(item.localPath ? '这个本地音频文件不见了，请重新导入或检查磁盘上的文件。' : '这一集没有可播放的音频地址。', 7000);
     return;
   }
@@ -533,10 +529,10 @@ function closeDetails(restore = true) {
   if (restore && hadFocus) restoreOverlayFocus('details');
 }
 function closeOverlays(restore = true) { closeDockSheet(restore); closeDrawer(restore); closeDetails(restore); }
-/* 打开剧集/笔记栏时，右侧的菜单、详情、抽屉先收掉，别让两层浮层叠在一起 */
+
 document.addEventListener('myt:reader-rail-open', () => { closeOverlays(false); closeTypeSheet(false); });
 function setImmersive(on) {
-  // 驾驶界面把正文整块藏掉，阅读沉浸又把底栏藏掉，两个叠起来就是一块空屏；进沉浸前先退回默认界面。
+  
   if (on && app.appearance === 'car') {
     app.appearance = 'default';
     try { localStorage.setItem('myt-appearance', 'default'); } catch (e) {}
@@ -546,10 +542,9 @@ function setImmersive(on) {
   setState('immersive', on);
   document.body.classList.toggle('immersive', on);
   syncRailBottom();
-  /* 底栏有位移过渡，立即量到的是过渡起点；等过渡完再对齐一次。 */
+  
   setTimeout(syncRailBottom, 380);
-  /* 先收起浮层再设 inert：closeDockSheet 会把 .dock / .reader 的 inert 还原成 false，
-     放在后面会把沉浸刚设上的 dock inert 又撤掉，键盘焦点仍能钻进隐藏底栏。 */
+  
   if (on) { closeOverlays(false); closeDockSheet(false); closeTypeSheet(false); }
   document.querySelector('.dock').toggleAttribute('inert', on);
   $('frameBtn').toggleAttribute('inert', !on);
@@ -560,15 +555,14 @@ function setImmersive(on) {
   const framePos = layerValue('05-transport-transcript-nav', 'framePos');
   if (on && framePos) placeFrame(framePos.x, framePos.y);
   setTimeout(() => {
-    /* 离开播放页时会顺带退出沉浸；这时播放器已不在前台，别再抓字幕句把别的页面滚走。
-       骨架里播放器是覆盖层，base 骨架没有 #page-player，只能看 body.player-open。 */
+    
     if (!document.body.classList.contains('player-open')) return;
     if (state.activeCue >= 0 && state.nodes[state.activeCue]) { stopScroll(); scrollCue(state.nodes[state.activeCue].el, true); }
     syncJumpPill();
   }, 340);
 }
 
-/* ---------- 全屏壁纸：封面模糊铺底，只留字幕、暂停、退出 ---------- */
+
 let wpLastKey = '';
 let wpWasFullscreen = false;
 let wpPrevIndex = -1;
@@ -589,7 +583,7 @@ function wallpaperText(cue) {
   return String(cue && cue.text || '').trim();
 }
 
-/* 当前句在壁纸里必须有词级时间点：每个词一个 span，播放时按 ASR 词时间上色。 */
+
 function wallpaperEnMarkup(cue) {
   if (!cue || !cue.hasWords || !Array.isArray(cue.words) || !cue.words.length) return esc(wallpaperText(cue));
   const parts = splitLabel(cue.text, cue.words);
@@ -630,8 +624,7 @@ function syncWallpaperPlay() {
   if (label) label.textContent = playing ? '暂停' : '播放';
 }
 
-/* 壁纸歌词样式：Folia 的歌词模式不是固定一张版式，字号 / 行数 / 对齐 / 背景都要能自己调。
-   偏好只存在本机，不写进主题包；进壁纸模式时直接套用。 */
+
 const WP_STYLE_KEY = 'myt-wallpaper-style';
 const WP_STYLE_DEFAULT = { size: 'm', lines: 7, align: 'left', shade: 'cover', title: 'on' };
 let wpStyle = (() => {
@@ -732,7 +725,7 @@ function wallpaperRefresh(animate = true) {
   const epId = String(ep && ep.id || '');
   if (epId !== wpEpId) { wpEpId = epId; wpCueIndex = 0; wpPrevIndex = -1; }
   let ci = state.activeCue;
-  // 停顿间隙 activeCue 会是 -1；壁纸要停留在上一句，不能跳回整集第一句。
+  
   if (ci < 0 || !cues[ci]) ci = cues.length ? Math.min(wpCueIndex, cues.length - 1) : -1;
   if (ci >= 0) wpCueIndex = ci;
   const cue = ci >= 0 ? cues[ci] : null;
@@ -752,13 +745,13 @@ function wallpaperRefresh(animate = true) {
   const titleEl = $('wpTitle');
   if (titleEl) titleEl.textContent = title;
 
-  /* 壁纸不是三行提词器：显示当前句前后共 7 句，当前句大字高亮，其余铺满屏幕。 */
+  
   const lines = $('wpLines');
   if (lines) {
     const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const prevCi = wpPrevIndex;
     const forward = prevCi < 0 || ci >= prevCi;
-    /* 旧字幕整体上移/下移淡出，新字幕从反方向滑入，形成连续滚动的阅读感。 */
+    
     if (animate && !reduced && prevCi >= 0 && prevCi !== ci && lines.childElementCount) {
       const ghost = lines.cloneNode(true);
       ghost.removeAttribute('id');
@@ -776,7 +769,7 @@ function wallpaperRefresh(animate = true) {
     }
 
     const total = cues.length;
-    let windowSize = 7;   // 默认七句；样式面板把它改成 3 / 5 / 7
+    let windowSize = 7;   
     windowSize = Number(wpStyle.lines) || windowSize;
     let start = 0;
     if (total > windowSize && ci >= 0) {
@@ -834,7 +827,7 @@ async function wallpaperFullscreen(on) {
       await win.setFullscreen(!!wpWasFullscreen);
       return;
     } catch (e) {
-      // 权限缺失时回退到浏览器全屏；壁纸版面本身仍然可用。
+      
     }
   }
   try {
@@ -905,7 +898,7 @@ function episodeNumber(title) {
   const m = text.match(/^(?:Episode\s*)?(\d{1,4})[.:\s-]/i) || text.match(/#(\d{1,4})\b/);
   return m ? Number(m[1]) : 0;
 }
-/* ---------- 章节：Podcast Index chapters JSON / Podlove simple chapters ---------- */
+
 function chapterJsonUrl(item) {
   const nodes = [...item.getElementsByTagName('*')];
   const node = nodes.find(n => n.tagName.toLowerCase() === 'podcast:chapters');
@@ -933,8 +926,7 @@ function podloveChapters(item) {
   return out.sort((a, b) => a.start - b.start);
 }
 
-/* ---------- Podcasting 2.0：嘉宾（podcast:person）与替代音源（podcast:alternateEnclosure）
-   这两块只做「读出来给界面用」，不参与选源播放：换源要动播放内核，留给后续。 */
+
 function cxChildNodes(item) {
   return [...item.childNodes].filter(n => n.nodeType === 1);
 }
@@ -975,7 +967,7 @@ function podcastAlternates(item) {
         type,
         title,
         bytes,
-        // 只要声明是视频或有 video/ 类型，就标成视频源，界面上单独分组。
+        
         video: /^video\//i.test(type) || /\.(mp4|m4v|webm|mov|mkv)(?:$|\?)/i.test(uri),
       });
     });
@@ -1021,8 +1013,8 @@ function parseFeed(xml) {  const doc = new DOMParser().parseFromString(xml, 'tex
   episodes.forEach((e, i) => { e.num = episodeNumber(e.title) || (episodes.length - i); });
   return { title: channelTitle, artwork: channelImg, description: channelDesc, episodes };
 }
-// 词级 JSON 导出（segments[].startTime/body）里是 ASR 原生词时间；timings sidecar
-// 是压缩时间轴修正后的产物，才需要播放器的修补启发式。
+
+
 function nativeWordDoc(sc) {
   return !!sc && Array.isArray(sc.segments) &&
     sc.segments.some(s => s && ('startTime' in s || 'body' in s));
@@ -1046,7 +1038,7 @@ function deriveTimingsUrl(url) {
   return base + 'timings/' + encodeURIComponent(stem) + '.json';
 }
 const getText = url => fetch(url).then(r => r.ok ? r.text() : null).catch(() => null);
-// 带超时的 JSON 读取：外壳清单与目录都不能无限等下去。
+
 function getJson(url, timeoutMs = 12000) {
   return fetchJsonTimed(url, timeoutMs).catch(() => {
     const mirror = transcriptMirror(url);
@@ -1064,7 +1056,7 @@ function fetchJsonTimed(url, timeoutMs) {
     })
     .finally(() => { if (timer) clearTimeout(timer); });
 }
-// GitHub raw 偶尔会回 503（Backend.max_conn），同一份 data 分支文件在 jsDelivr 上仍可读。
+
 function transcriptMirror(url) {
   try {
     const u = new URL(url);
@@ -1076,7 +1068,7 @@ function transcriptMirror(url) {
   return '';
 }
 
-// 英文 VTT 已不发布时，用词级 sidecar 的段文本当作 cue 源；实现在字幕插件内核里。
+
 function vttFromSidecar(sidecar) {
   const kernel = subtitleKernel();
   return kernel && typeof kernel.vttFromSidecar === 'function' ? kernel.vttFromSidecar(sidecar) : [];
@@ -1092,9 +1084,7 @@ function parseVttSmart(text) {
   return kernel && typeof kernel.parseVtt === 'function' ? kernel.parseVtt(text) : { primary: [], zh: [], hasLatin: false, hasCjk: false };
 }
 
-/* 字幕内核的适配（subtitleKernel / subtitleViewHost / merge / renderCues / renderCueWindow /
-   alignZhLines）已搬到 12-subtitle；这里只留同名转发。
-   下一刀可以把 cuesFromJson 一起并过去，01 就只剩主题/阅读器/导入/壁纸。 */
+
 function splitLabel(text, words) {
   const toks = text.trim().split(/\s+/), wt = words.map(w => w.t);
   if (!wt.length) return { label: '', words };
@@ -1116,8 +1106,8 @@ function updateTimeScale() {
   const duration = audio.duration;
   const real = state.audioSeconds;
   const ratio = duration > 0 ? real / duration : 1;
-  // 只修正 MP3 头部时长估算误差（约 0.2%）。相差超过 1% 通常说明
-  // 当前 enclosure 与转写时的音频内容不同（动态插播广告），整体缩放只会更糟。
+  
+  
   setState('timeScale', (Number.isFinite(duration) && duration > 0
       && Number.isFinite(real) && real > 0
       && Math.abs(real - duration) > 0.5
@@ -1135,23 +1125,21 @@ function seekTo(t) { if (!state.current) return; studyResetPlayback(); rawSeek(t
 
 function paint(force = false) {
   if (LIVE.on) { liveAdvance(); return; }
-  // 驾驶模式把正文整块隐藏了，滚动和逐词上色都没有显示意义，直接不干这活。
+  
   const carUi = document.body.classList.contains('car-mode');
-  /* 窗口不在前台（05 的 syncIdleDecor 挂的 decor-idle）：正文看不见，滚动与逐词上色
-     纯属白干——一份整集词级字幕的 class 变更+平滑滚动能占两成多单核。只保留时间/进度写入，
-     回前台时 focus 会 paint(true)，把高亮和滚动一次性追平。 */
+  
   const idleDecor = document.documentElement.classList.contains('decor-idle');
   if (!state.cues.length) { syncJumpPill(); return; }
   const clock = audio.currentTime || 0;
-  // 音频 metadata/seek 还没到位时，先按记住的进度定位文字稿，
-  // 否则首屏总从 00:00 起渲染，用户要等 8–10 秒才看到当前句。
+  
+  
   const raw = (clock < 1 && Number(state.resumeAt) > 1 &&
     state.resumeEp === (state.current && state.current.id)) ? Number(state.resumeAt) : clock;
-  // 浏览器按标称码率估算时长，seek 落点会超前，但播放时钟仍与音频 1:1；
-  // 所以补偿量由最后一次 seek 的 raw 目标决定，而不是持续缩放时钟。
+  
+  
   const t = raw + (state.timeScale - 1) * state.seekRaw;
   let ci = locateCue(t);
-  // 未开始播放时定位不到任何句，默认高亮第一句
+  
   if (ci < 0 && t < 0.001) ci = 0;
   if (ci >= 0 && !state.nodes[ci]) renderCueWindow(ci, true);
   if (ci !== state.activeCue) {
@@ -1160,7 +1148,7 @@ function paint(force = false) {
       if (old) {
         old.el.classList.remove('active');
         old.words.forEach(w => { w.classList.remove('active','past'); w.classList.add('pending'); });
-        old.lastIdx = -1;   // 回看时靠它触发重绘，否则会停在「整句 pending」
+        old.lastIdx = -1;   
       }
     }
     setState('activeCue', ci); setState('wordIdx', -1);
@@ -1175,7 +1163,7 @@ function paint(force = false) {
       const n = state.nodes[ci];
       if (!n) return;
       n.el.classList.add('active');
-      // 刚进入播放器时即使暂停也要把当前句带回视野；之后仍按用户滚动和播放状态跟随。
+      
       const follow = force || state.pendingFollow;
       setState('pendingFollow', false);
       if (!carUi && !idleDecor) scrollCue(n.el, follow);
@@ -1187,10 +1175,10 @@ function paint(force = false) {
   if (ci >= 0 && state.mode === 'word' && !carUi && !idleDecor) paintWords(ci, t);
   if (state.wallpaper && !idleDecor) wallpaperWordPaint(t);
   syncChapterNow(t);
-  // 拖动进度条时只显示预览（时间气泡 + 填充），播放头和高亮仍按真实时钟走，
-  // 这里不能把 seek/时间回写成播放位置，否则拖动会被每一帧 paint 抢回去。
+  
+  
   if (state.seekPreview == null) {
-    // 这三个写入是 paint 里最贵的（文本/属性/样式都会引起重排），值没变就不写。
+    
     const nowText = fmt(t);
     if (nowText !== state.lastNowText) { $('now').textContent = nowText; setState('lastNowText', nowText); }
     const durText = fmt(state.audioSeconds || audio.duration || 0);
@@ -1206,7 +1194,7 @@ function paint(force = false) {
       }
     }
   }
-  // syncJumpPill 每次都要读两次 getBoundingClientRect（强制同步布局），不必每帧都算。
+  
   if (!carUi && !idleDecor && (force || Date.now() - state.lastPillAt > 400)) { setState('lastPillAt', Date.now()); syncJumpPill(); }
 }
 
@@ -1222,8 +1210,7 @@ function syncJumpPill() {
   pill.toggleAttribute('inert', !show);
 }
 
-/* 字幕的每帧路径（定位 / 逐词上色 / 跟随滚动）已搬到 12-subtitle 层。
-   这里保留同名薄转发，调用方与导出面零改动；下一步把 renderCueWindow 与 07 的 trPrimeCues 也并进去。 */
+
 const stopScroll = lazyFn('12-subtitle', 'stopScroll');
 const scrollIntoBox = lazyFn('12-subtitle', 'scrollIntoBox');
 const canFollow = lazyFn('12-subtitle', 'canFollow');

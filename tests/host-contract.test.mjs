@@ -27,19 +27,19 @@ const base = {
   },
 };
 
-// 1. 合法清单会被归一化
+
 const valid = validateManifest(base);
 assert(valid.ok, '合法清单应通过：' + JSON.stringify(valid.errors));
 assert(valid.manifest.contributions.pages[0].id === 'home', '贡献点应保留 id');
 assert(valid.manifest.contributions.slots[0].slot === 'home.hero.after', '槽位应保留');
 
-// 2. v2 必须声明贡献点；旧插件可以显式放宽
+
 const missing = validateManifest({ ...base, contributions: undefined });
 assert(!missing.ok, '严格模式缺 contributions 必须拒绝');
 const legacy = validateManifest({ ...base, contributions: undefined, apiVersion: '2.0' }, { strict: false });
 assert(legacy.ok, '非严格模式应允许旧插件');
 
-// 2.1 现有官方插件清单：新契约严格模式会拒绝，旧清单适配器必须放行
+
 const studyManifest = JSON.parse(readFileSync(
   new URL('../apps/windows/builtin-plugins/study/plugin.json', import.meta.url),
   'utf8',
@@ -65,7 +65,7 @@ assert(studyLegacy.manifest.apiVersion === '2.0', '缺 apiVersion 应按 2.0 处
 assert(studyLegacy.manifest.requires.subtitles === '*', '数组依赖应归一化为 *');
 assert(studyLegacy.manifest.legacyRequires[0] === 'subtitles', '原依赖数组要保留给旧宿主');
 
-// 2.2 仓库里的六个官方包：严格清单、页面 id 不互斥、贡献键在 main.js 里落地
+
 const officialDirs = ['home', 'library', 'downloads', 'settings', 'subtitles', 'study'];
 const officialPages = new Set();
 for (const id of officialDirs) {
@@ -87,7 +87,7 @@ for (const id of officialDirs) {
   }
 }
 
-// 3. id、权限、路径、槽位、重复贡献都要拦住
+
 const badId = validateManifest({ ...base, id: '../home' });
 assert(!badId.ok && badId.errors.some(e => e.code === 'id_invalid'), '路径式 id 必须拒绝');
 const badPerm = validateManifest({ ...base, permissions: ['ui.dom', 'desktop'] });
@@ -102,7 +102,7 @@ const dup = validateManifest({
 });
 assert(!dup.ok && dup.errors.some(e => e.code === 'contribution_duplicate'), '同一类型重复 id 必须拒绝');
 
-// 4. API 版本：同主版本且次版本不高于宿主
+
 assert(apiCompatible('2.0') === true, '2.0 在 2.2 宿主上应兼容');
 assert(apiCompatible('2.1') === true, '2.1 应兼容');
 assert(apiCompatible('2.2') === true, '2.2 应兼容');
@@ -111,7 +111,7 @@ assert(apiCompatible('2.3') === false, '2.3 不应在 2.2 宿主上运行');
 assert(apiCompatible('3.0') === false, '3.x 必须拒绝');
 assert(apiCompatible('') === true, '空版本按旧插件兼容');
 
-// 5. semver 范围
+
 assert(satisfies('1.2.3', '^1.0.0'), '^1.0.0 应匹配 1.2.3');
 assert(!satisfies('2.0.0', '^1.0.0'), '^1.0.0 不应匹配 2.0.0');
 assert(satisfies('1.2.5', '~1.2.0'), '~1.2.0 应匹配 1.2.5');
@@ -119,7 +119,7 @@ assert(!satisfies('1.3.0', '~1.2.0'), '~1.2.0 不应匹配 1.3.0');
 assert(satisfies('1.9.0', '1.x'), '1.x 应匹配 1.9.0');
 assert(!satisfies('1.2.0', '>=1.3.0'), '>=1.3.0 不应匹配 1.2.0');
 
-// 6. 依赖图：顺序、版本不满足、成环、重复 id
+
 const dep = validatePluginSet([
   { ...base, id: 'study', requires: { subtitles: '^1.0.0' } },
   { ...base, id: 'subtitles', contributions: { pages: [{ id: 'subtitles' }] } },
@@ -142,7 +142,7 @@ assert(!cycle.ok && cycle.errors.some(e => e.code === 'requires_cycle'), '依赖
 const duplicate = validatePluginSet([base, { ...base }]);
 assert(!duplicate.ok && duplicate.errors.some(e => e.code === 'id_duplicate'), '重复 id 必须拒绝');
 
-// 7. 测试宿主：槽位排序、页面冲突、能力独占、provider 栈、停用回收
+
 const host = createTestHost();
 const home = host.add(base, {
   'page:home': { render: () => 'home' },
@@ -218,7 +218,7 @@ assert(host.providerOwner('catalog') === 'provider-a', '停用顶层 provider �
 host.stop('provider-a');
 assert(host.providerOwner('catalog') === '', '全部停用后应回默认实现');
 
-// 8. 单插件运行时抛错只影响自己，别的页面仍可用
+
 host.add({
   ...base,
   id: 'page-boom',
@@ -236,7 +236,7 @@ host.stop('home');
 assert(host.status('home').state === 'disabled', '停用后状态应为 disabled');
 assert(host.renderPage('home').ok === false, '停用后页面应被回收');
 
-// 9. 公共 API 快照：2.x 只增不破，这些表变了就要走 3.0
+
 assert(HOST_API_VERSION === '2.2', '宿主 API 版本快照变了：' + HOST_API_VERSION);
 assert(CONTRIBUTION_TYPES.length === 10, '贡献点类型数量变了：' + CONTRIBUTION_TYPES.join(','));
 assert(JSON.stringify(FIXED_SLOTS) === JSON.stringify([
@@ -245,12 +245,12 @@ assert(JSON.stringify(FIXED_SLOTS) === JSON.stringify([
   'library.toolbar', 'downloads.empty', 'search.results.after',
 ]), '固定槽位表变了：' + FIXED_SLOTS.join(','));
 assert(JSON.stringify(KNOWN_PERMISSIONS) === JSON.stringify([
-  // media 是 2.2 追加的本机媒体处理权限（探测 / 裁片段 / 只取音轨）；
-  // 加它能改这张表，但必须同时改这里的期望值，避免悄悄扩权。
+  
+  
   'ui.dom', 'net', 'player', 'storage', 'providers', 'subtitles', 'study', 'media', 'llm',
 ]), '已知权限表变了：' + KNOWN_PERMISSIONS.join(','));
 
-// 9.1 2.2 的按类型档案：每种贡献都有自己的上下文组与 payload 版本
+
 for (const type of CONTRIBUTION_TYPES) {
   assert(CONTEXT_PROFILES[type], '每种贡献都要有 2.2 档案：' + type);
   assert(SCOPED_API_FIELDS[type] !== undefined, '每种贡献都要声明 api 投影：' + type);
@@ -264,16 +264,16 @@ assert(contextKeysFor('slots', '2.1').length === 11, '2.1 插件走完整兼容�
 assert(contextKeysFor('searchSources', '2.1').length === 11, '2.1 搜索源同样保持完整上下文');
 assert(SCOPED_API_FIELDS.pages === null, '页面拿完整 api');
 assert(SCOPED_API_FIELDS.themes.length === 0, '主题不拿 api');
-// 槽位也要能存自己的东西（摘录卡片、广告开关、片段库都靠它），否则 api.storage 是 undefined。
+
 assert(SCOPED_API_FIELDS.slots.includes('storage'), '槽位必须拿到 storage');
 assert(SCOPED_API_FIELDS.slots.includes('media') && SCOPED_API_FIELDS.slots.includes('llm'),
   '槽位必须拿到 media 与 llm');
-// 「本集问答」这类槽位在未配置 AI 时要把用户送到设置页，投影里不能把 openSettings 过滤掉。
+
 assert(SCOPED_API_FIELDS.slots.includes('openSettings'), '槽位必须拿到 openSettings');
 assert(PAYLOAD_VERSIONS.searchResult === 1, '搜索结果独立版本号');
 assert(payloadKindFor('searchSources') === 'searchResult', '搜索源的 payload 类型是 searchResult');
 
-// 10. 槽位挂载：payload、order、异常隔离、停用回收
+
 const mountHost = createTestHost();
 mountHost.add({
   ...base, id: 'slot-a',
@@ -310,7 +310,7 @@ const afterStop = mountHost.mountSlot('home.hero.after');
 assert(afterStop.element.children.length === 1 && afterStop.element.children[0].pluginId === 'slot-b', '停用插件后只剩自己的槽位项');
 afterStop.dispose();
 
-// 11. 设置分区：按 pane 过滤、插件自己渲染、异常隔离
+
 const paneHost = createTestHost();
 paneHost.add({
   ...base, id: 'pane-a',
@@ -326,7 +326,7 @@ assert(pluginsPane.element.children[0].marker === 'pane', '设置分区内容应
 assert(paneHost.mountSettings('reader').element.children[0].marker === 'reader', '另一个 pane 应各自渲染');
 assert(paneHost.mountSettings('about').element.children.length === 0, '没人认领的 pane 应为空');
 
-// 12. 聚合贡献同名不冲突：同 id 由不同插件提供时必须并存，停用只摘自己
+
 const aggregateHost = createTestHost();
 const menuContribution = { contributions: { menus: [{ id: 'export' }] } };
 aggregateHost.add({ ...base, id: 'menu-a', ...menuContribution }, {
@@ -344,7 +344,7 @@ assert(aggregateHost.list('menus').length === 1 &&
   aggregateHost.list('menus')[0].pluginId === 'menu-a',
   '停用一个插件不能带走另一个插件的同名贡献');
 
-// 13. 2.2 示例插件：清单严格通过、声明与实现一一对应、测试宿主能装配
+
 const exampleManifest = JSON.parse(readFileSync(
   new URL('../examples/plugins/search-echo/plugin.json', import.meta.url), 'utf8'));
 const exampleSource = readFileSync(

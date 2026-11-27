@@ -1,7 +1,5 @@
 
-import { registerLayer } from './00-layers.js';/* layer: runtime —— 播放器共享上下文
-   这里只放“谁都需要、且必须先于功能模块初始化”的单例：DOM 句柄、audio、状态容器、
-   live 会话对象、宿主桥与偏好。功能模块通过 import 显式取用，不再依赖拼接顺序。 */
+import { registerLayer } from './00-layers.js';
 const $ = id => document.getElementById(id);
 const audio = (() => {
   const a = document.createElement('audio');
@@ -25,7 +23,7 @@ const state = { shows: [], show: null, feeds: new Map(), episodes: [], current: 
   chapters: [], chapterIdx: -1, chapterKey: '', chapterSeq: 0, seekPreview: null,
   lastNowText: '', lastAriaText: '', lastSeekBucket: -1, lastPillAt: 0 };
 
-// 状态写入的唯一入口：读仍是 state.x（只读），写一律 setState。
+
 function setState(key, value) { state[key] = value; return state; }
 
 const LIVE_RATE = 16000;

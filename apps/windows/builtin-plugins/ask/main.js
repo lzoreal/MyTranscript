@@ -1,14 +1,4 @@
-/* 本集问答：检索 + 让模型基于检索到的原话作答。
- *
- * 两段式，故意的：
- * 1) 先在已加载的文字稿里做本地检索（可解释的打分，不调模型），把最相关的 8 段原话
- *    连同 [mm:ss] 一起挑出来；
- * 2) 只把这 8 段喂给模型，要求「只用这些片段回答、每个结论标时间点、没有就说没有」。
- *
- * 这样回答里每个说法都能点回原话，模型编不出来的部分会直接说「这集里没提到」。
- * 不做全文塞进上下文：一集 40 分钟的文字稿几百 KB，既贵又容易让模型自由发挥。
- * 也保留纯检索入口——问题只是想找原话时，不该动模型、不该等。
- */
+
 
 const ASK_TOP = 8;
 const ASK_SYSTEM = [
@@ -171,9 +161,7 @@ function jumpTo(api, at) {
   api.toast('跳到 ' + fmtClock(at));
 }
 
-/* 检索打分保持可解释：整句命中原串最高，其次命中词数，再按覆盖率。
-   中文问句先去掉疑问词和口语壳，再按停用字切；命中范围同时覆盖英文原话与 zh 译文。
-   不做同义扩展、不做编辑距离——错配比漏配更伤信任。 */
+
 function hasCJK(text) {
   return /[\u4e00-\u9fff]/.test(String(text || ''));
 }
@@ -190,8 +178,8 @@ function queryTerms(query) {
     .replace(/(是谁|是什么|为什么|怎么样|怎么|哪些|哪个|多少|是否|有没有|吗|呢|啊|呀|吧|了)/g, '');
   const chunks = cleaned.split(/[的是在有和与及跟、]/).filter(t => t.length > 0);
   const terms = chunks.slice();
-  // 长短语再补 2–4 字滑窗，防止「芬兰总统」这类词只出现在句子中间、
-  // 而整句切分后变成「芬兰总统」以外的东西。
+  
+  
   chunks.forEach(chunk => {
     if (chunk.length >= 4) {
       for (let n = 2; n <= Math.min(4, chunk.length); n++) {
@@ -225,7 +213,7 @@ function search(cues, query) {
     .sort((a, b) => b.score - a.score || a.start - b.start);
 }
 
-/* 取前 N 段，并把每段的下一句带上：单句常常是半句话，只喂一句模型容易接错。 */
+
 function pickContext(cues, query, limit) {
   const hits = search(cues, query).slice(0, limit);
   return hits.map(hit => ({
@@ -241,7 +229,7 @@ function buildPrompt(question, hits) {
   return '<片段>\n' + body + '\n</片段>\n\n问题：' + question;
 }
 
-/* 回答里的 [m:ss] 变成可点的时间点；其余全部转义，避免模型输出把页面结构带坏。 */
+
 function renderAnswer(text) {
   const raw = escapeHtml(String(text || '').trim());
   const withCites = raw.replace(/\[(\d{1,2}:\d{2}(?::\d{2})?)\]/g,

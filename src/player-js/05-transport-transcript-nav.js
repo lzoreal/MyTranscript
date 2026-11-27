@@ -11,7 +11,7 @@ import { pause as transportPause, rate as transportRate, toggle as transportTogg
 
 import { layerValue, lazyFn, registerLayer } from './00-layers.js';
 const feedKey = lazyFn('06-catalog-feeds-search', 'feedKey');
-/* localStorage 的 JSON 读写已搬到 15-store；这里留同名转发，其它层的 lazyFn 调用零改动。 */
+
 const readJSON = lazyFn('15-store', 'readJSON');
 const writeJSON = lazyFn('15-store', 'writeJSON');
 
@@ -38,10 +38,9 @@ const playEpisode = lazyFn('10-desktop-bridge-tail', 'playEpisode');
 const playNextAuto = lazyFn('10-desktop-bridge-tail', 'playNextAuto');
 const savePrefs = lazyFn('10-desktop-bridge-tail', 'savePrefs');
 const setSleep = lazyFn('10-desktop-bridge-tail', 'setSleep');
-/* layer: view —— transport、进度、文字稿交互、章节、离线与模型管理
-   本片只做该层的事，跨层调用走 kernel / host() / setState。 */
 
-/* transport */
+
+
 $('play').onclick = () => {
   if (!state.current) { openDrawer(); return; }
   transportToggle();
@@ -84,14 +83,14 @@ audio.addEventListener('loadedmetadata', () => {
     app.pendingSeek = 0;
     app.pendingSeekEp = '';
   } else if (app.pendingSeekEp && app.pendingSeekEp !== audio.dataset.ep) {
-    // 目标集换了（比如上一集的跳转没来得及生效）：别把这个时间点带到下一集。
+    
     app.pendingSeek = 0;
     app.pendingSeekEp = '';
   }
   updateTimeScale(); paint(false);
 });
 audio.addEventListener('timeupdate', () => {
-  // 播放时有 8Hz 播放时钟负责重绘；timeupdate 只做写盘和规则，避免重复 paint。
+  
   if (!document.hidden && !playTick) paint();
   saveProgress(false); applySkipRules(); skipSilenceTick(audio.currentTime || 0);
 });
@@ -128,7 +127,7 @@ function applySkipRules() {
       return;
     }
   }
-  // 没有逐句标签的集沿用旧行为：AI 区间 + 文字稿关键词。
+  
   if (prefs.skipAds && Array.isArray(state.adRanges) && state.adRanges.length) {
     const index = state.adRanges.findIndex(range => now >= range.start && now < range.end - 0.3);
     if (index >= 0 && !state.adSkipped?.has(index)) {
@@ -157,8 +156,7 @@ function applySkipRules() {
 }
 $('back').onclick = () => seekBy(-15);
 $('forward').onclick = () => seekBy(30);
-/* ---- 底栏「⋯」工具面板：速度/高亮/实时/详情/列表/排版/沉浸/主题全部在这里，
-        任何时刻只允许一个二级面板打开（openDockSheet 负责关掉其它三个）。 ---- */
+
 const dockSheet = $('dockSheet'), dockToolsBtn = $('dockToolsBtn');
 function syncDockBadge() {
   const bits = [];
@@ -210,7 +208,7 @@ function closeDockSheet(restore = true) {
   dockToolsBtn.setAttribute('aria-expanded', 'false');
   if (restore && had && hadFocus) restoreOverlayFocus('dockSheet');
 }
-/* 打开剧集/笔记栏时，先收起底栏菜单；否则菜单会压住右侧笔记栏 */
+
 document.addEventListener('myt:reader-rail-open', () => closeDockSheet(false));
 dockToolsBtn.onclick = e => {
   e.stopPropagation();
@@ -250,7 +248,7 @@ if (rateSegEl) rateSegEl.addEventListener('click', e => {
   if (b) applyRate(b.dataset.rate);
 });
 
-/* ---- 进度条：拖动只预览（时间气泡跟着走），松手才 seek；双击回到当前句 ---- */
+
 const trackEl = $('track'), seekTip = $('seekTip');
 const seekDur = () => (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (state.audioSeconds || 0));
 function seekPreviewAt(pct) {
@@ -268,7 +266,7 @@ function seekPreviewAt(pct) {
 function endSeekPreview(commit) {
   const pct = state.seekPreview;
   setState('seekPreview', null);
-  // 预览期间是直接写 DOM 的，缓存必须作废，否则松手后的 paint 会以为「没变」而不落值。
+  
   setState('lastNowText', null); setState('lastAriaText', null); setState('lastSeekBucket', -1);
   seekTip.classList.remove('on');
   if (commit && pct != null && seekDur() > 0) {
@@ -290,17 +288,14 @@ trackEl.addEventListener('dblclick', e => {
   showToast('回到当前句 · ' + fmt(cue.speechStart + state.offset), 1800);
 });
 
-/* ---- 音量 / 静音（原来整个播放页没有音量入口，只有系统音量） ---- */
+
 function syncVolUI() {
   const muted = !!prefs.muted;
   const vol = Number.isFinite(prefs.volume) ? prefs.volume : 1;
   const pct = Math.round(vol * 100);
   const range = $('volRange');
   range.value = String(muted ? 0 : pct);
-  /* 液态玻璃那类主题用的是自绘轨道（静态渐变），光靠拇指位置看不出音量；
-     把百分比也写进变量：--vol-fill 是带单位的 0%–100%，主题直接拿它当填充长度
-     （0% 长度为 0，100% 正好铺满整条轨道）。--vol-p 是无单位比例，留给以后
-     需要按「(轨宽-拇指宽)×比例」算长度的主题，两者都由这里维护。 */
+  
   range.style.setProperty('--vol-fill', (muted ? 0 : pct) + '%');
   range.style.setProperty('--vol-p', String((muted ? 0 : pct) / 100));
   $('volOut').textContent = muted ? '静音' : pct + '%';
@@ -314,7 +309,7 @@ function applyVolume(persist = true) {
   syncVolUI();
   syncDockBadge();
 }
-/* ---- 实验性：本地/离线音频的 WebAudio 图（跳过静音、响度均衡） ---- */
+
 let webAudioGraph = null;
 function canAnalyseAudio() {
   try {
@@ -376,7 +371,7 @@ function skipSilenceTick(now) {
   let sum = 0;
   for (let i = 0; i < data.length; i++) { const v = (data[i] - 128) / 128; sum += v * v; }
   const rms = Math.sqrt(sum / data.length);
-  const quiet = rms < 0.008;   // 约 -42 dB
+  const quiet = rms < 0.008;   
   if (!quiet) { graph.quietSince = 0; return; }
   if (!graph.quietSince) graph.quietSince = now;
   if (now - graph.quietSince > 1.2 && now - graph.lastSkip > 2) {
@@ -397,16 +392,16 @@ $('volRange').addEventListener('input', e => {
   const v = Number(e.target.value) / 100;
   prefs.volume = v;
   prefs.muted = v === 0 ? prefs.muted : false;
-  // 拖动时每次 input 都同步写 localStorage 会拖慢手势，松手（change）再落盘。
+  
   applyVolume(false);
 });
 $('volRange').addEventListener('change', () => applyVolume());
 
-/* ---- 上一集 / 下一集（复用 stepEpisode，和迷你窗、媒体键同一套口径） ---- */
+
 $('prevEpBtn').onclick = () => stepEpisode(-1);
 $('nextEpBtn').onclick = () => stepEpisode(1);
 
-/* ---- 睡眠定时：面板里给常用档，剩余时间直接写回标签 ---- */
+
 function syncDockSleep() {
   const out = $('sleepOut');
   if (out) {
@@ -427,7 +422,7 @@ function syncDockSleep() {
     quickBtn.classList.toggle('on', on);
     quickBtn.setAttribute('aria-pressed', String(on));
   }
-  // 30′/60′ 也要能被认出来：按剩余时间倒推（误差 1 分钟），否则只有「结束/关」会高亮。
+  
   const remainMin = app.sleepUntil ? (app.sleepUntil - Date.now()) / 60000 : -1;
   const seg = $('sleepSeg');
   if (seg) [...seg.children].forEach(b => {
@@ -522,9 +517,7 @@ $('dockLangBtn').onclick = () => {
   applyReader();
   rebuildCues();
 };
-/* 底栏的「封面/标题」和「更多」里的阅读工具，有一半只在播放页成立：
-   .details / .drawer / .typesheet 都是 `body:not(.player-open)` 时整块 display:none。
-   在首页点它们只会翻一下 class、面板不出现，看着就是"按钮不生效"。统一先把镜头切到这一集的字幕页。 */
+
 function ensurePlayerPage() {
   if (document.body.classList.contains('player-open')) return true;
   const cur = state.current;
@@ -535,7 +528,7 @@ function ensurePlayerPage() {
   navigate('player', [cur.showKey, cur.id]);
   return true;
 }
-/* 已经在播放页上就别再跳：封面/标题在那个页面里仍然是「剧集信息」的入口。 */
+
 function openDockNowPlaying() {
   const wasPlayer = document.body.classList.contains('player-open');
   if (!ensurePlayerPage()) return;
@@ -551,7 +544,7 @@ $('detailsBtn').onclick = (e) => {
 };
 $('openDetailsText').onclick = openDockNowPlaying;
 $('cover').onclick = openDockNowPlaying;
-// dock 上的章节条是链接样式，点它开章节面板；它嵌在「点开单集信息」的标题块里，得拦冒泡。
+
 $('chapterChip')?.addEventListener('click', e => {
   e.stopPropagation();
   if (moduleOn('chapters')) toggleChapterSheet(true);
@@ -614,7 +607,7 @@ document.addEventListener('click', e => {
   const d = $('details');
   if (d.classList.contains('on') && !d.contains(e.target) && e.target !== $('detailsBtn') && e.target !== $('cover') && e.target !== $('openDetailsText')) closeDetails();
 });
-// 滚动事件一秒能来几十次，每次都量两个 rect 会强制同步布局；合并到一帧算一次。
+
 let pillRAF = 0;
 function queueJumpPill() {
   if (pillRAF) return;
@@ -635,7 +628,7 @@ function jumpCue(delta) {
   if (node) scrollCue(node.el, true);
 }
 
-/* ---------- 文字稿交互：本集内搜索 / 划句文字卡 ---------- */
+
 const findBar = $('findBar'), findInput = $('findInput'), findCount = $('findCount'), selTools = $('selTools');
 let findHits = [], findAt = -1, selCueIdx = -1, selText = '';
 
@@ -673,7 +666,7 @@ function runFind(query) {
     }
   });
   if (!findHits.length) { if (findCount) findCount.textContent = '0/0'; return; }
-  // 从当前播放位置往后找第一处，符合“接着往下找”的直觉
+  
   const from = state.activeCue >= 0 ? state.activeCue : 0;
   const start = findHits.findIndex(ci => ci >= from);
   showFindAt(start >= 0 ? start : 0, false);
@@ -702,7 +695,7 @@ function pickedCue() {
   const sel = getSelection();
   if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
   let text = sel.toString().replace(/\s+/g, ' ').trim();
-  // 拖选时容易把行首的时间戳一起选进来（"00:14You feel…"），去掉它再进卡片
+  
   text = text.replace(/^\d{1,2}:\d{2}(?::\d{2})?\s*/, '').trim();
   if (!text) return null;
   let node = sel.anchorNode;
@@ -728,7 +721,7 @@ function placeSelTools(rect) {
 function cardLink(slug, id) {
   const hash = '#/player/' + slug + '/' + id;
   const host = location.hostname || '';
-  // 桌面壳里 location 是 tauri.localhost，粘出去没用；一律换成发布站点
+  
   if (host === 'tauri.localhost' || host === 'localhost' || host === '127.0.0.1') {
     return 'https://lzoreal.github.io/MyTranscript/player.html' + hash;
   }
@@ -799,7 +792,7 @@ selTools.addEventListener('click', async e => {
 box.addEventListener('scroll', () => { if (selTools.classList.contains('on')) hideSelTools(); }, { passive: true });
 window.mytFindReset = () => { hideSelTools(); if (findBar.classList.contains('on')) closeFind(); };
 
-/* ================== 章节导航 ================== */
+
 async function fetchTextAny(url) {
   if (host() && typeof host().httpText === 'function') return host().httpText(url);
   const res = await fetch(url);
@@ -808,7 +801,7 @@ async function fetchTextAny(url) {
 }
 function loadChapters(ep) {
   const seq = ++state.chapterSeq;
-  setState('chapterKey', '');   // 换集后必须重写一次章节文字，不能沿用上一集的缓存键
+  setState('chapterKey', '');   
   setState('chapters', Array.isArray(ep && ep.chapters) ? ep.chapters.slice() : []);
   setState('chapterAdsSkipped', new Set());
   setState('chapterIdx', -2);
@@ -857,7 +850,7 @@ function syncChapterNow(t) {
     if (t + 0.4 >= state.chapters[i].start) idx = i;
   }
   const title = idx >= 0 ? state.chapters[idx].title : '';
-  // 这句话/这一章没变就不必每帧重写两个标签
+  
   const key = idx + '|' + title;
   if (key !== state.chapterKey) {
     setState('chapterKey', key);
@@ -891,7 +884,7 @@ function toggleChapterSheet(force) {
   if (on) renderChapters();
 }
 
-/* ================== 点词查义 ================== */
+
 const wordCache = new Map();
 const cleanWordCache = new Map();
 let wordCurrent = '', wordCurrentMeaning = '';
@@ -915,8 +908,8 @@ async function lookupWord(raw) {
   const word = cleanWord(raw);
   const panel = $('wordPanel');
   if (!word || !panel) return;
-  // 每次查词都领一个序号：先发的慢请求回来时，如果面板已经换成别的词，
-  // 就不能再把旧词条写进正文（否则标题是新词、释义是旧词）。
+  
+  
   const seq = ++wordSeq;
   wordCurrent = word;
   panel.classList.add('on');
@@ -957,7 +950,7 @@ async function lookupWord(raw) {
   if (window.__xai) window.__xai.attachWord(word, false);
 }
 
-/* ================== 播放列表 ================== */
+
 function savePlaylists() { writeJSON(PLAYLIST_KEY, app.playlists); }
 function findPlaylist(id) { return app.playlists.find(p => p.id === id) || null; }
 function defaultPlaylist() {
@@ -992,7 +985,7 @@ function playPlaylist(id) {
   if (!p.items.length) { showToast('这个播放列表是空的。', 5000); return; }
   const playable = p.items.filter(item => playTarget(item.key, item.ep).ok);
   if (!playable.length) { showToast('播放列表里的单集都已经失效了。', 7000); return; }
-  // 队列里已经有东西时别静默替换：用户可能刚攒了一队通勤要听的。
+  
   if (app.queue.length && !confirm('播放列表「' + p.name + '」会替换当前播放队列（' + app.queue.length + ' 集），继续？')) return;
   app.queue = playable.map(it => Object.assign({}, it, { at: Date.now() }));
   saveQueue();
@@ -1011,8 +1004,8 @@ function removePlaylist(id) {
   renderAfterStateChange();
 }
 function addToPlaylistDialog(showArg, epArg) {
-  // 列表卡片上的「＋ 列表」是给「这一集」用的，不能顺手把 state.current 改成它：
-  // state.current 是正在播放的那一集，标题、迷你窗、续播进度都靠它。
+  
+  
   const show = showArg || state.show;
   const ep = epArg || state.current;
   if (!show || !ep) { showToast('先打开一集再收藏。', 'warn'); return; }
@@ -1058,7 +1051,7 @@ function renderPlaylists() {
   });
 }
 
-/* ================== 离线下载 ================== */
+
 function offlineKeyOf(key, epId) {
   const clean = v => String(v || '').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80);
   return clean(key) + '-' + clean(epId);
@@ -1081,7 +1074,7 @@ async function saveOfflineTranscript(show, ep) {
       if (!mirror) throw firstErr;
       await host().offlineTranscriptSave(mirror, key);
     }
-    // 跳过标签跟文字稿一起下；没有这个文件不影响播放，只是「跳过」用不了。
+    
     if (typeof host().offlineSkipSave === 'function') {
       const skipUrl = skipUrlOf(url);
       if (skipUrl && skipUrl !== url) {
@@ -1093,13 +1086,13 @@ async function saveOfflineTranscript(show, ep) {
     app.transcriptDownloads.delete(key);
   }
 }
-// 下载过的整集优先读本机文字稿；文件被删或解析失败时再回落到远端。
+
 async function readTranscriptDoc(show, ep) {
   const transcript = ep && ep.transcript;
   if (!transcript || !transcript.url) return { doc: null, local: false };
   const key = offlineKeyFor(show, ep);
   const rec = app.offline ? app.offline.get(key) : null;
-  /* 下载后整集转写的本地稿没有远端 URL，只能按音频旁边的 .transcript.json 读。 */
+  
   if (transcript.local) {
     const path = ep.localPath || rec?.path || '';
     const core = tauriHost()?.core;
@@ -1128,7 +1121,7 @@ async function refreshOffline() {
   renderDownloads();
 }
 
-/* ---- 实时识别模型管理（桌面壳）---- */
+
 function fmtBytes(bytes) {
   const n = Number(bytes) || 0;
   if (n >= 1024 * 1024 * 1024) return (n / 1024 / 1024 / 1024).toFixed(1) + ' GB';
@@ -1178,7 +1171,7 @@ function renderAsrModels() {
     return;
   }
   let active = prefs.asrModel || ASR_MODEL_DEFAULT;
-  // 目录被手工删掉时选择会指空，回落到默认模型，别让 prepare 拿着未知 id 去下载。
+  
   if (!list.some(model => model.id === active)) {
     prefs.asrModel = ASR_MODEL_DEFAULT;
     savePrefs();
@@ -1343,14 +1336,14 @@ async function importAsrModel() {
     showToast('导入失败：' + ((e && e.message) || e), 9000);
   }
 }
-/* 下载接缝：插件可以接管整集落盘（比如换成自己的缓存/转码管线）。 */
+
 defineCoreProvider('downloads', { save: (show, ep, opts) => defaultDownloadEpisode(show, ep, opts) });
 function downloadEpisode(show, ep, opts) { return coreProvider('downloads').save(show, ep, opts); }
 async function defaultDownloadEpisode(show, ep, opts = {}) {
   if (!show || !ep) return;
   const quiet = !!opts.quiet;
-  // 视频集的整集下载会把完整 mp4 落盘（Talking Cars 那种一集 300–400 MB），
-  // 静默开始会把用户的磁盘和流量当成无成本。给一次明确确认，别做成「点一下就开始」。
+  
+  
   if (!quiet && ep.video) {
     const ok = confirm('这是视频单集，整集下载会保存完整视频文件（常见几百 MB）。\n' +
       '只想留音频？下载后在「下载管理」里点「只取音频轨」。\n\n继续下载？');
@@ -1390,8 +1383,8 @@ async function defaultDownloadEpisode(show, ep, opts = {}) {
         transcriptErr = (err && err.message) ? err.message : String(err);
       }
     } else if (!quiet && !hasTranscript) {
-      // 没有现成文字稿的整集：下载完再问一次要不要本机转写。
-      // 不在订阅时静默排队——转写吃 CPU、也可能花几十分钟，必须让用户当场决定。
+      
+      
       const modelName = asrModelName(localAsrModelId());
       const want = confirm('音频已下载到本机。\n\n这一集没有现成文字稿，要用本机模型「' + modelName +
         '」整集转写吗？\n\n转写只在本机跑，不联网；完成后打开这一集就能逐词跟读。耗时大致是音频时长的 0.5–1 倍。\n\n选「取消」就只保留音频，之后仍可在这一集里随时预转写。');
@@ -1420,8 +1413,7 @@ async function defaultDownloadEpisode(show, ep, opts = {}) {
     renderDownloads();
   }
 }
-/* 下载后的整集转写：走下载管理那条统一队列（Rust 的 localasr 单槽，不能并发开两集），
-   完成后把离线记录标成 localTranscript，选集时直接走本地稿。 */
+
 async function transcribeDownloadedEpisode(show, ep, audioPath, key) {
   if (!tauriHost() || !tauriHost().core || typeof tauriHost().core.invoke !== 'function') {
     showToast('整集转写只在桌面版可用。', 'warn');
@@ -1460,8 +1452,8 @@ async function removeOffline(key) {
 function offlineEntries() {
   return [...(app.offline ? app.offline.values() : [])];
 }
-// 离线键是「show slug + '-' + episode id」，两边自己都带连字符（UUID 更是四段），
-// 不能用贪婪正则切；按已知 show slug 逐段试，剩下的整段当 episode id 去匹配。
+
+
 function resolveOfflineRef(key) {
   const s = String(key || '');
   for (let i = s.indexOf('-'); i > 0; i = s.indexOf('-', i + 1)) {
@@ -1476,14 +1468,14 @@ function offlineLabel(key) {
   const ref = resolveOfflineRef(key);
   if (ref) return (ref.show.name || ref.show.slug) + ' · ' + (ref.ep.title || ref.ep.id);
   const s = String(key || '');
-  // 单集列表还没加载时也至少把节目名分出来，不要把整串内部键直接丢给用户看。
+  
   for (let i = s.indexOf('-'); i > 0; i = s.indexOf('-', i + 1)) {
     const show = showByKey(s.slice(0, i));
     if (show) return (show.name || show.slug) + ' · 单集 ' + s.slice(i + 1).slice(0, 8);
   }
   return s;
 }
-/* 下载时把节目/单集标题记一笔：离线文件只存内部键，节目列表没加载时也能分类、显示标题。 */
+
 function downloadMetaStore() {
   const raw = readJSON(DL_META_KEY, {});
   return raw && typeof raw === 'object' ? raw : {};
@@ -1499,7 +1491,7 @@ function rememberDownloadMeta(key, show, ep) {
     epId: ep?.id || '',
     at: Date.now(),
   };
-  // 只留最近 500 条，避免长期使用后 localStorage 无限膨胀。
+  
   const keys = Object.keys(store);
   if (keys.length > 500) {
     keys.sort((a, b) => (Number(store[a]?.at) || 0) - (Number(store[b]?.at) || 0));
@@ -1534,8 +1526,7 @@ function downloadInfo(rec) {
 }
 function activeDownloadsHTML(query) {
   const q = String(query || '').trim().toLowerCase();
-  /* 活动行只管「下载中」：转写阶段的进度已经画在它自己那一行（带行内停止），
-     两处读同一个 downloadProgress 条目，以前同一集会同时出现两条一样的百分比。 */
+  
   const active = [...(app.downloadProgress ? app.downloadProgress.values() : [])].filter(p => p.phase !== 'asr');
   const errors = [...(app.downloadErrors ? app.downloadErrors.entries() : [])];
   const visible = (key) => {
@@ -1576,7 +1567,7 @@ function transcribePct(key) {
 function transcribeQueued(key) {
   return app.transcribeQueue.some(item => item.key === key);
 }
-/* 剩余时间：拿「已跑多久 / 已跑百分比」外推。刚开始 2% 以内不外推，误差太大。 */
+
 function transcribeEta(key) {
   const job = app.transcribeJob;
   if (!job || job.key !== key || !job.startedAt) return '';
@@ -1591,7 +1582,7 @@ function transcribeEta(key) {
 function localTranscribeUsable(rec) {
   return !!(rec && rec.path && subtitlePluginOn() && localAsrAvailable());
 }
-/* 下载管理与离线列表共用同一套行内状态：进度条、失败原因、转写/排队按钮。 */
+
 function transcribeRowBits(rec) {
   const pct = transcribePct(rec.key);
   const queued = transcribeQueued(rec.key);
@@ -1610,8 +1601,7 @@ function transcribeRowBits(rec) {
   }
   return { bar, errLine, btn, canLocal };
 }
-/* 已下载但没文字稿的单集：本机模型整集转写。Rust 侧 localasr 是单槽任务，
-   一次只能跑一集，所以这里只排一条队列、串行喂它；下载时那次「要转写吗」也走同一条队列。 */
+
 function enqueueTranscribe(key, path, resolve) {
   const item = { key, path, resolve: resolve || null, attempt: 0 };
   app.transcribeErrors.delete(key);
@@ -1643,7 +1633,7 @@ function transcribeMissingOffline() {
   renderOfflineList();
 }
 let transcribeCancelled = false;
-/* 转写进度每 1.1 秒刷一次：只刷新当前看得见的那份列表，别让隐藏页跟着重排。 */
+
 function renderTranscribeLists() {
   renderDownloads();
   const listening = $('page-listening');
@@ -1659,7 +1649,7 @@ function stopTranscribeAll() {
   renderDownloads();
   renderOfflineList();
 }
-/* 行内停止只管这一集：正在跑的那条通知壳取消，还没轮到的直接从队列里摘掉。 */
+
 function stopTranscribeKey(key) {
   let removed = false;
   for (let i = app.transcribeQueue.length - 1; i >= 0; i -= 1) {
@@ -1682,7 +1672,7 @@ function stopTranscribeKey(key) {
   renderOfflineList();
 }
 let transcribePumping = false;
-/* 队列串行跑；失败自动重试最多 3 次（模型没下载、桌面壳不可用这类不可恢复的错误不重试）。 */
+
 async function pumpTranscribe() {
   if (transcribePumping || app.transcribeJob) return;
   transcribePumping = true;
@@ -1763,7 +1753,7 @@ async function runTranscribeItem(item) {
       let st;
       try { st = await tauriHost().core.invoke('local_transcribe_status', {}); } catch (e) { return; }
       if (st.running) {
-        // 别的任务占了槽位（例如播放页预转写）就别把它的进度算到这一集头上
+        
         if (st.path && String(st.path) !== String(path)) return;
         app.downloadProgress.set(key, { key, phase: 'asr', pct: Math.max(0, Math.min(99, Math.round(Number(st.pct) || 0))), got: 0, total: 0, at: Date.now() });
         renderTranscribeLists();
@@ -1790,8 +1780,7 @@ function downloadsBatchHTML(entries) {
   const retry = app.transcribeRetry;
   const stats = app.transcribeStats || { done: 0, total: 0 };
   const errors = [...app.transcribeErrors.values()].length;
-  /* 单集转写只画在它自己那一行（带行内停止）；横幅只服务「一批」和「那一集不在当前列表里」。
-     以前横幅、活动行、单集行各自渲染一遍同一个 job，同一集在一页上出现三条一样的进度。 */
+  
   const jobShown = !!(job && entries.some(rec => rec.key === job.key));
   const batch = !!retry || queued > 0 || stats.total > 1 || (job && !jobShown);
   if (job && !batch) return '';
@@ -1854,9 +1843,7 @@ function downloadsHTML(entries, query) {
       '<div class="dl-rows">' + rows + '</div></div>';
   }).join('');
 }
-/* 下载队列的兜底心跳：壳推 myt://offline 的事件偶尔会丢（限流、窗口失焦、切页时监听器还没挂上），
-   只靠事件就会出现「下载完了但列表里没有，得刷新一下」。下载期间每次按键都重读一次目录，
-   800ms 一轮，队列空了再收尾一次，开销是一条 readdir。 */
+
 let dlTickTimer = 0;
 function startDownloadsTicker() {
   if (dlTickTimer) return;
@@ -1877,7 +1864,7 @@ function renderDownloads() {
   const groups = new Set(entries.map(rec => downloadInfo(rec).groupKey)).size;
   const active = app.downloadProgress ? app.downloadProgress.size : 0;
   const progress = app.downloadProgress ? [...app.downloadProgress.values()] : [];
-  const activeDl = progress.filter(p => p.phase !== 'asr').length;   // 转写不算下载
+  const activeDl = progress.filter(p => p.phase !== 'asr').length;   
   const activeAsr = progress.filter(p => p.phase === 'asr').length;
   const errors = app.downloadErrors ? app.downloadErrors.size : 0;
   const hint = $('downloadsHint');
@@ -1985,35 +1972,35 @@ document.addEventListener('keydown', e => {
     return;
   }
   if ($('modal').open) return;
-  // Ctrl/Cmd+F 与 / 打开本集内搜索（输入框里的按键不劫持）。
-  // 进度条/音量是 range input，点过之后焦点会留在上面；它们不算「正在打字」，
-  // 否则 Space、方向键、/ 会被这里的早退全部吞掉。
+  
+  
+  
   const typing = e.target.closest('input:not([type="range"]), select, textarea, [contenteditable="true"]');
   if (!typing && (e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
     e.preventDefault(); openFind(); return;
   }
   if (typing) return;
-  // 组件自己已经处理过这个键（单选组用方向键切项、滑杆用方向键调值）就别再触发全局快捷键，
-  // 否则方向键会同时「切下一项」和「跳下一句」，看起来像乱跳。
+  
+  
   if (e.defaultPrevented) return;
   const onRange = e.target.closest('input[type="range"]');
   if (onRange && (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'ArrowUp' || e.code === 'ArrowDown')) {
-    // 进度条保持「15s / 30s」的跳法，别退化成原生 range 的 0.1%（长节目里几乎没反应）；
-    // 音量条等其它滑杆交还原生，方向键按它们的 step 调。
+    
+    
     if (e.target.id === 'seek' && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
       e.preventDefault();
       seekBy(e.code === 'ArrowLeft' ? -15 : 30);
     }
     return;
   }
-  // 只有我们会接管的键才把焦点从底栏/面板按钮上抢回来：Enter、Tab 之类留给按钮自己，
-  // 否则键盘就没法激活面板里的按钮了。
+  
+  
   const shortcutKey = e.code === 'Space' || e.code === 'ArrowLeft' || e.code === 'ArrowRight'
     || e.code === 'ArrowUp' || e.code === 'ArrowDown'
     || ['/', 'j', 'J', 'k', 'K', '[', ']', 'm', 'M', 'n', 'N', 'p', 'P', 's', 'S'].includes(e.key);
   if (shortcutKey && e.target.closest('button, a, summary, [role="link"], [role="button"]')) {
-    // 焦点停在底栏/面板按钮上时（很多是点过一次就留下焦点），把键盘交回全局快捷键，
-    // 并先 blur 掉按钮，否则 Space 会在 keyup 时又触发一次按钮自己。
+    
+    
     if (!e.target.closest('.dock, .docksheet')) return;
     if (typeof e.target.blur === 'function') e.target.blur();
   }
@@ -2030,16 +2017,13 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'n' || e.key === 'N') { e.preventDefault(); stepEpisode(1); }
   else if (e.key === 'p' || e.key === 'P') { e.preventDefault(); stepEpisode(-1); }
 });
-/* S = 打开/收起 AI 学英语面板。原来只能点右下角「⋯ → AI 学英语」，
-   鼠标点不到或纯键盘场景就没入口；面板里已有 Tab/Enter/Escape 通道，补齐这个开关即可。 */
+
 function toggleStudySheet() {
-  if (typeof moduleOn === 'function' && !moduleOn('study')) return;  // 模块关掉就当快捷键不存在，不再提示
+  if (typeof moduleOn === 'function' && !moduleOn('study')) return;  
   if ($('studySheet')?.classList.contains('on')) { closeStudySheet(); return; }
   openStudySheet();
 }
-/* 播放时钟：只在播放时按 ~8Hz 刷新，暂停/窗口隐藏时彻底停表。
-   原来是无条件 60fps 的 requestAnimationFrame 常驻循环——即使暂停也在每秒唤醒 60 次，
-   而且每帧都要写时间标签、读两次 getBoundingClientRect（强制同步布局）。 */
+
 const PLAY_TICK_MS = 120;
 const IDLE_TICK_MS = 500;
 let playTick = 0, playTickMs = 0;
@@ -2059,9 +2043,7 @@ function startPlayTick(force = false) {
   }, ms);
 }
 function stopPlayTick() { if (playTick) { clearInterval(playTick); playTick = 0; playTickMs = 0; } }
-/* 装饰层降级（窗口不在前台时给 <html> 挂 .decor-idle）已搬到 13-theme：
-   判据、事件监听、类名都在那里，这里不再自己维护；消费方（01 的 paint() 与主题 CSS）不变。
-   原因见 docs/handover.md「十二、性能」。 */
+
 audio.addEventListener('play', () => { startPlayTick(); paint(true); });
 audio.addEventListener('pause', () => { stopPlayTick(); paint(true); });
 audio.addEventListener('ended', () => { stopPlayTick(); paint(true); });
@@ -2072,7 +2054,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('blur', () => { if (!audio.paused) startPlayTick(true); });
 window.addEventListener('focus', () => { if (!audio.paused && !document.hidden) { startPlayTick(true); paint(true); } });
 if (!audio.paused) startPlayTick();
-/* ===================== app shell ===================== */
+
 const SUBS_KEY = 'myt-subs', QUEUE_KEY = 'myt-queue', BOOKMARK_KEY = 'myt-bookmarks',
   NOTE_KEY = 'myt-notes', PREFS_KEY = 'myt-prefs', PLAYLIST_KEY = 'myt-playlists',
   AUTO_KEY = 'myt-auto', FAV_KEY = 'myt-favorites', PLAYED_KEY = 'myt-played',
@@ -2103,8 +2085,7 @@ const PAGE_NAMES = {
   episode: '单集详情', player: '播放器', inbox: '收件箱', queue: '播放队列', history: '收听历史',
   favorites: '收藏', bookmarks: '书签', notes: '笔记', listening: '收听模式', settings: '设置', stats: '统计与回顾', plugin: '插件',
 };
-/* 返回按钮的合法落点：只有这些「无参页面」能被裸跳回去。单集/播放器/插件都带参数，
-   回去了也复现不出原来那一屏，所以不进这张表——返回按钮只在这几个页面之间找来源。 */
+
 const BACK_PAGES = ['home', 'library', 'search', 'discover', 'local', 'downloads', 'inbox', 'queue', 'history',
   'stats', 'favorites', 'bookmarks', 'notes', 'listening', 'settings'];
 const SIDEBAR_TOP = ['home', 'library', 'local', 'downloads', 'discover', 'search'];
@@ -2114,8 +2095,7 @@ const SIDEBAR_META = {
   inbox: ['◫', '收件箱'], queue: ['☷', '播放队列'], history: ['◷', '收听历史'], stats: ['▥', '统计与回顾'],
   favorites: ['★', '收藏'], bookmarks: ['☆', '书签'], notes: ['▤', '笔记'], listening: ['♫', '收听模式'], settings: ['⚙', '设置'],
 };
-/* 内置色板：原型/编辑部/苹果播客/Spotify/报纸/影集/播控台。档案/墨绿/酒红/青瓷/雾白、午夜蓝/纸张已撤掉
-   （老存档由 13 的 REMOVED_THEME_FALLBACK 迁走），视觉主题另有随包的七套自定义主题卡，不占内置色板位。 */
+
 const THEME_NAMES = {
   prototype: '原型', ledger: '编辑部', apple: '苹果播客', spotify: 'Spotify',
   news: '报纸', plate: '影集', console: '播控台',
@@ -2254,8 +2234,7 @@ function syncIndexCount() {
     const el = $('idxCount'); if (el) el.textContent = String(count);
     const cov = $('idxCoverage');
     if (!cov) return;
-    /* 覆盖率只统计“已加载 feed 里带文字稿的集”，没加载过 feed 就诚实说算不了，
-       不要拿订阅节目数硬编一个百分比。 */
+    
     let total = 0;
     for (const show of (state.shows || [])) {
       if (!show.feed && !show.builtin) continue;
@@ -2367,9 +2346,7 @@ function episodesOf(show) {
   return catalogLatest(show).map(ep => ({ ...ep, showKey: show.slug }));
 }
 function readAllProgress() { return progressAll(); }
-/* 播放目标解析：所有“点了没反应”的入口先过这一层。
-   本地文件没有 feed，删掉后 showByKey 会返回空；站外节目退订或单集被 feed 移除也会留下孤儿记录。
-   注意站外节目在 feed 未加载前只能确认到“节目存在”，具体单集交给 loadShow(strict) 再校验。 */
+
 function playTarget(key, epId) {
   if (!key || !epId) return { ok: false, reason: 'no-id' };
   const show = showByKey(key);
@@ -2381,8 +2358,8 @@ function playTarget(key, epId) {
   const episodes = episodesOf(show);
   const ep = episodes.find(item => item.id === epId) || null;
   if (show.local && !ep) return { ok: false, reason: 'local-removed' };
-  // 只有完整 feed 已经在内存里时才敢判定“单集被删”；catalogLatest 只是最近一截，
-  // 拿它做存在性判断会把老单集误杀。
+  
+  
   if (!show.local) {
     const full = memoryFeed(show);
     if (full?.episodes?.length && !full.episodes.some(item => item.id === epId)) {
@@ -2451,7 +2428,7 @@ function purgeLocalReferences(ids) {
   if (counts.inbox) saveInbox();
   return counts;
 }
-/* ---------- 收藏 / 已听 / 收件箱 / 订阅自动化 ---------- */
+
 function saveFavorites() { writeJSON(FAV_KEY, [...app.favorites]); }
 function savePlayed() { writeJSON(PLAYED_KEY, app.played); }
 function saveInbox() { writeJSON(INBOX_KEY, app.inbox); }

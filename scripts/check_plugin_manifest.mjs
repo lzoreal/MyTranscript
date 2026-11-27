@@ -1,10 +1,4 @@
-/* 插件清单校验器：不启动宿主、不看插件脚本，只按公共契约检查 plugin.json。
-   用法：
-     node scripts/check_plugin_manifest.mjs <插件目录或 plugin.json> [...]
-     node scripts/check_plugin_manifest.mjs --set <目录...>     # 按一个插件集合校验依赖/顺序
-     node scripts/check_plugin_manifest.mjs --legacy <路径>     # 2.0 旧清单走兼容校验
-     node scripts/check_plugin_manifest.mjs --json <路径>       # 机器可读输出
-   退出码：0 全部通过；1 有错误；2 路径/JSON 读不出来。 */
+
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { validateManifest, validatePluginSet, HOST_API_VERSION } from '../src/player-js/host/contract.js';

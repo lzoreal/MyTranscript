@@ -1,11 +1,3 @@
-//! 全局实时字幕：WASAPI loopback → 16k mono → sherpa 流式识别 → 浮窗事件。
-//!
-//! 采集和识别都在这个工作线程里闭环，PCM 不进 WebView；
-//! 只把文本和状态 emit 出去（`myt://caption`）。
-//!
-//! 实测约束（见 docs/superpowers/specs/2026-11-19-windows-universal-captions-design.md）：
-//! - 识别线程数用 1；2 线程只会把 CPU 抬到 10 倍，滞后不变；
-//! - 每路流开头约 1.4 秒不会出字，UI 必须显示「正在听…」，不能假装听到了。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -16,7 +8,7 @@ use tauri::Emitter;
 use crate::asr;
 
 const SAMPLE_RATE: usize = 16000;
-const CHUNK: usize = 1600; // 100 ms
+const CHUNK: usize = 1600;
 const SILENT_RMS: f32 = 0.0005;
 
 pub struct Session {
@@ -100,14 +92,12 @@ fn run(
 
     emit(&app, "", true, false, true, None);
 
-    // 离线标点模型（可选）：模型目录由 MYT_PUNCT 指定，缺失时退回停顿断句。
     let punctuator = std::env::var("MYT_PUNCT")
         .ok()
         .and_then(|d| crate::punct::Punct::new(&d));
 
     while !stop.load(Ordering::Relaxed) {
         if let Err(e) = capture.pump(&mut pending) {
-            // 设备被拔掉、被独占抢占、目标进程退出：先尝试重开，失败才结束。
             match open() {
                 Ok(c) => {
                     device_id = c.device_id.clone();
@@ -131,8 +121,6 @@ fn run(
             }
         }
 
-        // 2 秒巡检一次默认设备；耳机↔扬声器切换后自动重建采集，不用重开字幕。
-        // 进程级捕获不跟默认设备走，跳过巡检。
         if pid.is_none() && last_device_check.elapsed() > Duration::from_secs(2) {
             last_device_check = Instant::now();
             if let Ok(current) = crate::wasapi::default_render_id() {
@@ -155,8 +143,6 @@ fn run(
             }
         }
 
-        // 静音判定：只看新进来的样本，2 秒没人声就认为没音频输入。
-        // loopback 在完全没声音时一个包都不产，所以还要用「多久没收到包」兜底。
         if !pending.is_empty() {
             last_packet = Instant::now();
             let mut sum = 0.0f64;
@@ -202,7 +188,6 @@ fn run(
             last_emit = Instant::now();
         }
 
-        // 没声音时不用喂识别器，省 CPU；有声音再继续。
         if silent && pending.len() < CHUNK {
             std::thread::sleep(Duration::from_millis(30));
         } else {
@@ -214,8 +199,6 @@ fn run(
     emit(&app, "", false, false, false, None);
 }
 
-/// 术语纠正：`错写 => 正写`，一行一条，大小写不敏感。
-/// 模型词表里没有的新词喂不进解码器（sherpa 会直接报错），所以改成识别后纠错。
 fn apply_terms(text: &str) -> String {
     use std::sync::{Mutex, OnceLock};
     use std::time::SystemTime;
@@ -312,7 +295,6 @@ fn case_word(word: &str, cap: bool, terms: &[(String, String)]) -> String {
     out
 }
 
-/// 全大写模型输出 → 句首大写、其余小写；术语表里的词保留规范写法。
 fn truecase_with_terms(text: &str, terms: &[(String, String)]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut word = String::new();
@@ -353,8 +335,6 @@ fn cap_first_alpha(s: &str) -> String {
     out
 }
 
-/// 流式模型不输出标点：用词级时间戳找词间长停顿，补句号。
-/// 只在停顿处断，不改词序，避免“猜”语义。
 fn punctuate(json: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let toks = v.get("tokens")?.as_array()?;
@@ -410,7 +390,6 @@ fn parse_text(json: &str) -> String {
         .to_string()
 }
 
-/// 只保留尾部；识别结果是累积的，长会议里不能无限长。
 fn tail_cap(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();

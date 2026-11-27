@@ -98,7 +98,6 @@ class EnvTests(unittest.TestCase):
         self.assertEqual([e["guid"] for e in got], ["g1"])
 
     def test_global_shard_keeps_every_shard_non_empty(self):
-        # 17 集待办 → 17 片各 1 集；按节目分别取模会出现 0 集和 2 集的分片。
         shows = [
             {"slug": "a", "feed_url": "ua", "text_source": "asr"},
             {"slug": "b", "feed_url": "ub", "text_source": "asr"},
@@ -126,8 +125,6 @@ class EnvTests(unittest.TestCase):
         self.assertEqual(len(got[0]["episodes"]), 1)
 
     def test_run_leaves_room_for_one_more_episode(self):
-        # 单集动辄 40 分钟且不可中断：剩 45 分钟时开新一集，这一块就会越过截止线，
-        # 分块提交跟着变稀。留一集余量后，45 分钟的块只干一集就收尾。
         seen = []
         times = iter([0.0, 0.0, 10 * 60.0, 10 * 60.0, 20 * 60.0])
         stats = runmod.run(
@@ -143,8 +140,6 @@ class EnvTests(unittest.TestCase):
         self.assertEqual(stats["done"], 1)
 
     def test_exit_code_3_when_only_skips_remain(self):
-        # 整片候选集都已 done 时，每块只剩 skipped；此时必须收工，
-        # 否则分块循环会把 330 分钟预算耗在空转上，白占 runner。
         self.assertEqual(runmod.final_code({"done": 0, "skipped": 30, "failed": 0}), 3)
 
     def test_exit_code_0_while_work_or_failures_happened(self):
@@ -177,8 +172,6 @@ class EnvTests(unittest.TestCase):
             self.assertEqual(os.environ["GEMINI_KEY_OFFSET"], "2")
 
     def test_publish_key_health_keeps_keys_dead_only_on_one_model(self):
-        # 额度按 (key, model) 计：某把 key 只在轮换表的一个模型上耗尽时，
-        # 别的模型还能用它，所以只有"每个模型都判死"的 key 才整体排除。
         with tempfile.TemporaryDirectory() as temp_dir:
             now = time.time()
             models = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
@@ -189,7 +182,6 @@ class EnvTests(unittest.TestCase):
                 runmod.pkeyhealth.record(
                     Path(temp_dir) / f"shard-{2 + index}.json", "k-all-dead",
                     "quota", model=model, now=now)
-            # 鉴权失败与模型无关：任何模型上都算死。
             runmod.pkeyhealth.record(
                 Path(temp_dir) / "shard-9.json", "k-auth-dead", "auth",
                 model=models[0], now=now)

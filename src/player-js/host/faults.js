@@ -1,9 +1,7 @@
-/* 插件调用的统一故障边界：同步异常、异步拒绝和超时都收敛到同一个结果，
-   诊断按插件累计，供设置页重试与复制。这里不依赖 DOM，可在 node 里直接测。 */
+
 export const DEFAULT_PLUGIN_TIMEOUT_MS = 10000;
 
-/* 取消不是失败：插件停用、切集或发起新搜索时，底层任务应该收到 AbortError，
-   宿主按这个 code 判定「是我叫停的」，不写诊断、也不弹错误。 */
+
 export function createAbortError(label) {
   const err = new Error(String(label || '插件调用') + '已取消');
   err.name = 'AbortError';
@@ -65,7 +63,7 @@ export function createPluginFaultBoundary(options = {}) {
       label: '插件 ' + pluginId + ' ' + scope,
       signal: runOptions.signal || null,
     }).catch(err => {
-      // 主动取消不记诊断，否则每次停用都会留下一条假故障。
+      
       if (isAbortError(err)) throw err;
       reportError(pluginId, scope, err);
       throw err;

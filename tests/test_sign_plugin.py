@@ -66,14 +66,12 @@ class SignPluginTests(unittest.TestCase):
         value = self.mod.digest(
             "demo", "1.0", self.mod.manifest_meta(manifest), self.mod.plugin_files(d, manifest)
         )
-        # 与 src/plugins.rs 里 digest_covers_content_and_version 用的向量一致
         self.assertEqual(
             value,
             "37b8348b68714e2d84a60d4e565a78be71be360efe50b1d1d3120eeff93d49f1",
         )
 
     def test_manifest_fields_fixture(self):
-        # 与 src/plugins.rs 的 digest_covers_manifest_fields 共用同一条向量
         d = self.plugin()
         manifest = {
             "id": "demo", "version": "1.0", "apiVersion": "2.0",

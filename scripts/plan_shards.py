@@ -18,7 +18,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pipeline_config as pconfig  # noqa: E402
 import pipeline_store as pstore  # noqa: E402
 
-# 账号级并发上限，矩阵再大也只会排队。
 MAX_SHARDS = 20
 
 

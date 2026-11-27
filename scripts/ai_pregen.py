@@ -39,7 +39,6 @@ MAX_VOCAB = 30
 MAX_HARD = 20
 
 
-# ---------------------------------------------------------------- 文本工具
 def clock_seconds(value) -> float | None:
     """把 'mm:ss' / 'hh:mm:ss' / 秒数 统一成秒。"""
     if value is None:
@@ -76,7 +75,6 @@ def slug_stem(transcript_url: str) -> str:
     return re.sub(r"\.json$", "", name, flags=re.I)
 
 
-# ---------------------------------------------------------------- 取数据
 def http_get_json(url: str, timeout: int = 120) -> dict:
     import urllib.request
 
@@ -125,7 +123,6 @@ def build_chunks(segments: list[dict], parts: int = CHUNKS) -> list[str]:
     return chunks
 
 
-# ---------------------------------------------------------------- 模型
 def build_ring():
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from gemini_keys import GeminiKeyRing, gemini_models, parse_gemini_keys
@@ -206,7 +203,6 @@ def call_model(ring, chunk: str, index: int, total: int, retries: int = 3) -> di
     raise RuntimeError(f"第 {index + 1} 块连续失败：{last_error}")
 
 
-# ---------------------------------------------------------------- 合并
 def merge_parts(parts: list[dict]) -> dict:
     summary, topics, ads, points, vocab, hard, questions = [], [], [], [], [], [], []
     seen_topic, seen_ad, seen_point, seen_vocab, seen_hard = set(), set(), set(), set(), set()
@@ -274,7 +270,6 @@ def merge_parts(parts: list[dict]) -> dict:
     }
 
 
-# ---------------------------------------------------------------- 主流程
 def show_episodes(catalog: dict, slug: str | None, source: str = "feed") -> list[tuple[str, dict]]:
     """枚举待处理单集：默认读 site/<slug>/feed.xml（含全部单集），读不到再退回 catalog.latest。"""
     out = []

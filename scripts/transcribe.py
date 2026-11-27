@@ -37,10 +37,8 @@ from faster_whisper import WhisperModel
 from google import genai
 from google.genai import types
 
-# https:// 代理（自签证书）要关校验；关掉的这条警告会按代理数量刷屏。
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-# -------------------- 配置 --------------------
 PODCAST_SLUG = os.getenv("PODCAST_SLUG", "podcast").strip()
 FEED_URL = os.getenv("FEED_URL", "").strip()
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base.en").strip()
@@ -64,7 +62,6 @@ from gemini_keys import (  # noqa: E402  （顺序轮换与错误分类的共享
     parse_gemini_keys,
 )
 
-# 日额度按 (key, model) 计：轮换表上每个模型都是一份额度，全部耗尽才算本轮没额度。
 GEMINI_MODELS = gemini_models()
 GEMINI_MODEL = GEMINI_MODEL or GEMINI_MODELS[0]
 
@@ -81,23 +78,17 @@ TRANSLATE_BATCH_SIZE = max(1, int(os.getenv("TRANSLATE_BATCH_SIZE", "150")))
 TRANSLATE_BATCH_MAX_CHARS = max(
     500, int(os.getenv("TRANSLATE_BATCH_MAX_CHARS", "16000"))
 )
-# 配额按"每天请求数"计：单次多装几条就少发几次请求。结构化输出只在批次不超过
-# 这个条数时附带 schema，键太多时 schema 本身占的输出也大，留一个上限兜底。
 TRANSLATE_SCHEMA_MAX_BLOCKS = max(
     0, int(os.getenv("TRANSLATE_SCHEMA_MAX_BLOCKS", "200"))
 )
 TRANSLATE_MAX_RETRIES = max(0, int(os.getenv("TRANSLATE_MAX_RETRIES", "3")))
-# 模型偶尔把英文原文当译文返回；这些句子要单独补译，轮数别设太大避免烧配额。
 TRANSLATE_RETRANSLATE_PASSES = max(0, int(os.getenv("TRANSLATE_RETRANSLATE_PASSES", "2")))
 TRANSLATE_BASE_DELAY = max(0.1, float(os.getenv("TRANSLATE_BASE_DELAY", "2")))
 TRANSLATE_BATCH_DELAY = max(0.0, float(os.getenv("TRANSLATE_BATCH_DELAY", "0.3")))
-# Gemini RPM 限速：15 RPM = 每次请求至少间隔 4 秒；所有请求（含重试）共享此限速器。
 GEMINI_RPM = max(1, int(os.getenv("GEMINI_RPM", "15")))
 GEMINI_REQUEST_INTERVAL = 60.0 / GEMINI_RPM
 GEMINI_RATE_LIMIT_LOCK = threading.Lock()
 GEMINI_LAST_REQUEST_AT = 0.0
-# 全部 key 都 429 时先等一会儿再重来：并发 job 之间撞的是每分钟配额，
-# 换 key 换不掉它，但等一分钟就恢复了。
 GEMINI_QUOTA_COOLDOWN = max(1.0, float(os.getenv("GEMINI_QUOTA_COOLDOWN", "90")))
 GEMINI_QUOTA_COOLDOWNS = max(0, int(os.getenv("GEMINI_QUOTA_COOLDOWNS", "2")))
 AUDIO_TIMEOUT = max(10, int(os.getenv("AUDIO_TIMEOUT", "60")))
@@ -121,7 +112,6 @@ PROXY_CACHE_FILE = ROOT_DIR / ".proxy_cache.json"
 PODCAST_DIR = SITE_DIR / PODCAST_SLUG
 TRANSCRIPT_DIR = PODCAST_DIR / "transcripts"
 TIMING_DIR = PODCAST_DIR / "timings"
-# 回填任务把 sidecar 当断点：同一集最多尝试这么多次就放弃
 BACKFILL_MAX_ATTEMPTS = 2
 PODCAST_NS = "https://podcastindex.org/namespace/1.0"
 USER_AGENT = "PodcastTranscriptBot/1.0 (+https://github.com/)"
@@ -129,7 +119,6 @@ PROXY_REGION_ENV = "PROXY_REGION"
 PROXY_JSON_MAX_PAGES = max(1, int(os.getenv("PROXY_JSON_MAX_PAGES", "5")))
 PROXY_HTML_MAX_PAGES = max(1, int(os.getenv("PROXY_HTML_MAX_PAGES", "6")))
 PROXY_HPROXY_LIMIT = max(1, int(os.getenv("PROXY_HPROXY_LIMIT", "240")))
-# databay 的国家页用全称 slug；表里没有的地区就不接这个来源。
 PROXY_REGION_SLUGS = {
     "au": "australia", "at": "austria", "cn": "china", "us": "united-states",
     "gb": "united-kingdom", "ca": "canada", "de": "germany", "fr": "france",
@@ -140,7 +129,6 @@ PROXY_REGION_SLUGS = {
     "vn": "vietnam", "ph": "philippines", "br": "brazil", "mx": "mexico",
     "ar": "argentina", "za": "south-africa", "tr": "turkey", "ae": "united-arab-emirates",
 }
-# 站点的 HTTPS 指"能 CONNECT"，代理端点本身通常是明文 HTTP，按 http 拨才连得上。
 PROXY_JSON_SCHEMES = {
     "HTTP": "http",
     "HTTPS": "http",
@@ -209,7 +197,6 @@ log = logging.getLogger("podcast-transcriber")
 log.addFilter(SecretScrubbingFilter(GEMINI_KEYS))
 
 
-# -------------------- 通用工具 / state --------------------
 def ensure_directories() -> None:
     TRANSCRIPT_DIR.mkdir(parents=True, exist_ok=True)
     SITE_DIR.mkdir(parents=True, exist_ok=True)
@@ -345,7 +332,6 @@ def sync_data_transcripts(records, *, data_dir, json_dir, slug) -> tuple[int, in
     return written, switched
 
 
-# -------------------- RSS --------------------
 def get_entry_audio_url(entry: Any) -> str:
     for enc in getattr(entry, "enclosures", []) or []:
         href = enc.get("href") or enc.get("url")
@@ -402,7 +388,6 @@ def get_feed_entries(feed_url: str) -> tuple[Any, list[Any]]:
     return parsed, list(parsed.entries)
 
 
-# -------------------- 代理列表 / 缓存 / GeoIP --------------------
 def check_socks_support() -> None:
     try:
         import socks  # noqa: F401
@@ -452,7 +437,6 @@ def load_proxy_cache(regions: list[str] | None = None) -> list[str]:
         log.info("使用代理缓存：%d 个", len(proxies))
         preferred = data.get("preferred")
         if preferred in proxies:
-            # 上一次成功的代理排最前：同一 job 的下一集几乎立刻命中，不用再赌一遍。
             proxies.remove(preferred)
             proxies.insert(0, preferred)
         return proxies
@@ -741,7 +725,6 @@ def get_china_proxies(regions: list[str] | None = None) -> list[str]:
         log.info("代理来源 %s：获取 %d 个", source_name, len(proxies))
         random.shuffle(proxies)
         (fallback if tier == "fallback" else primary).append(proxies)
-    # 主来源轮流取（每个 200 名额里各占一份），兜底来源只在前面不够时才补位。
     all_proxies = interleave_sources(primary)
     seen = set(all_proxies)
     for proxy in interleave_sources(fallback):
@@ -779,7 +762,6 @@ def get_proxy_geoip(proxy: str) -> dict[str, Any] | None:
         return None
 
 
-# -------------------- 音频校验 / 代理竞速下载 --------------------
 def validate_audio_file(path: Path) -> int:
     if not path.exists():
         raise RuntimeError("音频文件不存在")
@@ -1028,7 +1010,6 @@ def download_audio(url: str, output_path: Path) -> dict[str, Any]:
     }
 
 
-# -------------------- Whisper / 切句 --------------------
 def split_into_sentences(text: str) -> list[str]:
     text = clean_text(text)
     if not text:
@@ -1110,7 +1091,6 @@ def resegment_whisper_segments(
 
 _SENTENCE_END = re.compile(r"[.!?…:;][\"')\]]?$")
 CONTINUATION_START = ",;:、，"
-# 大写开头 + 虚词起头 + 几乎没有停顿：仍是同一句（whisper 常在窗口边界大写）。
 CONTINUATION_WORDS = frozenset({
     "and", "but", "so", "then", "because", "which", "that", "or", "to", "of",
     "in", "on", "at", "for", "with", "as", "if", "when", "while", "it", "he",
@@ -1196,7 +1176,6 @@ def split_long_cues(
 def _split_cue(cue, max_words: int, min_pause: float) -> list[dict[str, Any]]:
     text = str(cue.get("en") or "").strip()
     words = list(cue.get("words") or [])
-    # 词与文本对不上时无法安全切分，保持原样。
     if len(words) <= max_words or len(words) != len(text.split()):
         return [cue]
     pauses = [
@@ -1328,8 +1307,6 @@ def whisper_transcribe(audio_path: Path) -> tuple[list[dict[str, Any]], float]:
         cues = resegment_whisper_segments(raw)
         if not degenerate_cues(cues, duration):
             break
-        # 长音频开着上文上下文会退化成逐词输出（实测有整集 71% 是一词一句），
-        # 换一组解码参数重来一次，比把这集交出去更划算。
         log.warning(
             "转录输出碎片化（%d 条，中位 %.1f 词/句），关闭上文上下文重试",
             len(cues), median_words_per_cue(cues),
@@ -1373,7 +1350,6 @@ def degenerate_cues(cues, audio_seconds: float) -> bool:
     return median_words_per_cue(cues) < 2 and len(cues) > max(50, audio_seconds / 2)
 
 
-# -------------------- Gemini 翻译 --------------------
 def is_quota_error(exc: Exception) -> bool:
     text = f"{exc}".upper()
     code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
@@ -1505,13 +1481,11 @@ def wait_for_gemini_rate_limit() -> None:
 UNTRANSLATABLE = re.compile(
     r"^(?:https?://\S+|www\.\S+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
     r"|[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|io|co|fm|tv|us|uk|me|link|ly)(?:/\S*)?"
-    # 多段主机名（apple.co.hiddenbrain）末段不是常见 TLD，也要原样照抄。
     r"|[\w-]+(?:\.[\w-]+){2,}\.?)$",
     re.IGNORECASE,
 )
 
 
-# 逐字母拼读出来的名字/代码（E-S-L-C-A-V-A-…）：模型只能原样返回，翻译会死循环。
 SPELLED_OUT = re.compile(r"^[A-Za-z0-9]{1,2}(?:-[A-Za-z0-9]{1,2}){2,}\.?$")
 
 
@@ -1524,7 +1498,6 @@ def is_untranslatable(text: str) -> bool:
         return True
     if all(UNTRANSLATABLE.match(token) for token in tokens):
         return True
-    # 域名 + 少量普通词（品牌、联系方式）：模型只会原样返回，重试只会拖垮整批。
     links = [token for token in tokens if UNTRANSLATABLE.match(token)]
     return bool(links) and len(tokens) - len(links) <= 3
 
@@ -1550,8 +1523,6 @@ def needs_translation(cue: dict[str, Any]) -> bool:
     if is_untranslatable(en):
         return False
     if len(en.split()) == 1 and len(en) <= 24:
-        # 单词条（品牌、缩写、拼读、网址、编号）本来就没有中文可给；
-        # 继续要求"含中文"只会每轮白白重试——实测残留 900 多句全是这类。
         return False
     return bool(LATIN_TEXT.search(en)) and not has_chinese(zh)
 
@@ -1603,12 +1574,9 @@ def translate_blocks(
         except Exception as exc:
             last_error = exc
             if is_quota_error(exc) or is_auth_error(exc):
-                # 配额/鉴权错误不消耗退避重试次数：换 key 后立刻重试同一批。
                 quota = is_quota_error(exc)
                 kind = "配额耗尽" if quota else "key 无效"
                 before = ring.label()
-                # 先记下这次切换的原因，再判断是否还有 key：最后这把 key 的
-                # 失败原因才决定「配额用完」还是「key 全被拒」。
                 ring.switch_kinds.append("quota" if quota else "auth")
                 try:
                     failed_key = ring.current()
@@ -1635,7 +1603,6 @@ def translate_blocks(
                         time.sleep(GEMINI_QUOTA_COOLDOWN)
                         continue
                     raise QuotaExhausted(message) from exc
-                # 带上服务端原话：429 是"每分钟"还是"每天"的配额，只有 quotaId 说得清。
                 log.warning(
                     "Gemini key %s %s（%s），切到 %s",
                     before, kind, str(exc)[:600].replace("\n", " "), ring.label(),
@@ -1667,8 +1634,6 @@ def translate_blocks(
                     time.sleep(TRANSLATE_BATCH_DELAY)
                 translate_blocks(ring, pending[half:], translated)
                 return
-            # 单条始终翻不出来（拼读串、品牌名等）时保留原文，别让整批/整集失败；
-            # 这条会被 needs_translation 记为未翻译，后续补译再试。
             source_text = (pending[0][1].get("en") or "").strip()
             log.warning("单条字幕始终翻译失败，保留原文：%r", source_text[:120])
             translated[pending[0][0]] = source_text
@@ -1696,7 +1661,7 @@ def _record_key_failure(key: str, kind: str, model: str) -> None:
         shard = os.getenv("SHARD", "0") or "0"
         key_health.record(Path(directory) / f"shard-{shard}.json", key, kind,
                           model=model)
-    except Exception as exc:  # 健康度只是优化，不能打断翻译
+    except Exception as exc:
         log.debug("写入 key 健康度失败：%s", exc)
 
 
@@ -1937,7 +1902,6 @@ def is_valid_bilingual_vtt(path: Path) -> bool:
     return total > 0 and bilingual / total >= MIN_BILINGUAL_RATIO
 
 
-# -------------------- 回填分片与候选筛选 --------------------
 def shard_of(identity: str, shards: int) -> int:
     """把一集稳定地分到某个分片。
 
@@ -2008,9 +1972,6 @@ def build_backfill_candidates(entries, records) -> list[dict[str, Any]]:
         seen_paths.add(vtt_path)
         sidecar = sidecar_path_for(vtt_path)
         if not needs_backfill(vtt_path, sidecar):
-            # 达到重试上限的集会被安静地排除：日志必须点名（标题 + 次数），
-            # 否则「这集为什么一直没补上」永远查不到。只在 VTT 本身有效时
-            # 这样报，字幕无效的集不是被上限放弃的，原因不同。
             complete, attempts = sidecar_status(sidecar)
             if (
                 not complete
@@ -2056,7 +2017,6 @@ def process_backfill_item(item: dict[str, Any]) -> None:
         output_path=item["vtt_path"],
     )
     if (SITE_DIR / record["path"]) != item["vtt_path"]:
-        # 产出写到别处却报成功，比这一集失败更糟：抛错让 run_backfill 记 failed。
         raise RuntimeError(
             f"回填产出路径与预期不一致：{item['vtt_path']} → {record['path']}"
         )
@@ -2089,7 +2049,6 @@ def run_backfill(
             stats["quota"] = True
             break
         except GeminiAuthFailed:
-            # key 全被拒不是暂停：继续跑只会让每一集重下载重转一遍，直接冒泡。
             log.error(
                 "Gemini key 全部鉴权失败，分片 %d 立即中止：本轮完成 %d 集",
                 shard,
@@ -2119,7 +2078,6 @@ def run_backfill(
     return stats
 
 
-# -------------------- 增强 RSS / HTML --------------------
 def find_item_guid(item: etree._Element) -> str:
     guid = item.xpath("./*[local-name()='guid']")
     if guid and guid[0].text:
@@ -2179,8 +2137,6 @@ def add_transcript_tag(item: etree._Element, url: str) -> None:
             else:
                 item.remove(old)
             continue
-        # Remove stale project links (e.g. an episode was renamed); keep
-        # third-party transcript links untouched.
         if is_project_transcript_url(old_url):
             item.remove(old)
 
@@ -2245,17 +2201,13 @@ def make_enhanced_feed(feed_url: str, records: list[dict[str, str]]) -> Path:
     if root is None:
         raise RuntimeError("无法解析原始 RSS XML")
 
-    # 在添加 transcript 节点之前固定命名空间前缀，避免 lxml 自动生成 ns115 等前缀。
     root = ensure_podcast_namespace_prefix(root)
 
-    # 确保这是 RSS 2.0 文档且包含 channel。
     channels = root.xpath("/*[local-name()='rss']/*[local-name()='channel']")
     if not channels:
         raise RuntimeError("原始 XML 中找不到 RSS 2.0 channel 节点")
     channel = channels[0]
 
-    # 1. 为匹配到的每一集添加 Podcasting 2.0 双语字幕链接。先清掉本项目
-    # 旧链接，避免改标题/改文件名后同一集残留多个 transcript 标签。
     stale_removed = remove_project_transcript_tags(channel)
     if stale_removed:
         log.info("已清理旧字幕链接：%d 个", stale_removed)
@@ -2277,13 +2229,10 @@ def make_enhanced_feed(feed_url: str, records: list[dict[str, str]]) -> Path:
         add_transcript_tag(item, transcript_url)
         matched += 1
 
-    # 2. 计算公开地址。要求 BASE_URL 指向 GitHub Pages 项目根目录，
-    # 例如 https://lzoreal.github.io/MyTranscript，而不是仓库主页之外的地址。
     path = PODCAST_DIR / "feed.xml"
     path.parent.mkdir(parents=True, exist_ok=True)
     enhanced_url = make_public_url(path)
 
-    # 3. 将 Atom self 链接统一指向增强版 Feed。
     atom_ns = "http://www.w3.org/2005/Atom"
     self_links = root.xpath(
         "//*[local-name()='link' and namespace-uri()=$ns and @rel='self']",
@@ -2308,7 +2257,6 @@ def make_enhanced_feed(feed_url: str, records: list[dict[str, str]]) -> Path:
             },
         )
 
-    # 4. 如果官方 Feed 带有 iTunes new-feed-url，避免它将客户端引导回官方地址。
     itunes_ns = "http://www.itunes.com/dtds/podcast-1.0.dtd"
     new_feed_nodes = root.xpath(
         "//*[local-name()='new-feed-url' and namespace-uri()=$ns]",
@@ -2317,7 +2265,6 @@ def make_enhanced_feed(feed_url: str, records: list[dict[str, str]]) -> Path:
     for node in new_feed_nodes:
         node.text = enhanced_url
 
-    # 5. 原子写入，避免中断时留下不完整的 feed.xml。
     temp_path = path.with_name(path.name + ".tmp")
     try:
         etree.ElementTree(root).write(
@@ -2364,12 +2311,10 @@ def build_podcast_index(
 
 
 def rebuild_root_index() -> None:
-    # 根路径直接进入应用外壳；节目清单仍可从 podcasts.html 查看。
     page = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" type="image/svg+xml" href="favicon.svg"><meta http-equiv="refresh" content="0; url=player.html#/home"><title>MyTranscript</title></head><body><p><a href="player.html#/home">打开 MyTranscript</a></p></body></html>"""
     atomic_write_text(SITE_DIR / "index.html", page)
 
 
-# -------------------- 单集与旧 state 兼容 --------------------
 def get_existing_path(
     identity: str, processed: dict[str, Any], records: dict[str, dict[str, str]]
 ) -> Path | None:
@@ -2417,9 +2362,6 @@ def process_episode(
         relative_path = transcript_path.relative_to(SITE_DIR).as_posix()
         owner = (path_owner or {}).get(relative_path)
         if owner and owner != identity:
-            # Two episodes with the same title must not share one transcript.
-            # Existing files/state records keep working; only the collision gets a
-            # stable identity suffix.
             suffix = hashlib.sha1(identity.encode("utf-8")).hexdigest()[:8]
             filename = f"{safe_filename(title, 100)}_{suffix}"
             transcript_path = TRANSCRIPT_DIR / f"{filename}.vtt"
@@ -2447,7 +2389,6 @@ def process_episode(
     if suffix not in {".mp3", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".flac", ".mp4"}:
         suffix = ".audio"
     sidecar = sidecar_path_for(transcript_path)
-    # force 失败必须让旧 VTT 原样留下：先拍字节快照，异常时按快照恢复。
     previous_vtt = snapshot_file_bytes(transcript_path)
     try:
         with tempfile.TemporaryDirectory(prefix="podcast-audio-") as temp_dir:
@@ -2458,7 +2399,6 @@ def process_episode(
         if any(not c.get("en") or not c.get("zh") for c in cues):
             raise RuntimeError("字幕校验失败：存在空的英文或中文条目")
         write_bilingual_vtt(cues, transcript_path)
-        # sidecar 现在是回填断点，写失败必须显式失败，不能吞掉。
         write_word_timings(cues, sidecar, audio_seconds)
     except Exception as exc:
         try:
@@ -2469,9 +2409,6 @@ def process_episode(
         except Exception:
             log.exception("恢复旧字幕失败：%s", transcript_path)
         if isinstance(exc, (QuotaExhausted, GeminiAuthFailed)):
-            # 配额暂停/鉴权失败都不是这一集的失败：一次都不许记 attempts，否则
-            # 两轮之后 needs_backfill 就把这集永久踢出候选。区别在于配额是暂停
-            # （本轮退出 0），鉴权失败是配置故障（job 必须变红）。
             if isinstance(exc, GeminiAuthFailed):
                 log.error("Gemini key 全部鉴权失败，中止且不计失败：%s", transcript_path)
             else:
@@ -2480,12 +2417,10 @@ def process_episode(
         try:
             complete, previous_attempts = sidecar_status(sidecar)
             if complete:
-                # 已完成的 sidecar 是既有成果，失败的 force 尝试不得把它降级。
                 log.warning("逐词时间轴已完成，保留原记录：%s", sidecar)
             else:
                 write_sidecar_failure(sidecar, attempts=previous_attempts + 1)
         except Exception:
-            # 记账只是附带动作，出错也不能掩盖真正要抛出的异常。
             log.exception("记录失败尝试出错：%s", sidecar)
         raise
     record = {
@@ -2505,7 +2440,6 @@ def migrate_legacy_records(
     for record in podcast_state.get("transcripts", []) or []:
         if isinstance(record, dict) and record.get("identity"):
             records[record["identity"]] = record
-    # 旧版 state 只有 processed[guid].vtt_filename，没有 transcripts 数组。
     for identity, item in processed.items():
         if identity in records or not isinstance(item, dict):
             continue
@@ -2531,7 +2465,6 @@ def migrate_legacy_records(
     return records
 
 
-# -------------------- 主流程 --------------------
 def main() -> int:
     if not FEED_URL:
         log.error("缺少 FEED_URL 环境变量")
@@ -2564,7 +2497,6 @@ def main() -> int:
     records = migrate_legacy_records(ps, processed)
     backfill = backfill_env()
     if backfill is not None:
-        # 回填只补 sidecar：不写 state、不重建 feed/index，多个分片才能并行跑。
         backfill_candidates = build_backfill_candidates(entries, records)
         log.info(
             "回填模式：分片 %d/%d，预算 %.0f 分钟，候选 %d 集，模型 %s，key %d 把",
@@ -2598,7 +2530,6 @@ def main() -> int:
         for identity, record in records.items()
         if record.get("path")
     }
-    # 先筛一遍缓存命中，日志才能报出真实待转录数；记账仍留在主循环，保持 records 原有顺序。
     cached_paths: dict[str, Any] = {}
     to_transcribe = 0
     for entry, identity, _audio_url in candidates:
@@ -2678,7 +2609,6 @@ def main() -> int:
     ps["last_run"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     ps["feed_url"] = FEED_URL
     ps["feed_title"] = feed_title
-    # 兼容旧字段，不把已有计数清零；total_processed 以 processed 的历史条目数为下限。
     ps["total_processed"] = max(int(ps.get("total_processed", 0) or 0), len(processed))
     ps["updated_at"] = ps["last_run"]
     podcasts[PODCAST_SLUG] = ps

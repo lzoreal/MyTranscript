@@ -1,6 +1,4 @@
-/* 字幕插件：实时识别的生命周期入口。
-   低层取字节/解码/推理仍由宿主引擎提供（WebView 与 Rust 能力不能交给 blob 插件），
-   但“何时开、何时停、按钮与状态”由插件拥有；宿主只暴露 liveEngine 小接口。 */
+
 (function () {
   function createSubtitleLive(api) {
     const engine = api.subtitles && api.subtitles.liveEngine;
@@ -13,7 +11,7 @@
       return engine;
     }
 
-    /* enable() 返回 needReload 时，把“刷新后继续”的意图记在插件这边。 */
+    
     function markAutoReload() {
       try {
         if (engine && engine.status().mode === 'needReload') sessionStorage.setItem('myt-live-auto', '1');
@@ -32,8 +30,7 @@
       return s;
     }
 
-    /* 自动开实时识别也归插件：桌面壳 ?live=1、以及因跨域隔离刷新后的续开。
-       宿主只留引擎 enable/disable，不再自己决定何时开。 */
+    
     function autoStart() {
       let flag = '';
       try { flag = sessionStorage.getItem('myt-live-auto') || ''; } catch (e) {}

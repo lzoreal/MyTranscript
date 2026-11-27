@@ -1,13 +1,4 @@
-/* 随手摘录：把「听到这一句」变成一条能回跳的卡片。
- *
- * 设计取舍：
- * - 不做总结、不调 LLM。摘录的价值在「当时的语境 + 精确时间点」，生成摘要反而
- *   会把它变成另一份需要读的东西。观点/摘要交给 study 插件。
- * - 文本来自 api.cues()，所以本插件依赖 subtitles 插件；没有文字稿的单集只能
- *   记时间点，不写这条路径（免得用户以为坏了）。
- * - 音频片段是「顺手」：只有本机文件（localPath 存在）才裁，远程单集不替用户
- *   下载几百 MB。裁失败只丢片段，卡片照样留下。
- */
+
 
 const DST_KEY = 'cards';
 const DST_MAX = 500;
@@ -162,7 +153,7 @@ function capture(api) {
   cards.unshift(card);
   api.storage.set(DST_KEY, cards.slice(0, DST_MAX));
   api.toast('已收进摘录本 · 共 ' + Math.min(cards.length, DST_MAX) + ' 条');
-  // 本机单集顺手裁 6 秒上下文；远程单集跳过，不偷偷下载。
+  
   if (st.localPath && api.media && api.media.available()) {
     api.media.cut(st.localPath, Math.max(0, (t - 1) * 1000), (end + 1) * 1000).then(res => {
       if (!res || !res.path) return;

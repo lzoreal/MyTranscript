@@ -10,7 +10,6 @@ import json
 from pathlib import Path
 from urllib.parse import quote
 
-# 词级 JSON 存在独立的 data 分支：main 只留代码和站点，本地克隆不再拉 5 GB 数据。
 RAW_BASE = "https://raw.githubusercontent.com/lzoreal/MyTranscript/data"
 
 
@@ -67,7 +66,6 @@ def build(document: dict) -> dict:
         "audio_seconds": float(document.get("audio_seconds") or 0),
         "segments": segments,
     }
-    # 导出侧靠它确认同名文件的归属；消费方会忽略这个扩展字段。
     if document.get("guid"):
         out["guid"] = document["guid"]
     return out

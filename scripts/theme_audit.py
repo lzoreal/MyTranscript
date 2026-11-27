@@ -44,7 +44,6 @@ ROUTES = [
     ("settings", "#/settings"), ("stats", "#/stats"),
 ]
 
-# 只查「看得见的页面内容」：对比度只在纯色底上算，渐变/图片底跳过，避免报假阳性
 AUDIT_JS = r"""() => {
   const bad = { contrast: [], tinyText: [], smallTarget: [], overflow: [] };
   const vis = el => {
@@ -201,7 +200,7 @@ def main():
                 page.wait_for_timeout(1800)
                 probe = page.evaluate(PROBE)
                 key, eps = probe["key"], probe["eps"]
-                if eps:   # 造一份“用过一阵子”的本地状态，让队列/历史/书签页有内容
+                if eps:
                     page.evaluate("""({key, eps}) => {
                         const now = Date.now(), prog = {};
                         eps.slice(0, 3).forEach((e, i) => { prog[key + ':' + e.ep] = { t: 600 + i * 240, d: 4200, at: now - i * 3600e3, key }; });

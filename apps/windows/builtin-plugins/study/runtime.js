@@ -1,5 +1,5 @@
-// 学英语的运行时：AI 请求、provider 配置解析、cue 定位与音频循环/自动暂停。
-// 数据由 engine.js 持有，渲染由 ui.js 负责；本文件不碰 DOM。
+
+
 function createStudyRuntime(api, host) {
   const settings = () => {
     const engine = api.study.engine();

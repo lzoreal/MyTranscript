@@ -37,7 +37,6 @@ def key_path() -> pathlib.Path:
 
 
 def read_text(path: pathlib.Path) -> str:
-    # newline="" 保留原始 CRLF，和 Rust 的 read_to_string 字节一致
     with open(path, encoding="utf-8", newline="") as handle:
         return handle.read()
 

@@ -1,4 +1,4 @@
-// 设置功能域插件：最后迁移的页面。宿主只保留设置项控件与持久化，页面装配归插件。
+
 MyTPlugins.define('settings', {
   contributions: {
     'page:settings': {

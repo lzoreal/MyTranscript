@@ -36,9 +36,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pipeline_config  # noqa: E402
 import word_transcript  # noqa: E402
 
-# ============================================================
-# 文件与运行配置
-# ============================================================
 PROGRESS_FILE = Path("progress.json")
 PODCASTS_FILE = Path("podcasts.json")
 SITE_DIR = Path("site")
@@ -65,7 +62,6 @@ RSS_HEADERS = {
 SESSION = requests.Session()
 SESSION.headers.update(HEADERS)
 
-# CI 里每集一行足够定位问题；设 VERBOSE=true 可恢复搜索变体、候选打分等逐步日志。
 VERBOSE = os.environ.get("VERBOSE", "").strip().lower() in ("1", "true", "yes")
 
 
@@ -74,9 +70,6 @@ def detail(msg):
         print(msg)
 
 
-# ============================================================
-# 通用工具
-# ============================================================
 def now_iso():
     return datetime.now(timezone.utc).isoformat()
 
@@ -147,16 +140,12 @@ def get_podcast_progress(progress, slug):
     return entry
 
 
-# ============================================================
-# HTTP 与 RSS
-# ============================================================
 def request_text(url, headers=None, retries=MAX_RETRIES):
     headers = headers or HEADERS
     for attempt in range(retries):
         try:
             response = SESSION.get(url, headers=headers, timeout=HTTP_TIMEOUT)
             response.raise_for_status()
-            # requests 会按 HTTP 声明解码；若服务端没有声明，优先用 UTF-8。
             if not response.encoding or response.encoding.lower() == "iso-8859-1":
                 response.encoding = response.apparent_encoding or "utf-8"
             return response.text
@@ -205,9 +194,6 @@ def get_episode_audio_url(item):
     return enclosure.get("url", "").strip() if enclosure is not None else None
 
 
-# ============================================================
-# 标题规范化与搜索变体
-# ============================================================
 def normalize_episode_title(text):
     if not text:
         return ""
@@ -315,9 +301,6 @@ def looks_like_bad_link_title(title):
     return bool(re.fullmatch(r"\d+\s+comments?", normalized, re.I))
 
 
-# ============================================================
-# PodScripts 搜索与页面解析
-# ============================================================
 def clean_podscripts_url(href):
     if not href:
         return None
@@ -424,9 +407,6 @@ def search_podscripts(title, podscripts_id):
     return None
 
 
-# ============================================================
-# Transcript 解析与 VTT
-# ============================================================
 TIME_PATTERN = re.compile(
     r"Starting\s+point\s+is\s+(?P<h>\d{1,2}):(?P<m>\d{2}):(?P<s>\d{2})", re.I
 )
@@ -480,7 +460,6 @@ def parse_transcript(html_text):
             ("click on any sentence", "there aren't comments")
         ):
             cues.append({"start_seconds": start, "text": text})
-    # 同一秒同一文本去重；保留按时间顺序的字幕。
     result, seen = [], set()
     for cue in cues:
         key = (cue["start_seconds"], cue["text"])
@@ -509,7 +488,6 @@ def cues_to_vtt(cues, offset_seconds=0):
             end = max(next_start, start + 0.1)
         else:
             end = start + 5.0
-        # 防止时间倒退或 0 时长。
         end = max(end, start + 0.1)
         lines.extend(
             [
@@ -522,9 +500,6 @@ def cues_to_vtt(cues, offset_seconds=0):
     return "\n".join(lines)
 
 
-# ============================================================
-# 进度与单集处理
-# ============================================================
 def vtt_path_for(slug, filename):
     return SITE_DIR / slug / "transcripts" / filename
 
@@ -558,7 +533,6 @@ def unique_vtt_filename(title, guid, slug, processed=None):
     if processed is None:
         progress = load_json(PROGRESS_FILE, {"podcasts": {}})
         processed = progress.get("podcasts", {}).get(slug, {}).get("processed", {})
-    # 同名标题若已被另一 GUID 占用，使用 GUID hash 生成稳定文件名。
     used_by_other = {
         info.get("vtt_filename")
         for old_guid, info in processed.items()
@@ -568,7 +542,6 @@ def unique_vtt_filename(title, guid, slug, processed=None):
         suffix = hashlib.sha1(guid.encode("utf-8")).hexdigest()[:8]
         return f"{base[:100]}_{suffix}.vtt"
     if path.exists():
-        # 若该路径已经是本 GUID 的记录，可覆盖修复；否则避免覆盖未知文件。
         old_info = processed.get(guid, {})
         if old_info.get("vtt_filename") != path.name:
             suffix = hashlib.sha1(guid.encode("utf-8")).hexdigest()[:8]
@@ -670,7 +643,6 @@ def process_podcast(podcast, progress):
                 continue
             filename = unique_vtt_filename(title, guid, slug, processed)
             path = vtt_path_for(slug, filename)
-            # 临时文件写完再原子替换，避免中断留下半个 VTT。
             atomic_write_text(path, cues_to_vtt(cues))
             processed[guid] = {
                 "title": title,
@@ -680,8 +652,6 @@ def process_podcast(podcast, progress):
                 "source_url": ep_url,
                 "skipped": False,
             }
-            # total_processed is recomputed once after the batch below; doing
-            # it for every episode made large backlogs O(n^2).
             pc_prog["updated_at"] = now_iso()
             changed = True
             save_progress(progress)
@@ -712,14 +682,10 @@ def process_podcast(podcast, progress):
     return changed
 
 
-# ============================================================
-# RSS 命名空间与增强 Feed
-# ============================================================
 def ensure_namespace(root, prefix, uri):
     if root.nsmap.get(prefix) == uri:
         return root
     nsmap = dict(root.nsmap)
-    # 若已有该 URI 的其他前缀，保留已有映射，避免不必要重建。
     if uri in nsmap.values():
         return root
     nsmap[prefix] = uri
@@ -736,7 +702,6 @@ def remove_or_rewrite_new_feed_url(channel, enhanced_feed_url):
         "./*[local-name()='new-feed-url' and namespace-uri()=$ns]", ns=ITUNES_NS
     ):
         node.text = enhanced_feed_url
-    # 有些 feed 的该元素可能未正确绑定 namespace；一并处理。
     for node in channel.xpath(
         "./*[local-name()='new-feed-url' and not(namespace-uri())]"
     ):
@@ -791,7 +756,6 @@ def generate_podcast_feed(pc_prog, podcast, base_url):
                 + "\n\nThis is an unofficial transcript-enhanced feed."
             )
 
-    # Atom self 与 iTunes new-feed-url 都必须指向增强版，而不是官方 Feed。
     ensure_atom_self(channel, enhanced_feed_url)
     remove_or_rewrite_new_feed_url(channel, enhanced_feed_url)
 
@@ -820,7 +784,6 @@ def generate_podcast_feed(pc_prog, podcast, base_url):
             if node.get("url") == transcript_url:
                 matching = node
             else:
-                # 删除指向旧地址的本项目 transcript，避免同一集出现错误重复字幕标签。
                 if node.get("url", "").find("/transcripts/") >= 0:
                     item.remove(node)
         if matching is None:
@@ -836,7 +799,6 @@ def generate_podcast_feed(pc_prog, podcast, base_url):
     feed_path.parent.mkdir(parents=True, exist_ok=True)
     tree = etree.ElementTree(root)
     tmp = feed_path.with_name(feed_path.name + ".tmp")
-    # lxml 会把文件名当 URI 解析，含 % 的相对路径在 Windows 上直接失败，所以走句柄。
     with open(tmp, "wb") as handle:
         tree.write(handle, pretty_print=True, xml_declaration=True, encoding="utf-8")
     tmp.replace(feed_path)
@@ -846,9 +808,6 @@ def generate_podcast_feed(pc_prog, podcast, base_url):
     )
 
 
-# ============================================================
-# HTML 索引
-# ============================================================
 def generate_podcast_index(pc_prog, podcast, base_url):
     slug = podcast["slug"]
     name = display_name(podcast)
@@ -892,9 +851,6 @@ def generate_master_index(progress, podcasts, base_url):
     atomic_write_text(SITE_DIR / "podcasts.html", html)
 
 
-# ============================================================
-# 主程序
-# ============================================================
 def determine_base_url():
     base_url = os.environ.get("BASE_URL", "").rstrip("/")
     if base_url:

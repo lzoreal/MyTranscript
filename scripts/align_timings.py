@@ -34,7 +34,6 @@ SLOWEST_CPS = 4.0
 
 EARLY_TOLERANCE = 8.0
 LATE_TOLERANCE = 8.0
-# 单条 cue 的锚点误差实测可达 ±25 秒，时间边界必须比它宽
 CUE_TIME_TOLERANCE = 60.0
 
 
@@ -367,7 +366,6 @@ def validate_vtt(text: str, blocks: int, bilingual: bool) -> None:
     lines = text.splitlines()
     if not lines or lines[0].strip() != "WEBVTT":
         raise ValueError("缺少 WEBVTT 头")
-    # 不能先过滤空行——空行正是块分隔符
     cue_blocks = split_blocks(chr(10).join(lines[1:]))
     if len(cue_blocks) != blocks or blocks < 1:
         raise ValueError(f"块数不符：{len(cue_blocks)} != {blocks}")
@@ -610,7 +608,6 @@ def rewrite_episode(
             zh_rows = parse_bilingual_vtt(zh_source)
             if len(zh_rows) != len(cues):
                 raise RuntimeError("zh 字幕块数与英文版不一致")
-            # 中文必须按**原始块下标**取，否则删掉一条广告后后面所有译文整体错位
             kept_zh = []
             for original_index, decision in enumerate(decisions):
                 if decision == "drop":

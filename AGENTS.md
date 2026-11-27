@@ -27,6 +27,22 @@
 4. **不猜**：状态文件结构、VTT 形态、阈值都有实测依据，改动前先读 [docs/handover.md](docs/handover.md)。
 5. **测试必须真跑**：本仓库没有 pytest 配置，逐个文件跑 `python tests/test_xxx.py`。
 
+## 报 bug 时：先有红的命令，再动代码
+
+用户说"坏了 / 变慢了 / 又没了"，第一件事不是读代码想原因，是造一条**已经跑过、会红**的命令：
+
+| 症状在哪 | 用哪条命令 |
+| --- | --- |
+| UI / 动效 / 主题 / 底栏 | `node scripts/check_ui.mjs --launch --diff`（真 exe + CDP） |
+| 管线 / 数据 / 导出 | 对应的 `python tests/test_xxx.py` |
+| 两者都不覆盖 | 在 `.tmp-*` 下写一次性探针（CDP 或纯 Python），别拿"看代码"当替代 |
+
+- 这条命令必须断言**用户描述的那个症状**，不是"没报错"。再把它拧紧：更快、更确定、更快。
+- 红了以后**先最小化**，缩到"拿掉任何一项就不红"为止——它就是回归测试的雏形。
+- 一次列 3–5 条可证伪的假设（"如果 X 是原因，那么改 Y 会让它消失"），别逮住第一条就改；一次只动一个变量。
+- 临时日志加 `[DEBUG-xxxx]` 前缀，收尾一条 grep 清干净；修完重跑第一步那条命令，并把它留在仓库里当门禁。
+- 真的造不出回路就说清楚试过什么，要用户给环境或抓包，别硬猜。
+
 ## 命令
 
 本地克隆建议只取 main（默认 clone 会连 `data` 分支一起拉）：
@@ -59,6 +75,12 @@ python scripts/build_player_js.py
 
 # 插件清单校验（单插件 / --set 集合 / --legacy 旧清单 / --json）
 node scripts/check_plugin_manifest.mjs apps/windows/builtin-plugins/study
+
+# UI 冒烟：直连真实 exe 的 CDP，断言加载期异常/主题种子/底栏几何与过渡、
+# 跑完存截图并还原实例。改主题或底栏动效后跑它。
+node scripts/check_ui.mjs --launch
+node scripts/check_ui.mjs --launch --diff             # 与布局指纹基线比对
+node scripts/check_ui.mjs --launch --update-baseline  # 接受当前布局为新基线
 ```
 
 本地跑真实转写要用 Python 3.10（3.14 上装不了 faster-whisper）：

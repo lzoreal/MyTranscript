@@ -1,12 +1,9 @@
-/* 插件扩展入口的 UI 适配：菜单、导入器、搜索源、主题。
-   这一层只认 DOM 与贡献注册表，通过 port 拿到宿主动作，不再和播放器/学习/字幕状态耦合。
-   主宿主只负责创建实例、在页面渲染后调用 applyAll、以及停用时的回收。 */
+
 import { isAbortError } from './faults.js';
 
 export const PLUGIN_THEME_KEY = 'myt-plugin-theme';
 
-/* 搜索结果允许两种形态：旧插件直接返回字符串/节点；2.2 起可返回
-   { version, items }，宿主按版本解释。形状不认识就按 1 处理，不静默吞掉。 */
+
 export function normalizeSearchResult(value) {
   if (Array.isArray(value)) return { version: 1, items: value };
   if (value && typeof value === 'object') {

@@ -5,9 +5,8 @@ import { coverAttrs, coverSrc, subtitlePluginOn } from './04-local-audio-plugin-
 import { BOOKMARK_KEY, NOTE_KEY, PAGE_NAMES, app, episodesOf, formatDate, isPlayed, writeJSON } from './05-transport-transcript-nav.js';
 import { coverGrad, initialsOf } from './06-catalog-feeds-search.js';
 import { registerLayer } from './00-layers.js';
-/* layer: view —— 播放器集成
-   本片只做该层的事，跨层调用走 kernel / host() / setState。 */
-/* ---------- player integration ---------- */
+
+
 function setNavCollapsed(collapsed, persist = true) {
   document.body.classList.toggle('nav-collapsed', !!collapsed);
   const btn = $('sidebarToggle');
@@ -35,12 +34,12 @@ function setRailOpen(name, open, persist = true) {
   if (persist) try { localStorage.setItem('myt-rail-' + name, open ? '1' : '0'); } catch (e) {}
   syncRailButtons();
   if (open) {
-    /* 右侧抽屉和菜单都压在笔记栏上面；先让读屏浮层让位，避免两个面板互相遮 */
+    
     document.dispatchEvent(new CustomEvent('myt:reader-rail-open'));
     renderReaderRails();
   }
 }
-/* 菜单/详情/全屏浮层打开时收起笔记栏；它们都锚在右边，叠在一起会把笔记内容盖住 */
+
 document.addEventListener('myt:reader-overlay-open', () => {
   if (document.body.classList.contains('reader-notes-open')) setRailOpen('notes', false, false);
 });
@@ -87,7 +86,7 @@ function renderReaderRails() {
     '</strong><span>' + esc(String(note.body || '').slice(0, 120)) +
     (note.t ? ' · ' + fmt(Number(note.t)) : '') + '</span></div>'
   ).join('') : '<div class="rail-empty">还没有这集的笔记。点上面的“记笔记”或在下方正文里选中一句。</div>';
-  /* 学习与“收藏当前句”都依赖插件；关掉就当这两个动作不存在。 */
+  
   const studyOff = document.body.classList.contains('study-off');
   const subsOff = document.body.classList.contains('subs-off');
   notesBody.innerHTML =
@@ -122,7 +121,7 @@ function bindLedgerUI() {
   ['series', 'notes'].forEach(name => {
     let saved = null;
     try { saved = localStorage.getItem('myt-rail-' + name); } catch (e) {}
-    // 窄窗侧栏是覆盖式抽屉，两栏同时开会把正文全盖住；窄窗一律先收起。
+    
     setRailOpen(name, wide && (saved === null ? true : saved === '1'), false);
   });
   let wasNarrow = window.innerWidth <= 860;
@@ -133,8 +132,8 @@ function bindLedgerUI() {
   });
   const navBtn = $('sidebarToggle');
   if (navBtn) navBtn.onclick = () => {
-    // 窄窗里侧栏按布局隐藏，左上角按钮改成“打开页面导航”，
-    // 否则设置/下载/笔记这些页只能靠猜路由。
+    
+    
     if (mobileNarrow()) { setMobileMore(!document.body.classList.contains('mobile-more')); return; }
     setNavCollapsed(!document.body.classList.contains('nav-collapsed'));
   };
@@ -152,7 +151,7 @@ function bindLedgerUI() {
       if (event.target.closest('#intensiveNoteSave')) { saveIntensiveNote(); }
     });
     document.addEventListener('myt:cues-ready', renderIntensive);
-    /* 正常播放时字幕是在 syncReaderTop 之后才画出来的；等 DOM 真出现句子再把四步条亮出来。 */
+    
     const transcript = $('transcript');
     if (transcript) {
       let timer = 0;
@@ -162,8 +161,8 @@ function bindLedgerUI() {
       }).observe(transcript, { childList: true, subtree: true });
     }
   }
-  // 节目页「展开简介」与单集页「更多」菜单：都是轻量内联交互，挂在文档上即可，
-  // 页面重渲染后不用重新绑定。
+  
+  
   document.addEventListener('click', event => {
     const toggle = event.target.closest('.show-desc-toggle');
     if (toggle) {
@@ -185,7 +184,7 @@ function bindLedgerUI() {
   if (scrim) scrim.onclick = () => setMobileMore(false);
   if (window.addEventListener) {
     window.addEventListener('resize', () => { if (!mobileNarrow()) setMobileMore(false); });
-    // 侧栏抽屉里的路由点击后自动收起，不把遮罩留在页面上。
+    
     document.addEventListener('click', event => {
       if (!document.body.classList.contains('mobile-more')) return;
       if (event.target.closest('#sideNav [data-route],#sideNav2 [data-route],.sidebar-add')) setMobileMore(false);
@@ -221,9 +220,7 @@ function bindLedgerUI() {
   });
   renderReaderRails();
 }
-/* ---------- 精听四步 ----------
-   盲听 → 看稿 → 跟读 → 复述。状态按“节目+单集”存在本机，
-   换集、重启都接得上；复述可以直接落成这集的笔记。 */
+
 const INTENSIVE_KEY = 'myt-intensive-v1';
 const INTENSIVE_COLLAPSE_KEY = 'myt-intensive-collapsed';
 const INTENSIVE_HINTS = [
@@ -305,8 +302,7 @@ function renderIntensive() {
   if (hint) hint.textContent = next >= 0 ? INTENSIVE_HINTS[next] : '这集四步都走完了。可以重来，或去下一集。';
   const noteWrap = $('intensiveNoteWrap');
   if (noteWrap) noteWrap.hidden = !steps[3];
-  /* 顶栏是 fixed 的 58px；精听条本身也要有自己的高度，正文 padding 才能让出这块。
-     收起时整条不占位，高度记 0，正文直接上移。 */
+  
   document.documentElement.style.setProperty('--intensive-h', collapsed ? '0px' : bar.offsetHeight + 'px');
 }
 function markIntensive(step) {
@@ -333,7 +329,7 @@ function repeatCurrentCue(loops = 3) {
   const onTime = () => {
     if (left <= 0 || audio.currentTime < end - 0.03) return;
     left--;
-    /* 暂停瞬间还会再来一两帧 timeupdate，先摘监听，否则一次 end 会被扣成好几遍。 */
+    
     audio.removeEventListener('timeupdate', onTime);
     audio.pause();
     if (left <= 0) { intensiveLoopStop = null; return; }
@@ -490,7 +486,7 @@ function syncMiniCaption() {
   if (!state.cues.length) miniCaptionIdx = -1;
   if (state.activeCue >= 0) miniCaptionIdx = state.activeCue;
   if (miniCaptionIdx >= state.cues.length) miniCaptionIdx = state.cues.length - 1;
-  // 句间停顿里保持上一句，避免字幕条反复消失造成跳动。
+  
   const live = state.activeCue >= 0;
   const cue = miniCaptionIdx >= 0 ? state.cues[miniCaptionIdx] : null;
   const hasCue = !document.body.classList.contains('player-open') && !!state.current && !!cue && !!cue.text;
@@ -519,7 +515,7 @@ function syncMini() {
   const has = !!state.current;
   el.hidden = !has || document.body.classList.contains('player-open');
   if (!has) return;
-  // 换集时让标题/副标题做一次极短的“翻页”淡入，而不是原地把字换掉
+  
   const epKey = (state.show?.slug || '') + '|' + (state.current.id || '');
   if (epKey !== miniEpKey) {
     miniEpKey = epKey;
@@ -534,12 +530,12 @@ function syncMini() {
   $('miniTitle').textContent = state.current.title || '(无标题)';
   $('miniMeta').textContent = (state.show?.name || '') + (state.current.date ? ' · ' + formatDate(state.current.date) : '');
   const img = state.current.img || state.show?.artwork || '';
-  // 这函数挂在 timeupdate 上（约 4Hz）：封面 innerHTML 每次都重设会把 <img> 重新建一次，
-  // 播客封面被反复解码/重绘，白烧 CPU。只在集/封面变化时才重建。
+  
+  
   const coverKey = (state.show?.slug || '') + '|' + img;
   if (coverKey !== miniCoverKey) {
     miniCoverKey = coverKey;
-    /* 46px 的槽位按 128 取（够 2x 屏），别让代理省下来的又被原图解码吃回去 */
+    
     $('miniCover').innerHTML = (img ? '<img src="' + esc(coverSrc(img, 128)) + '"' + coverAttrs(img, 128) + ' alt="" decoding="async" referrerpolicy="no-referrer" onerror="__coverErr(this)">' : '') +
       '<span>' + esc(initialsOf(state.show?.name || '')) + '</span>';
   }

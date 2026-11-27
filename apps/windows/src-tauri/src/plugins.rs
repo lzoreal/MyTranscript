@@ -1,5 +1,3 @@
-//! 本地插件目录管理：扫描、开关、示例插件、导入。应用不预装、不自动铺设任何插件。
-//! 纯文件系统逻辑，命令层只做参数校验与窗口联动。
 
 use std::collections::HashMap;
 use ed25519_dalek::{Signature, VerifyingKey, Verifier};
@@ -8,9 +6,6 @@ use tauri::Manager;
 
 use crate::AppState;
 
-/// 插件签名公钥（Ed25519）。私钥只在发布流程里使用，不进仓库、不进安装包；
-/// 源码里的公钥就是「谁能给插件签名」的唯一凭据。换钥等于让所有旧签名失效。
-/// 轮换流程见 docs/plugins.md：新钥先加进这个数组，重签插件，旧钥保留一轮再删。
 const PLUGIN_PUBKEYS: [&str; 2] = [
     "18f069b154b7261b16d76858ecda75f48904f268f9f9984aa49624d6312b49bd",
     "baa2a15a052526023e3edecc464fdc1c4e46e4d395c40d96b5d7cbce9d6d6585",
@@ -76,9 +71,6 @@ fn hex_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// 插件内容摘要：id、版本、有效清单字段，加上每个文件的「文件名 + 内容」，按文件名排序。
-/// 签名针对这份摘要；改一个字节、改名、增删文件，或改 requires / apiVersion / permissions，
-/// 摘要都会变。`meta` 是清单字段的紧凑 JSON（键按字典序）。
 fn plugin_digest(id: &str, version: &str, meta: &str, files: &[(String, String)]) -> String {
     let mut files = files.to_vec();
     files.sort_by(|a, b| a.0.cmp(&b.0));
@@ -97,15 +89,12 @@ fn plugin_digest(id: &str, version: &str, meta: &str, files: &[(String, String)]
     hex_encode(&hasher.finalize())
 }
 
-/// 授权钉扎用的内容指纹：SHA-256（原来用 64 位 FNV-1a，冲突空间太小）。
 fn content_sha256(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     hex_encode(&hasher.finalize())
 }
 
-/// 只验签，不产生签名：公钥写死在二进制里，私钥由发布者保管。
-/// 支持多把公钥：轮换期新旧签名都能过，旧钥移除后旧签名立即失效。
 fn verify_plugin_signature(digest: &str, sig_hex: &str) -> bool {
     let Some(sig_bytes) = hex_decode(sig_hex) else { return false };
     let Ok(sig) = <[u8; 64]>::try_from(sig_bytes.as_slice()) else { return false };
@@ -117,8 +106,6 @@ fn verify_plugin_signature(digest: &str, sig_hex: &str) -> bool {
     })
 }
 
-/// 导入一个手动选择的插件目录：只复制清单声明会执行的入口、脚本和样式，
-/// 不复制目录里的其他文件；导入后默认停用，等用户自己启用并授权。
 fn import_plugin_into(root: &std::path::Path, src: &std::path::Path) -> Result<String, String> {
     let manifest_text = std::fs::read_to_string(src.join("plugin.json"))
         .map_err(|e| format!("读取 plugin.json 失败：{e}"))?;
@@ -188,7 +175,6 @@ fn import_plugin_into(root: &std::path::Path, src: &std::path::Path) -> Result<S
 }
 
 
-/// 读取插件是否启用：以 enabled.json 为准，没有记录时用 manifest 的默认值。
 fn plugin_enabled_by_id(root: &std::path::Path, id: &str) -> bool {
     let enabled = read_plugin_enabled(root);
     if let Some(value) = enabled.get(id) {
@@ -223,8 +209,6 @@ pub fn subtitles_plugin_enabled() -> bool {
         .unwrap_or(false)
 }
 
-/// 扫描插件目录。插件是一个子目录：`plugin.json` + 入口 JS + 可选 CSS。
-/// 启用状态写在 `plugins/enabled.json`，不污染用户自己的清单。
 #[tauri::command]
 pub fn plugin_list() -> Result<Vec<serde_json::Value>, String> {
     let root = plugins_root()?;
@@ -249,7 +233,6 @@ pub fn plugin_list() -> Result<Vec<serde_json::Value>, String> {
     Ok(out)
 }
 
-/// 单个插件目录 → 页面可用的插件视图；纯文件读取，便于单测。
 fn plugin_view(dir_name: &str, dir: &std::path::Path, enabled_map: &HashMap<String, bool>) -> serde_json::Value {
         let manifest_path = dir.join("plugin.json");
         let mut error = String::new();
@@ -313,8 +296,6 @@ fn plugin_view(dir_name: &str, dir: &std::path::Path, enabled_map: &HashMap<Stri
                 error = "main/style/scripts 只能是插件目录内的文件名".to_string();
             }
         } else if enabled {
-            // scripts 先加载、main 最后加载：插件可以把解析/渲染内核拆成多个文件，
-            // 入口仍然只有一个 register 调用。
             for name in script_names.iter().filter(|name| name.as_str() != main_name) {
                 match std::fs::read_to_string(dir.join(name)) {
                     Ok(text) => {
@@ -344,7 +325,6 @@ fn plugin_view(dir_name: &str, dir: &std::path::Path, enabled_map: &HashMap<Stri
         }
         let builtin = false;
         let version = manifest.get("version").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        // 摘要覆盖真正会被执行的脚本与样式；单个文件读不到就不进摘要（读取失败另有 error 提示）。
         let mut digest_files: Vec<(String, String)> = Vec::new();
         if safe_plugin_file(main_name)
             && safe_plugin_file(css_name)
@@ -373,8 +353,6 @@ fn plugin_view(dir_name: &str, dir: &std::path::Path, enabled_map: &HashMap<Stri
             ),
             None => serde_json::json!([]),
         });
-        // 签名和授权钉扎都要覆盖“真正生效的清单字段”，否则改 requires / apiVersion /
-        // permissions 不会让旧签名或旧授权失效。to_string 的键序由 serde_json 的 BTreeMap 保证。
         let digest_meta = serde_json::json!({
             "main": main_name,
             "style": css_name,
@@ -425,7 +403,6 @@ pub fn plugin_set_enabled(app: tauri::AppHandle, id: String, enabled: bool) -> R
     }
     let root = plugins_root()?;
     if !root.join(&id).is_dir() {
-        // id 可能取自 manifest，与目录名不同；至少确认有某个目录声明了这个 id。
         let entries: Vec<std::fs::DirEntry> = std::fs::read_dir(&root)
             .map(|rd| rd.flatten().collect())
             .unwrap_or_default();
@@ -444,7 +421,6 @@ pub fn plugin_set_enabled(app: tauri::AppHandle, id: String, enabled: bool) -> R
     state.insert(id.clone(), enabled);
     write_plugin_enabled(&root, &state)?;
     if id == "subtitles" && !enabled {
-        // 停用字幕插件就把正在跑的全局字幕一起收掉，避免刷新前还留一个悬浮层。
         let app_state = app.state::<AppState>();
         let session = app_state
             .captions
@@ -485,7 +461,6 @@ pub fn plugin_open_dir() -> Result<(), String> {
     }
 }
 
-/// 写一个可直接改的示例插件，降低第一次上手的门槛。
 #[tauri::command]
 pub fn plugin_example() -> Result<String, String> {
     let root = plugins_root()?;
@@ -512,7 +487,6 @@ pub fn plugin_example() -> Result<String, String> {
     let main = r#"// 每个插件只需调用一次 MyTPlugins.register。
 MyTPlugins.register('hello-world', {
   setup(api) {
-    // 注册一个侧栏页面：路由是 #/plugin/hello-world/hello
     api.page('hello', {
       title: '插件示例',
       render(el) {
@@ -525,7 +499,6 @@ MyTPlugins.register('hello-world', {
       },
     });
 
-    // 播放器事件；插件可以直接读 DOM，也可以用 api.player 里的快捷方法。
     api.on('player:play', p => {
       console.log('[hello-world] play', p.title, p.time);
     });
@@ -547,7 +520,6 @@ MyTPlugins.register('hello-world', {
 mod tests {
     use super::*;
 
-    /// 每个用例独立的临时目录，跑完删掉；不依赖 tempfile crate。
     fn tmp(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir()
             .join(format!("myt-plugin-test-{}-{}", std::process::id(), name));
@@ -610,7 +582,6 @@ mod tests {
             r#"{"id":"demo","name":"演示","scripts":["a.js","b.js"],"main":"main.js","style":"style.css"}"#,
             true,
         );
-        // view() 只写 plugin.json，这里再补脚本（复用同一目录不可行，改为直接构造）
         assert_eq!(str_field(&v, "id"), "demo");
         assert_eq!(str_field(&v, "name"), "演示");
         assert!(str_field(&v, "error").contains("读取 a.js 失败") || str_field(&v, "error").contains("读取 main.js 失败"),
@@ -710,14 +681,12 @@ mod tests {
         assert_ne!(plugin_digest("demo", "1.0", DEMO_META, &edited), digest);
         assert_ne!(plugin_digest("demo", "1.1", DEMO_META, &files), digest);
         assert_ne!(plugin_digest("other", "1.0", DEMO_META, &files), digest);
-        // 清单字段也要进摘要：只改 requires 就应换摘要。
         let other_meta = DEMO_META.replace(r#""requires":[]"#, r#""requires":["subtitles"]"#);
         assert_ne!(plugin_digest("demo", "1.0", &other_meta, &files), digest, "requires 变更必须改变摘要");
     }
 
     #[test]
     fn digest_covers_manifest_fields() {
-        // 与 tests/test_sign_plugin.py 的 test_manifest_fields_fixture 共用同一条向量。
         let meta = r#"{"apiVersion":"2.0","main":"main.js","permissions":["net","player"],"requires":["subtitles"],"scripts":[],"style":"style.css"}"#;
         let files = vec![("main.js".to_string(), "console.log(1)\n".to_string())];
         assert_eq!(
@@ -740,7 +709,6 @@ mod tests {
 
     #[test]
     fn second_rotation_key_is_accepted() {
-        // 同一份摘要，用轮换期第二把私钥签的签名也要认；换钥不立刻踢掉旧签名。
         let digest = "f7ab0c366b9eceb7c56c1b08c6430baf194eabd884f51ac158167f17e4a248e3";
         let sig = "31f8f4d87bbba532a5b58989beb879904222cb2706fcc95bab6a1faace843e7b\
 c9a46615cfa862d9b59eeadb11b3885507e4b2ffd16576e60488e7e6bccdf30b";

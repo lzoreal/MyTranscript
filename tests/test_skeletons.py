@@ -19,7 +19,6 @@ import build_skeletons  # noqa: E402
 SITE = ROOT / "site"
 SRC = ROOT / "src" / "skeletons"
 
-# 允许丢的 id：只放「有保护解引用、且新版式里确实不需要」的。
 OPTIONAL_IDS = set()
 
 ID_RE = re.compile(r'\bid="([^"]+)"')
@@ -68,7 +67,6 @@ class SkeletonBuildTests(unittest.TestCase):
         page = (SITE / "player.html").read_text(encoding="utf-8")
         self.assertIn('<div id="shellMount"></div>', page)
         self.assertIn('<script src="skeletons-defaults.js"></script>', page)
-        # 引导必须在故事模块之前：module 是 defer，classic 脚本按顺序跑。
         self.assertLess(page.index("skeletons-defaults.js"), page.index('type="module"'))
 
 

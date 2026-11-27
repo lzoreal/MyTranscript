@@ -68,7 +68,6 @@ def apply_translations(document, translate, segment=None, encode=None) -> int:
         probe = dict(sentence)
         probe["zh"] = zh
         if transcribe.needs_translation(probe):
-            # 模型又回了英文（或空）：保留原样，下次再试。
             continue
         sentence["zh"] = zh
         _rebuild_zh_words(sentence, segment, encode)
@@ -104,7 +103,6 @@ def translate_entries(entries, translate, chunk: int = 150) -> int:
         try:
             translate(batch)
         except transcribe.QuotaExhausted as exc:
-            # 额度用尽是全局状态，继续下一批只会白撞 429。
             print(f"配额用尽，停止补译：{exc}", flush=True)
             break
         except Exception as exc:
@@ -179,8 +177,6 @@ def main() -> int:
         return 0
 
     deps = build_deps()
-    # 关键：所有集合成一次翻译，内部按批切分。按集发请求会撞全局限速，
-    # 1520 集 × 30 秒 ≈ 12 小时，远超过 job 的 6 小时上限。
     fixed = translate_entries(entries, deps["translate"])
     changed = write_back(entries, deps["segment"], deps["encode"])
     print(f"补译 {fixed} 句，写回 {changed} 集", flush=True)

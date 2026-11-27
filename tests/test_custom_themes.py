@@ -268,14 +268,12 @@ class CustomThemeTests(unittest.TestCase):
         source = shell_and_theme()
         self.assertIn("function seedDefaultThemePacks", source, "缺少随包主题种卡函数")
         self.assertIn("queueMicrotask(bootCustomTheme)", source, "启动应用没有压到微任务，readJSON 可能还没注册")
-        # 随包主题是默认主题：不可删除，恢复默认时也要保留
         self.assertIn("builtin: true", source, "种卡没有标记默认主题")
         self.assertIn("preset.builtin", source, "删除卡片时没有拦住默认主题")
         self.assertIn("默认主题，不能删除", source, "默认主题缺少拒绝删除的提示")
         self.assertIn("filter(item => item.builtin)", source, "恢复默认会把默认主题一起清掉")
         self.assertIn("if (dropped.includes(themeId())) setTheme(lastBuiltin, true)", source,
                       "撤掉当前正在用的随包卡时没有回退内置档")
-        # 每次启动补齐缺的默认主题卡，而不是“只种一次”；当前主题由用户点，不再自动切档
         self.assertIn("if (known.has('ct-pack-' + slug)) return;", source,
                       "种卡要每次补齐缺少的默认主题")
         self.assertNotIn("activeByTheme:", source, "按档指针字段应已彻底删除（只剩说明注释）")

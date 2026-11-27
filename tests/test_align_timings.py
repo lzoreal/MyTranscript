@@ -9,7 +9,6 @@ from unittest import mock
 
 ROOT = Path(__file__).parents[1]
 
-# align_timings 复用 transcribe 的下载/sidecar；这些重依赖在测试里只需名字。
 _fw = types.ModuleType("faster_whisper")
 _fw.WhisperModel = object
 sys.modules.setdefault("faster_whisper", _fw)
@@ -63,7 +62,6 @@ class FakeAudio:
 class CandidateTests(unittest.TestCase):
     def test_latest_mode_takes_n_newest_per_show(self):
         entries = [
-            # feed 是新到旧，所以 g4 是最新的
             {"guid": f"g{i}", "title": f"Ep {i}", "published": "", "url": f"https://cdn/{i}.mp3"}
             for i in reversed(range(5))
         ]

@@ -6,6 +6,7 @@
 顺序由 ORDER 决定（新增包追加在末尾，别插队，否则老用户的卡片顺序会变）；
 每套包的 `scope` 决定它归属哪一档主题，缺省 `rail`（竖栏四档）。
 """
+import hashlib
 import io
 import json
 import sys
@@ -57,8 +58,8 @@ def main() -> int:
             "scope": data.get("scope") or "rail",
             "css": css,
             "html": data.get("html") or "",
+            "rev": hashlib.sha1(css.encode("utf-8")).hexdigest()[:10],
         }
-        # 缩进重排会在 CSS 里塞进多余空格，所以整块用紧凑分隔符输出
         packs.append(item)
     payload = json.dumps(packs, ensure_ascii=False, separators=(",", ":"))
     OUT.write_text("window.MYT_THEME_DEFAULTS = " + payload + ";\n", encoding="utf-8", newline="\n")

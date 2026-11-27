@@ -66,7 +66,6 @@ class CatalogTests(unittest.TestCase):
         show = document["shows"][0]
         self.assertEqual(show["language"], "en-us")
         self.assertEqual(show["categories"], ["News", "Daily News"])
-        # 总集数与真正带本站文字稿的集数分开统计。
         self.assertEqual(show["transcript_count"], 1)
         self.assertEqual(show["latest_transcript_count"], 1)
         self.assertEqual(show["latest_published_at"], "2026-11-12T08:00:00Z")

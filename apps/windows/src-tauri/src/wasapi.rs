@@ -1,7 +1,3 @@
-//! WASAPI 设备级 loopback 采集（spike 版）。
-//!
-//! 只做最小闭环：默认渲染设备的混音 → 下混单声道 → 低通 → 降到 16 kHz。
-//! 不做设备热插拔恢复、不做进程级捕获，这两件事等延迟数据出来再说。
 
 use std::ffi::c_void;
 use std::ptr;
@@ -98,7 +94,6 @@ fn process_name(pid: u32) -> String {
     }
 }
 
-/// 枚举默认播放设备上正在/最近出声的会话，按「正在出声优先、名字排序」返回。
 pub fn audio_sessions() -> Result<Vec<AudioSessionInfo>, String> {
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -160,7 +155,6 @@ impl Capture {
                 None,
                 COINIT_MULTITHREADED,
             );
-            // RPC_E_CHANGED_MODE 之类不算致命，继续往下走。
             let _ = init;
 
             let enumerator: IMMDeviceEnumerator =
@@ -180,7 +174,6 @@ impl Capture {
             let fmt = client
                 .GetMixFormat()
                 .map_err(|e| format!("读取混音格式失败：{e}"))?;
-            // WAVEFORMATEX 是 packed 结构，不能直接取字段引用，先按值拷出来。
             let wf = ptr::read_unaligned(fmt as *const WAVEFORMATEX);
             let tag = wf.wFormatTag;
             let mut channels = wf.nChannels as usize;
@@ -196,7 +189,6 @@ impl Capture {
                 let ext = ptr::read_unaligned(fmt as *const WAVEFORMATEXTENSIBLE);
                 channels = ext.Format.nChannels as usize;
                 bits = ext.Format.wBitsPerSample;
-                // data1 == 3 → IEEE float，== 1 → PCM（GUID 其余字节固定）
                 match ext.SubFormat.data1 {
                     3 => {
                         is_float = true;
@@ -260,10 +252,6 @@ impl Capture {
         }
     }
 
-    /// 进程级 loopback：只抓指定进程树（含子进程）渲染出来的声音。
-    ///
-    /// 走 `ActivateAudioInterfaceAsync` + `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`，
-    /// 需要 Windows 10 build 20348 以上；旧系统会直接返回错误。
     pub fn open_process(pid: u32) -> Result<Capture, String> {
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -274,12 +262,9 @@ impl Capture {
                 TargetProcessId: pid,
                 ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
             };
-            // 激活参数必须比 IAudioClient 活得久：引擎在流启动后仍可能读这块内存。
-            // 用 Box + leak 固定住，一次会话只泄漏这几十字节。
             let params = Box::leak(Box::new(params));
             let pv = Box::leak(Box::new(PROPVARIANT::default()));
             {
-                // PROPVARIANT 里是 ManuallyDrop，必须显式解引用再写。
                 let inner: &mut windows::Win32::System::Com::StructuredStorage::PROPVARIANT_0_0 =
                     &mut *pv.Anonymous.Anonymous;
                 inner.vt = VT_BLOB;
@@ -300,7 +285,6 @@ impl Capture {
                 &handler,
             )
             .map_err(|e| format!("发起进程 loopback 激活失败：{e}"))?;
-            // 系统会在回调完成后自己释放 handler；这里故意不 drop，避免重复释放。
             std::mem::forget(handler);
             trace!("[proc] 已发起，等回调");
 
@@ -330,7 +314,6 @@ impl Capture {
                 .map_err(|e| format!("进程 loopback 接口转换失败：{e}"))?;
             trace!("[proc] 拿到 IAudioClient");
 
-            // 引擎会按给定格式重采样；先试最常见的几种。
             let mut chosen: Option<WAVEFORMATEX> = None;
             for (tag, bits, rate, ch) in [
                 (WAVE_FORMAT_PCM, 16u16, 48000u32, 2u16),
@@ -406,7 +389,6 @@ impl Capture {
         }
     }
 
-    /// 把缓冲区里现成的包全部取走，追加成 16 kHz 单声道样本。
     pub fn pump(&mut self, out: &mut Vec<f32>) -> Result<usize, String> {
         let mut produced = 0usize;
         loop {
@@ -431,14 +413,13 @@ impl Capture {
                 )
             };
             if let Err(e) = ok {
-                // 设备被拔掉 / 格式变了：spike 里直接结束，交给上层报错。
                 return Err(format!("取音频包失败（设备可能已变更）：{e}"));
             }
 
             let before = out.len();
             trace!("[pump] frames={frames} flags={flags:#x} null={}", data.is_null());
             if frames > 0 {
-                let silent = flags & 0x2 != 0; // AUDCLNT_BUFFERFLAGS_SILENT
+                let silent = flags & 0x2 != 0;
                 if silent || data.is_null() {
                     out.extend(std::iter::repeat(0.0f32).take(frames as usize));
                 } else {
@@ -474,7 +455,6 @@ impl Capture {
                 None => mono,
             };
 
-            // 最近邻抽取（前面已经低通，抽取抖动在 44.1k 上也只有 ±11µs）
             self.phase += 1.0;
             while self.phase >= self.step {
                 self.phase -= self.step;
@@ -498,7 +478,6 @@ impl Drop for Capture {
     }
 }
 
-/// 当前默认渲染设备的 id；用于字幕运行中检测「耳机/扬声器切走」。
 pub fn default_render_id() -> Result<String, String> {
     unsafe {
         let enumerator: IMMDeviceEnumerator =
@@ -529,7 +508,6 @@ fn pwstr_to_string(p: windows::core::PWSTR) -> String {
     }
 }
 
-/// RBJ 二阶低通，Q=0.707（Butterworth 响应），用来抑制抽取前的混叠。
 struct Biquad {
     b0: f32,
     b1: f32,

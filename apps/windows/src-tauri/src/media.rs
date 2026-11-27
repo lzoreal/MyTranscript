@@ -1,12 +1,3 @@
-//! 宿主媒体能力：给插件用的「探测 / 裁片段 / 只取音轨」三个命令。
-//!
-//! 三条命令都只吃本机文件路径（`localPath`）。站外单集还没下载时，插件应自己
-//! 提示「先下载到本机」，而不是让宿主偷偷去下几百 MB。视频文件（mp4/m4v/mov）
-//! 走 symphonia 的 isomp4 解复用，只解音轨、不解画面：这正是「仅取音频轨」的实现，
-//! 也是视频集裁剪片段能出 WAV 的原因。
-//!
-//! 输出统一是 16-bit PCM WAV，写进 `<应用数据>/clips/`，文件名带毫秒时间戳，
-//! 不覆盖、不需要插件自己拼路径。不解码到内存再写：整集 1 小时也能流式落盘。
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Seek, SeekFrom, Write};
@@ -50,7 +41,6 @@ fn audio_track(format: &Box<dyn FormatReader>) -> Option<u32> {
     tracks
         .iter()
         .find(|t| {
-            // 只挑音频轨：视频轨在 symphonia 里没有可用解码器，选中会直接报错。
             matches!(
                 t.codec_params.codec,
                 symphonia::core::codecs::CODEC_TYPE_NULL
@@ -93,7 +83,7 @@ fn write_wav_header(out: &mut BufWriter<File>, channels: u16, rate: u32, data_by
     out.write_all(&(36 + data_bytes).to_le_bytes())?;
     out.write_all(b"WAVEfmt ")?;
     out.write_all(&16u32.to_le_bytes())?;
-    out.write_all(&1u16.to_le_bytes())?; // PCM
+    out.write_all(&1u16.to_le_bytes())?;
     out.write_all(&channels.to_le_bytes())?;
     out.write_all(&rate.to_le_bytes())?;
     out.write_all(&byte_rate.to_le_bytes())?;
@@ -104,8 +94,6 @@ fn write_wav_header(out: &mut BufWriter<File>, channels: u16, rate: u32, data_by
     Ok(())
 }
 
-/// 把选中区间解码成 WAV。`start_ms`/`end_ms` 为 None 表示整段。
-/// 返回 (写入字节数, 实际时长秒, 采样率, 声道数)。
 fn decode_range_to_wav(
     src: &str,
     start_ms: Option<f64>,
@@ -171,7 +159,7 @@ fn decode_range_to_wav(
         }
         let decoded = match decoder.decode(&packet) {
             Ok(d) => d,
-            Err(SymError::DecodeError(_)) => continue, // 坏帧跳过，不整段失败
+            Err(SymError::DecodeError(_)) => continue,
             Err(e) => return Err(format!("解码失败：{e}")),
         };
         if frames_seen >= end_frame {
@@ -187,7 +175,6 @@ fn decode_range_to_wav(
         let frames = sb.samples().len() as u64 / spec.channels.count() as u64;
         let frame_off = frames_seen;
         frames_seen += frames;
-        // 区间裁剪：按帧号而不是按秒，避免累计误差把整段切歪。
         let from = start_frame.saturating_sub(frame_off);
         let to = (end_frame.saturating_sub(frame_off)).min(frames);
         if to <= from {
@@ -205,7 +192,6 @@ fn decode_range_to_wav(
     }
     drop(out);
 
-    // 回填 RIFF/data 长度：先写 0 再补，避免中途失败留下半截头。
     let mut f = OpenOptions::new()
         .write(true)
         .open(dest)
@@ -236,8 +222,6 @@ pub fn media_probe(path: String) -> Result<Value, String> {
         ),
         None => (0, 0, symphonia::core::codecs::CODEC_TYPE_NULL),
     };
-    // mp4 里的 aac 只把采样参数放在 AudioSpecificConfig 里，探测时 codec_params
-    // 还读不到；先建一次解码器，补齐采样率与声道，免得下载页显示 0 Hz / 0 声道。
     if rate == 0 || channels == 0 {
         if let Some(t) = track_id.and_then(|id| format.tracks().iter().find(|t| t.id == id)) {
             if let Ok(decoder) =
@@ -261,8 +245,6 @@ pub fn media_probe(path: String) -> Result<Value, String> {
                 None
             }
         })
-        // 纯视频文件没有音轨，退回去用任意一条轨道的 time_base 算时长，
-        // 否则下载页拿到的 durationMs 会是 0。
         .or_else(|| {
             format.tracks().iter().find_map(|t| {
                 let tb = t.codec_params.time_base?;
@@ -275,7 +257,6 @@ pub fn media_probe(path: String) -> Result<Value, String> {
     let codec_name = if codec == symphonia::core::codecs::CODEC_TYPE_NULL {
         "none".to_string()
     } else {
-        // 注册过的编解码器有可读短名（如 "pcm_s16le"、"aac"）；没注册的退回调试串。
         symphonia::default::get_codecs()
             .get_codec(codec)
             .map(|d| d.short_name.to_string())
@@ -367,7 +348,6 @@ mod tests {
         assert!(VIDEO_EXTS.contains(&"mp4"));
     }
 
-    /// 生成一段 2 秒 440Hz 单声道 WAV，验证「裁 0.5–1.0 秒」真的只出 0.5 秒。
     fn write_test_wav(path: &Path, seconds: f64, rate: u32) {
         let frames = (seconds * rate as f64) as u32;
         let mut data: Vec<u8> = Vec::with_capacity((frames as usize) * 2);
@@ -407,7 +387,6 @@ mod tests {
         assert_eq!(rate, 44100);
         assert_eq!(channels, 1);
         assert!(bytes > 0);
-        // 允许一帧误差：0.5s 单声道 16bit = 44100 字节
         assert!((seconds - 0.5).abs() < 0.01, "实际 {seconds}");
         let meta = std::fs::metadata(&dest).expect("输出存在");
         assert!(meta.len() > bytes, "文件要包含 44 字节头");
@@ -416,7 +395,6 @@ mod tests {
 
     #[test]
     fn cut_rejects_too_short_span() {
-        // 直接校验参数边界：span <= 0.2s 必须被拒（不依赖真实文件）。
         let span = (10.0 - 0.0) / 1000.0;
         assert!(span <= 0.2);
     }

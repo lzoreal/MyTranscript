@@ -1,4 +1,4 @@
-// 下载管理功能域插件：接管下载页的分组渲染与空态。
+
 MyTPlugins.define('downloads', {
   contributions: {
     'page:downloads': {
@@ -7,9 +7,7 @@ MyTPlugins.define('downloads', {
         const { entries, refresh } = ctx.downloads;
         const box = $('downloadsGroups');
         if (!box) return;
-        /* 正文交给宿主画：宿主那份带「下载中」行、也带没有刷新就看不到新条目的问题修复。
-           插件只负责补装饰（视频徽标、「只取音频轨」）。自己再画一份会和宿主打架：
-           进度行被抹掉、装饰又被宿主下一次重绘冲掉。 */
+        
         refresh();
         decorateVideoRows(box, entries(), ctx.api);
       },
@@ -17,9 +15,7 @@ MyTPlugins.define('downloads', {
   },
 });
 
-/* 视频集在下载页原来和音频长得一模一样：几百 MB 看不出区别，也拿不到「只要音频」。
-   这里在宿主渲染完之后补一个「视频」徽标和一个「只取音频轨」动作——
-   输出走本机 media 命令，落盘到 clips/，不动原视频。 */
+
 const VIDEO_RE = /\.(mp4|m4v|mov|webm|mkv|avi)$/i;
 
 function decorateVideoRows(box, entries, api) {

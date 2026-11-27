@@ -1,5 +1,5 @@
-// 字幕视图内核：句块 DOM、窗口渲染、双语对齐。
-// 宿主只提供音频/状态适配器，所有字幕排版逻辑放在插件里。
+
+
 const SUBTITLE_WINDOW_SIZE = 240;
 function subtitleAlignZhLines(host) {
   const items = [];
@@ -19,12 +19,12 @@ function subtitleCueNode(host, cue, ci) {
   el.className = 'cue'; el.dataset.ci = ci;
   const stamp = document.createElement('span'); stamp.className = 'stamp'; stamp.textContent = host.fmt(cue.start + state.offset);
   el.append(stamp);
-  // 桌面壳里所有音频都能精听：本地文件直接切片，离线和在线流先缓存整集再切片。
+  
   if (state.current && host.localAsrAvailable()) {
     const clip = document.createElement('button');
     clip.type = 'button'; clip.className = 'cue-clip-btn'; clip.textContent = '精听';
-    // 这句话的按钮只在 hover/聚焦这一句时可见，默认不参与 Tab 顺序；
-    // 否则键盘要空过 200 多个看不见的按钮。工具条里的「精听刚才」是键盘入口。
+    
+    
     clip.tabIndex = -1;
     clip.title = '用当前模型单独重转这句；在线单集首次会先缓存音频';
     clip.addEventListener('click', e => {
@@ -113,7 +113,7 @@ function subtitleResumeCenter(state) {
 function subtitleRenderCues(host) {
   const { state } = host;
   if (!host.pluginOn()) { host.box.innerHTML = ''; host.syncMiniCaption(); return; }
-  if (host.liveOn()) return;   // 实时模式自己管正文 DOM，别被 VTT 渲染覆盖
+  if (host.liveOn()) return;   
   host.box.innerHTML = ''; state.nodes = []; state.activeCue = -1; state.wordIdx = -1;
   state.windowStart = -1; state.windowEnd = 0;
   host.resetFind();

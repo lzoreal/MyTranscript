@@ -1,13 +1,8 @@
-/* 片段收藏：用宿主新增的 media 能力裁本机音频。
- *
- * 为什么只支持本机：远程单集要裁片段，得先整集下载（几百 MB）。静默替用户拉一遍
- * 不符合「听播客」这个场景的成本预期，所以远程单集直接提示先下载。
- * 输出是 WAV（宿主解码后写的 PCM），不追求平台兼容，只保证「能听、能定位」。
- */
+
 
 const SBT_KEY = 'bites';
 const SBT_MAX = 60;
-const SBT_SPAN = 60; // 默认裁 60 秒
+const SBT_SPAN = 60; 
 
 MyTPlugins.define('soundbite', {
   contributions: {
@@ -124,7 +119,7 @@ async function cutNow(api, payload) {
   }
   const duration = Number(st.duration) || Number(payload.duration) || 0;
   const now = Number(st.time) || 0;
-  // 以「听到的位置」为中心取 60 秒，贴开头/结尾时自动内移，不裁出半个空段。
+  
   let start = Math.max(0, now - SBT_SPAN / 3);
   let end = start + SBT_SPAN;
   if (duration && end > duration - 1) {

@@ -1,15 +1,3 @@
-//! 视频同源代理：`http://mytmedia.localhost/?u=<远端地址>`
-//!
-//! 为什么需要：播放器里 `<video>` 直接指向 libsyn 的 mp4，响应里没有 CORS 头，
-//! `createMediaElementSource` 拿到的音频会被浏览器判定为“被污染”的静默流，
-//! 于是边看边转写拿不到 PCM。把画面改走本进程代理后，视频与页面同源
-//! （并显式回 `Access-Control-Allow-Origin`），AudioWorklet 就能取到真实采样。
-//!
-//! 三个约束：
-//! - 只做 GET / HEAD，只透传 http(s)，不做 https 卸载（rustls 走 reqwest）。
-//! - 每次最多回 [`MAX_SLICE`]，靠 206 + Content-Range 让浏览器自己续着拉；
-//!   整段 381MB 一次性塞进内存会直接被打爆。
-//! - 落盘缓存按 URL 哈希命名，同一个 URL 的切片不重复下载（重复观看不再走网络）。
 
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -27,11 +15,8 @@ use tauri::http::{Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 use tokio::time::sleep;
 
-/// 单次响应的上限：8MB 够浏览器播好几秒，也不会把内存顶起来。
 const MAX_SLICE: u64 = 8 * 1024 * 1024;
-/// 封面整张进内存的上限：再大就不该整张缓存，退回直连。
 const IMG_MAX: u64 = 16 * 1024 * 1024;
-/// 封面请求用浏览器 UA：不少播客 CDN 对非浏览器 UA 直接回 403。
 const IMG_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
      (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -70,9 +55,6 @@ async fn serve<R: Runtime>(app: tauri::AppHandle<R>, request: Request<Vec<u8>>) 
     if !(target.starts_with("http://") || target.starts_with("https://")) {
         return text(StatusCode::BAD_REQUEST, "只代理 http(s) 地址");
     }
-    // 封面模式：整张取回并按 URL 落盘，命中就不出网（二次启动零远端请求）。
-    // `w=320` 让壳把封面按宽度缩一次再进浏览器：海报墙上 3000×3000 的原图
-    // 显示出来只有 195px，却要占 ~34MB 位图 + 同样大的纹理，几十张就是几百 MB。
     if query_flag(request.uri().query(), "img") {
         let want_w = query_num(request.uri().query(), "w").filter(|w| (16..=1600).contains(w));
         return serve_image(app, target, want_w).await;
@@ -105,7 +87,6 @@ async fn serve<R: Runtime>(app: tauri::AppHandle<R>, request: Request<Vec<u8>>) 
         Some(bytes) => bytes,
         None => match fetch_slice(&target, start, end).await {
             Ok(bytes) => {
-                // 缓存写失败不影响这次播放：能播就行。
                 let _ = write_cached(&path, start, &bytes);
                 bytes
             }
@@ -137,8 +118,6 @@ struct Meta {
     ctype: String,
 }
 
-/// 封面：一次取整张，同一 URL 之后只读磁盘。缓存键与切片缓存同一套哈希，
-/// `<key>.bin` 里就是完整图片、`<key>.json` 里是长度与 Content-Type。
 async fn serve_image<R: Runtime>(
     app: tauri::AppHandle<R>,
     target: String,
@@ -148,9 +127,6 @@ async fn serve_image<R: Runtime>(
         Some(dir) => dir,
         None => return text(StatusCode::INTERNAL_SERVER_ERROR, "拿不到缓存目录"),
     };
-    // 缩放结果要有自己的缓存键，否则第二次要原图时会拿到缩略版（全屏封面糊成一片）。
-    // `#pj` 标记只收 png/jpeg 的那套请求头：早期缓存里存的是 CDN 回的 webp 原图，
-    // 直接复用会让新缩略逻辑拿到解不开的字节。
     let key = match want_w {
         Some(w) => cache_key(&format!("{target}#w={w}#pj")),
         None => cache_key(&target),
@@ -165,7 +141,6 @@ async fn serve_image<R: Runtime>(
             }
         }
     }
-    // 没命中（首次或缓存残片）：抓整张，连接被掐这类瞬时失败给两次重试。
     let mut last = String::new();
     for attempt in 0..3u32 {
         match fetch_image(&target).await {
@@ -191,12 +166,9 @@ async fn serve_image<R: Runtime>(
             }
         }
     }
-    // 让前端 onerror 回落到直连地址，而不是把封面永久丢掉。
     text(StatusCode::BAD_GATEWAY, &last)
 }
 
-/// 按宽度缩封面。解码失败（avif/webp 之类的少见编码）就返回 `None`，
-/// 调用方照旧发原图——缩略是优化，不是正确性依赖。
 fn shrink_image(bytes: &[u8], want: u32) -> Option<(Vec<u8>, String)> {
     use image::imageops::FilterType;
     let img = image::load_from_memory(bytes).ok()?;
@@ -221,8 +193,6 @@ async fn fetch_image(url: &str) -> Result<(Vec<u8>, String), String> {
     let resp = client()
         .get(url)
         .header(USER_AGENT, IMG_UA)
-        // 只接受 png/jpeg：CDN 见到 avif/webp 会优先回那种编码，而 `image` 解不了
-        // （shrink_image 于是返回 None、原图直发），w= 就形同虚设。
         .header(ACCEPT, "image/png,image/jpeg,image/*;q=0.5,*/*;q=0.2")
         .timeout(Duration::from_secs(12))
         .send()
@@ -247,7 +217,6 @@ fn image_ok(bytes: Vec<u8>, ctype: &str) -> Response<Vec<u8>> {
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, ctype.to_string())
         .header(CONTENT_LENGTH, bytes.len().to_string())
-        // 本地缓存已经命中过一次，浏览器这层再长缓存就没有意义地重复读盘。
         .header(CACHE_CONTROL, "public, max-age=2592000"))
         .body(bytes)
         .unwrap_or_else(|_| text(StatusCode::INTERNAL_SERVER_ERROR, "响应构建失败"))
@@ -259,17 +228,14 @@ fn cache_dir<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<PathBuf> {
     Some(base)
 }
 
-/// 给宿主侧旁路转写用：拿同一个缓存目录，读已经下过的切片不重复走网络。
 pub fn cache_dir_for<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<PathBuf> {
     cache_dir(app)
 }
 
-/// 同一套哈希：代理写 `<key>.bin`，旁路转写写 `<key>.asr.bin`，前缀可以互相复用。
 pub fn key_for(url: &str) -> String {
     cache_key(url)
 }
 
-/// 远端总长 + 类型；代理已经探过的直接读 meta，省一次 HEAD。
 pub async fn meta_for<R: Runtime>(app: &tauri::AppHandle<R>, url: &str) -> Result<(u64, String), String> {
     if let Some(dir) = cache_dir(app) {
         if let Some(m) = read_meta(&dir, &key_for(url)) {
@@ -281,7 +247,6 @@ pub async fn meta_for<R: Runtime>(app: &tauri::AppHandle<R>, url: &str) -> Resul
     probe(url).await.map(|m| (m.total, m.ctype))
 }
 
-/// 拉一段字节（闭区间），给续传用。
 pub async fn fetch_bytes(url: &str, start: u64, end: u64) -> Result<Vec<u8>, String> {
     fetch_slice(url, start, end).await
 }
@@ -319,8 +284,6 @@ fn write_meta(dir: &Path, key: &str, meta: &Meta) -> std::io::Result<()> {
 }
 
 async fn probe(url: &str) -> Result<Meta, String> {
-    // libsyn 这类源对 HEAD 不一定给长度（甚至直接 403），所以先试 HEAD，拿不到再
-    // 用 `Range: bytes=0-0` 探一次，从 `Content-Range: bytes 0-0/12345` 反推总长。
     if let Ok(resp) = client().head(url).send().await {
         if resp.status().is_success() {
             let ctype = header_str(&resp, CONTENT_TYPE, "video/mp4");
@@ -363,7 +326,6 @@ fn total_from_range(resp: &reqwest::Response) -> Option<u64> {
 }
 
 fn parse_range(header: Option<&tauri::http::HeaderValue>, total: u64) -> Option<(u64, u64, bool)> {
-    // 返回 (start, end, 是否只回了片段)；None 表示越界。end 会被 MAX_SLICE 截断。
     if total == 0 {
         return None;
     }
@@ -388,7 +350,6 @@ fn parse_range(header: Option<&tauri::http::HeaderValue>, total: u64) -> Option<
     if end < start {
         end = start;
     }
-    // 一次别给太多：浏览器会按 Content-Range 继续要。
     if end - start + 1 > MAX_SLICE {
         end = start + MAX_SLICE - 1;
     }

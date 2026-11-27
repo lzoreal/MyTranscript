@@ -1,7 +1,4 @@
-/* layer: runtime —— 模块注册表
-   分片之间只在启动后互相调用，静态 import 只指向 00-runtime / 00-kernel / 本文件。
-   每个分片在文件末尾 registerLayer('<id>', {...})，消费者用 lazyFn / layerObject /
-   layerValue 在调用时取，避免形成循环 import。 */
+
 const registry = new Map();
 const pending = new Map();
 

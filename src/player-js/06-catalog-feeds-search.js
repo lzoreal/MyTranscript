@@ -7,9 +7,8 @@ import { lazyFn, registerLayer } from './00-layers.js';
 const addFeedFromUrl = lazyFn('10-desktop-bridge-tail', 'addFeedFromUrl');
 const openModal = lazyFn('10-desktop-bridge-tail', 'openModal');
 const startSleepTimer = lazyFn('10-desktop-bridge-tail', 'startSleepTimer');
-/* layer: bridge —— 目录/feed 缓存、OPML、在线搜索
-   本片只做该层的事，跨层调用走 kernel / host() / setState。 */
-/* ---------- catalog + local state ---------- */
+
+
 async function loadCatalog() {
   app.catalogPending = true;
   try {
@@ -73,8 +72,8 @@ function loadLocalState() {
   app.showPrefs = readJSON(SHOWPREFS_KEY, {}) || {};
   app.local = readJSON(LOCAL_KEY, []) || [];
   replacePrefs(Object.assign({ speed: 1, autoNext: false, remember: true, liveLead: LIVE_LEAD_DEFAULT, liveMse: true, volume: 1, muted: false, asrModel: ASR_MODEL_DEFAULT }, readJSON(PREFS_KEY, {}) || {}));
-  // 「单流播放」原来默认关闭、存在本地是 false。改成默认开启后老配置会一直沿用 false，
-  // 这里做一次性迁移：没写过这个标记就把它打开（之后再手动关掉照样生效）。
+  
+  
   if (!readJSON('myt-liveMseOn', false)) {
     prefs.liveMse = true;
     writeJSON('myt-liveMseOn', true);
@@ -103,13 +102,13 @@ applyVolume(false);
       });
     });
   }
-  // 界面与续播拆成两组独立设置；旧的 myt-play-mode 一次性迁移后再删掉。
+  
   const legacyMode = localStorage.getItem('myt-play-mode') || '';
   app.appearance = localStorage.getItem('myt-appearance') || (legacyMode === 'car' ? 'car' : 'default');
   app.cont = localStorage.getItem('myt-continue') || (legacyMode === 'continuous' || legacyMode === 'radio' ? legacyMode : (prefs.autoNext ? 'continuous' : 'single'));
   if (legacyMode) { try { localStorage.removeItem('myt-play-mode'); } catch (e) {} }
   document.body.classList.toggle('car-mode', app.appearance === 'car');
-  // 阅读模式记忆：逐词/逐句、跟随方式都按上次留下的恢复，否则每次启动都偷偷回到默认。
+  
   try {
     const savedMode = localStorage.getItem('myt-mode');
     if (savedMode === 'word' || savedMode === 'sentence') setState('mode', savedMode);
@@ -131,7 +130,7 @@ applyVolume(false);
   syncDockSleep();
 }
 
-/* ---------- cross-origin feed cache ---------- */
+
 let feedDbPromise = null;
 function feedDb() {
   return feedDbPromise || (feedDbPromise = new Promise((resolve, reject) => {
@@ -168,7 +167,7 @@ function feedCacheFresh(entry, now = Date.now()) {
   const at = Number(entry?.at);
   return !!entry?.xml && Number.isFinite(at) && now - at <= FEED_CACHE_TTL;
 }
-// 内存里的解析结果同样遵守 TTL；否则长时间不刷新页面会一直用旧 feed。
+
 function rememberFeed(key, feed) {
   if (!key || !feed) return;
   const at = Date.now();
@@ -195,8 +194,7 @@ async function fetchFeedText(url, options = {}) {
   const sameOrigin = abs.startsWith(location.origin);
   const cached = sameOrigin ? null : await feedCacheGet(abs);
   if (!options.force && feedCacheFresh(cached)) return cached.xml;
-  /* 桌面版先用原生命令直取：远端 RSS 的 CORS 经常直接失败，浏览器 fetch 在坏网络上还会
-     挂很久；http_text 走主进程，既绕 CORS，也不会把「在线预览」卡死。 */
+  
   if (!sameOrigin) {
     const bridge = host();
     if (bridge && typeof bridge.httpText === 'function') {
@@ -261,7 +259,7 @@ async function ensureShowFeed(show, options = {}) {
   return feed;
 }
 
-/* ---------- OPML ---------- */
+
 function decodeXml(text) {
   return String(text || '').replace(/&(amp|lt|gt|quot|apos|#\d+);/g, (m, code) => {
     if (code === 'amp') return '&';
@@ -429,7 +427,7 @@ async function copyText(text) {
   }
 }
 
-/* ---------- artwork ---------- */
+
 const COVER_GRADS = [
   ['#141a2b', '#4d6a8a'], ['#1b1410', '#8a6a3f'], ['#101d18', '#3f7a63'],
   ['#20101a', '#8a4d6d'], ['#141021', '#5f4d9a'], ['#1d1a0f', '#9a8240'],
@@ -445,7 +443,7 @@ function initialsOf(name) {
   if (/[\u3400-\u9fff]/.test(words[0])) return words[0].slice(0, 2);
   return words.slice(0, 2).map(word => word[0]).join('').toUpperCase();
 }
-/* `px` = 这张封面在页面上最多显示多宽（走壳的缩略）；不传就是原图。 */
+
 function coverHTML(show, cls, px) {
   const name = show?.name || show?.slug || 'Podcast';
   const art = show?.artwork || '';
@@ -464,9 +462,9 @@ function episodeCover(ep, show, px = 96) {
     esc(initialsOf(show?.name || '')) + '</span>' + img + '</div>';
 }
 
-/* ---------- online podcast search ---------- */
-// AntennaPod bundles these public Podcast Index credentials in
-// net/discovery/build.gradle. They are not secrets, but they are visible here too.
+
+
+
 const PODCAST_INDEX = {
   key: 'XTMMQGA2YZ4WJUBYY4HK',
   secret: 'XAaAhk4^2YBsTE33vdbwbZNj82ZRLABDDqFdKe7x',
@@ -754,7 +752,7 @@ function subscribeFromOnline(feedUrl) {
   addFeedFromUrl(feedUrl);
 }
 
-/* ---------- rankings（桌面版发现页） ---------- */
+
 const CHART_TTL = 60 * 60 * 1000;
 const CHART_PREFS_KEY = 'myt-chart-prefs';
 const CHART_ROWS_PREFIX = 'myt-chart-rows:';
@@ -858,7 +856,7 @@ async function resolveAppleFeeds(rows, storefront) {
       (Array.isArray(doc?.results) ? doc.results : []).forEach(item => {
         if (item?.feedUrl) found.set(String(item.collectionId), item);
       });
-    } catch (e) { /* 单批失败继续，最后按解析结果计数 */ }
+    } catch (e) {  }
   }
   const resolved = rows.map(row => {
     const item = found.get(row.appleId);
@@ -971,7 +969,7 @@ function syncDiscoverTabs() {
   if (!tabs) return;
   const supported = chartSupported();
   if (!supported) {
-    /* 网页版没有排行榜：不显示 tab 条，恢复原来的「在线搜索 + 本站目录」两段式。 */
+    
     tabs.hidden = true;
     const chart = $('discoverChartCard');
     if (chart) chart.hidden = true;

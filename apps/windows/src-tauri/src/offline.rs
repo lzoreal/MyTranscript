@@ -1,5 +1,3 @@
-//! 离线下载：整集音频落盘、片段缓存、文字稿/跳过点旁挂文件、目录列表与删除。
-//! 这里只碰文件系统和 http 客户端，不持有窗口状态。
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -18,7 +16,6 @@ pub fn offline_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String>
     Ok(dir)
 }
 
-/// 只留 ASCII 字母数字和 - _，避免中文/表情进入文件名（Windows 上还要躲非法字符）。
 pub fn safe_name(raw: &str) -> String {
     let mut s = String::new();
     for ch in raw.chars() {
@@ -35,9 +32,6 @@ pub fn safe_name(raw: &str) -> String {
     s
 }
 
-/// 离线文件扩展名：先看 URL 路径末尾，再看响应 content-type。
-/// 原来不管源是什么一律存 .mp3，m4a/aac 的音频会被 asset 协议按 audio/mpeg 交出去，
-/// WebView 有可能解不出来；顺带离线列表也只认 .mp3。
 pub fn ext_from_url(url: &str) -> Option<&'static str> {
     let path = url
         .split(['?', '#'])
@@ -69,7 +63,6 @@ pub fn ext_from_ctype(ct: &str) -> Option<&'static str> {
     }
 }
 
-/// 把响应体逐块写进 tmp，同时按整数百分比推进度事件；返回 (已收字节, 总字节)。
 pub async fn download_stream(
     app: &tauri::AppHandle,
     mut res: reqwest::Response,
@@ -97,7 +90,6 @@ pub async fn download_stream(
     Ok((got, total))
 }
 
-/// 整集下载到本地。进度用 `myt://offline` 事件推给前端（按百分比变化节流）。
 #[tauri::command]
 pub async fn offline_save(
     app: tauri::AppHandle,
@@ -137,7 +129,6 @@ pub async fn offline_save(
     let (got, total) = match download_stream(&app, res, &tmp, &key).await {
         Ok(v) => v,
         Err(e) => {
-            // 中断/失败留下的 .part 必须清掉，否则下次会看到一堆残包。
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
         }
@@ -153,8 +144,6 @@ pub async fn offline_save(
     Ok(path.to_string_lossy().to_string())
 }
 
-/// 精听用的音频缓存，和「离线下载」分开存：离线列表会扫 offline 目录，
-/// 缓存文件混进去会在用户列表里冒出一堆莫名其妙的条目。
 pub fn clip_cache_dir() -> Result<std::path::PathBuf, String> {
     let program_data = std::env::var("ProgramData")
         .map(std::path::PathBuf::from)
@@ -164,7 +153,6 @@ pub fn clip_cache_dir() -> Result<std::path::PathBuf, String> {
     Ok(dir)
 }
 
-/// 在线单集首次精听时把整集音频拉到缓存；已缓存就直接返回路径。
 #[tauri::command]
 pub async fn clip_audio_cache(
     app: tauri::AppHandle,
@@ -215,7 +203,6 @@ pub async fn clip_audio_cache(
     Ok(path.to_string_lossy().to_string())
 }
 
-/// MP3 头：跳过 ID3v2，找到第一个合法帧，取出比特率和采样率。
 pub fn mp3_frame_at(bytes: &[u8], from: usize) -> Option<(usize, u32, u32)> {
     let mut i = from;
     while i + 4 <= bytes.len() {
@@ -257,8 +244,6 @@ pub fn mp3_audio_start(bytes: &[u8]) -> usize {
     }
 }
 
-/// 在线精听：优先只取目标时间附近的字节（MP3 CBR 可直接按码率换算），
-/// 服务器不支持 Range 或格式不是 MP3 时，退回整集缓存。
 #[tauri::command]
 pub async fn remote_clip_transcribe(
     app: tauri::AppHandle,
@@ -320,7 +305,6 @@ pub async fn remote_clip_transcribe(
             let bytes = prefix.bytes().await.map_err(|e| format!("读取音频头失败：{e}"))?;
             let audio_start = mp3_audio_start(&bytes);
             if let Some((pos, br, _rate)) = mp3_frame_at(&bytes, audio_start) {
-                // Xing/Info 头说明是 VBR：按首帧码率算字节偏移会越走越偏，直接走整集兜底。
                 let vbr = bytes[pos..(pos + 256).min(bytes.len())]
                     .windows(4)
                     .any(|w| w == b"Xing" || w == b"Info");
@@ -356,7 +340,6 @@ pub async fn remote_clip_transcribe(
         }
     }
 
-    // 兜底：整集缓存（支持非 MP3 / 服务器忽略 Range）。
     let path = clip_audio_cache(app, url, key).await?;
     tauri::async_runtime::spawn_blocking(move || {
         localasr::transcribe_clip(&path, start_s, end_s, &model_dir)
@@ -369,8 +352,6 @@ const AUDIO_EXTS: [&str; 9] = ["mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus",
 const TRANSCRIPT_SUFFIX: &str = ".transcript.json";
 const SKIP_SUFFIX: &str = ".skip.json";
 
-/// 整集下载时顺带把词级 JSON 落到同一目录。音频和文字稿分开存：
-/// 音频可能几十 MB，文字稿几 MB，任一失败都不该拖垮另一个。
 #[tauri::command]
 pub async fn offline_save_transcript(
     app: tauri::AppHandle,
@@ -395,7 +376,6 @@ pub async fn offline_save_transcript(
         .text()
         .await
         .map_err(|e| format!("读取文字稿失败：{e}"))?;
-    // 校验一下再落盘：某些源会把登录页/HTML 当成 200 返回，存下来只会让播放页报错。
     let doc: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("文字稿不是有效 JSON：{e}"))?;
     if !doc.is_object() {
@@ -423,7 +403,6 @@ pub async fn offline_transcript_load(app: tauri::AppHandle, key: String) -> Resu
     std::fs::read_to_string(&path).map_err(|e| format!("读取离线文字稿失败：{e}"))
 }
 
-/// cue 级跳过标签：跟文字稿分开存，缺了不影响播放，只让「跳过」不可用。
 #[tauri::command]
 pub async fn offline_save_skip(app: tauri::AppHandle, url: String, key: String) -> Result<String, String> {
     let dir = offline_dir(&app)?;
@@ -478,7 +457,6 @@ pub async fn offline_list(app: tauri::AppHandle) -> Result<Vec<serde_json::Value
     let entries: Vec<std::fs::DirEntry> = std::fs::read_dir(&dir)
         .map(|rd| rd.flatten().collect())
         .unwrap_or_default();
-    // 先扫文字稿与跳过标签，再扫音频，这样每个音频条目都能带上 hasTranscript / hasSkip。
     let mut transcripts: HashMap<String, u64> = HashMap::new();
     let mut local_transcripts: HashMap<String, u64> = HashMap::new();
     let mut skips: HashMap<String, u64> = HashMap::new();
@@ -487,9 +465,6 @@ pub async fn offline_list(app: tauri::AppHandle) -> Result<Vec<serde_json::Value
         let name = name.to_string_lossy();
         let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
         if let Some(stem) = name.strip_suffix(TRANSCRIPT_SUFFIX) {
-            // 整集预转写会把稿子存在音频旁边：`<key>.<mp3>.transcript.json`。
-            // 远端下载的稿子则是 `<key>.transcript.json`，两者共存，播放时要能区分：
-            // 本地稿走 local_transcript_load，远端稿走 offline_transcript_load。
             let base = Path::new(stem);
             let local_audio = base
                 .extension()
@@ -537,7 +512,6 @@ pub async fn offline_list(app: tauri::AppHandle) -> Result<Vec<serde_json::Value
             "skipSize": skip_size,
         }));
     }
-    // read_dir 的顺序跟文件系统有关，会随增删变化；按 key 排一下，页面列表才稳定。
     out.sort_by(|a, b| {
         a.get("key")
             .and_then(|v| v.as_str())
@@ -556,7 +530,6 @@ pub async fn offline_remove(app: tauri::AppHandle, key: String) -> Result<(), St
         if path.exists() {
             std::fs::remove_file(&path).map_err(|e| format!("删除失败：{e}"))?;
         }
-        // 下载后本机整集转写的稿子跟音频同名前缀：<stem>.<ext>.transcript.json
         let local_transcript = dir.join(format!("{stem}.{ext}{TRANSCRIPT_SUFFIX}"));
         if local_transcript.exists() {
             let _ = std::fs::remove_file(&local_transcript);

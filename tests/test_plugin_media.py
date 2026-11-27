@@ -65,7 +65,6 @@ class MediaHostTest(unittest.TestCase):
         routes = (PLAYER / "07-routes-pages.js").read_text(encoding="utf-8")
         self.assertIn("myt-video-progress:", routes)
         self.assertIn("bindVideoExtras(video, ep)", routes)
-        # 正文归骨架管，锚点要按运行时（base 已内联）的样子断。
         html = (ROOT / "site" / "player.html").read_text(encoding="utf-8")
         skel = ROOT / "site" / "skeletons-defaults.js"
         if skel.is_file():
@@ -124,7 +123,6 @@ class MediaHostTest(unittest.TestCase):
         self.assertIn("decorateVideoRows", body)
         self.assertIn("api.media.extractAudio", body, "视频集要能只取音频轨")
         self.assertIn("只取音频轨", body)
-        # 视频集整集下载前必须确认，不能静默拉几百 MB
         core = (PLAYER / "05-transport-transcript-nav.js").read_text(encoding="utf-8")
         self.assertIn("ep.video", core)
         self.assertIn("这是视频单集", core)
@@ -132,7 +130,6 @@ class MediaHostTest(unittest.TestCase):
     def test_ask_is_retrieval_then_llm(self):
         body = (PLUGINS / "ask" / "main.js").read_text(encoding="utf-8")
         manifest = json.loads((PLUGINS / "ask" / "plugin.json").read_text(encoding="utf-8"))
-        # 先本地检索再让模型基于片段作答，两条路都得在
         self.assertIn("function search(", body)
         self.assertIn("function pickContext(", body)
         self.assertIn("api.llm.chat(", body)
@@ -147,7 +144,6 @@ class MediaHostTest(unittest.TestCase):
         self.assertIn("llm: only('llm', {", host)
         self.assertIn("ready: () => llmReady()", host)
         self.assertIn("chat: (system, user) => llmChat(system, user)", host)
-        # 配置只有一份，复用的是 study 引擎设置，不另存 Key
         self.assertIn("studyEngine()", host)
         self.assertIn("keyHint", host, "只回密钥末四位")
         self.assertNotIn("apiKey:", host)

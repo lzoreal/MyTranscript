@@ -1,5 +1,4 @@
-/* player 入口：按层导入，所有跨分片依赖都由模块 import 显式声明。
-   这里只保留启动顺序，不再把 10 个分片拼进同一个 IIFE。 */
+
 import './00-kernel.js';
 import './00-runtime.js';
 import './01-theme-reader-shell.js';

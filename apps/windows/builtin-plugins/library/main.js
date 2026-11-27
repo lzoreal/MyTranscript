@@ -1,4 +1,4 @@
-// 播客库功能域插件：接管订阅列表页面，空态仍指向宿主已有的发现页与导入动作。
+
 MyTPlugins.define('library', {
   contributions: {
     'page:library': {

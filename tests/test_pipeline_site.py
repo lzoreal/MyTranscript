@@ -95,7 +95,6 @@ class IncrementalPublishTests(unittest.TestCase):
             ):
                 first = site.publish_show(show, **kwargs)
                 second = site.publish_show(show, **kwargs)
-                # feed 里缺少 JSON 链接（上次导出后中断）时必须重建。
                 (root / "site" / "pod" / "feed.xml").write_text("<rss/>", encoding="utf-8")
                 third = site.publish_show(show, **kwargs)
 

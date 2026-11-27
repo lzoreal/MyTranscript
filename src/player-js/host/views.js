@@ -5,7 +5,7 @@ function isPlainContainer(value) {
   return proto === Object.prototype || proto === null;
 }
 
-/* 只代理普通对象和数组；DOM 节点、类实例保持原引用，否则方法会丢 this。 */
+
 function readonlyValue(value, cache) {
   if (!isPlainContainer(value)) return value;
   if (cache.has(value)) return cache.get(value);
@@ -22,8 +22,7 @@ function readonlyValue(value, cache) {
   return proxy;
 }
 
-/* 给旧插件桥用的白名单视图：只暴露声明过的字段与方法，
-   未声明的读取和写入都当场报错，避免把宿主内部对象整块交出去。 */
+
 export function createGuardedView(source, options = {}) {
   const read = new Set(options.read || []);
   const write = new Set(options.write || []);

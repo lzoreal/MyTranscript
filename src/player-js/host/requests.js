@@ -1,6 +1,4 @@
-/* 异步请求代次：只允许最后一次发起、且归属仍存在的请求写回界面。
-   每次 begin 同时换一个 AbortController：新请求到来、归属失效或插件停用时，
-   旧请求不只是"结果被忽略"，而是真的被叫停。 */
+
 export function createRequestGate() {
   let version = 0;
   let key = '';

@@ -1,11 +1,4 @@
-/* 广告区间：文本侧弱版。
- *
- * 明确不做的事：不做音频指纹、不做跨次下载对比、不做广告提示音检测——那需要
- * 参考音频和稳定的片源，单机 + 单文件场景下拿不到，硬做只会误杀。
- * 这里只认「字幕里明说了这是广告」的句式（sponsored by / 本节目由…赞助），
- * 命中后把相邻句子合成区间。命中率有限，所以在界面上写明「疑似」并给一次撤销：
- * 手动跳过永远可用，自动跳过默认关闭。
- */
+
 
 const ADS_KEY = 'auto';
 const PATTERNS = [
@@ -89,7 +82,7 @@ MyTPlugins.define('adscan', {
             if (st.paused || st.episodeId !== episodeId) return;
             const hit = ranges.find(r => st.time >= r.start && st.time < r.end - 0.5);
             if (!hit) return;
-            // 一次跳一段，跳完等下一次 tick；避免同一 tick 连跳造成抖动。
+            
             api.player.seek(hit.end + 0.2);
           }, 1000);
         };
@@ -104,8 +97,7 @@ MyTPlugins.define('adscan', {
   },
 });
 
-/* 把命中的句子按「间隔不超过 8 秒」合并成段；短于 6 秒且没有强句式的丢掉，
-   因为单句「advertisement」可能只是节目里提了一句广告这个词。 */
+
 function analyze(cues) {
   const hits = [];
   for (let i = 0; i < cues.length; i += 1) {

@@ -1,10 +1,4 @@
-/* Podcasting 2.0 扩展：只做「把 feed 里已经写着的东西显示出来」。
- *
- * 这两块字段是真实存在于 RSS 里的，但换了播放器就丢：podcast:person（谁在这集里、
- * 什么角色）、podcast:alternateEnclosure（同一集还有别的音源/视频源）。
- * 本插件不接管选源播放——那要动播放内核，换个源就得重建解码与字幕时间轴，
- * 留到有真实需求再说。现在能做的：显示、复制直链、标明是视频源。
- */
+
 
 MyTPlugins.define('podcast20', {
   contributions: {

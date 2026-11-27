@@ -1,5 +1,5 @@
-// 字幕数据内核：JSON/VTT 解析、词级对齐、句子切分、双语合并。
-// 这个文件由 Rust 在注入 main.js 之前拼进同一个脚本作用域，不依赖播放器私有变量。
+
+
 const tsec = t => {
   const m = /^(\d+):(\d{2}):(\d{2})\.(\d{3})$/.exec(t);
   return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) + (+m[4]) / 1000 : NaN;
@@ -9,8 +9,8 @@ function jsonWords(words) {
   return words.map(w => Array.isArray(w) ? w : [w.w, Math.round((w.s || 0) * 1000), Math.round(((w.e || 0) - (w.s || 0)) * 1000)]);
 }
 function splitJsonBody(text) {
-  // 导出格式固定是「英文\n译文」。第二行没有汉字就当作缺译文：模型偶尔把英文
-  // 原文写进译文位，交给 splitBilingual 按脚本猜会把两行英文拼成一句。
+  
+  
   const raw = String(text || '');
   const cut = raw.indexOf('\n');
   if (cut < 0) return { en: raw.trim(), zh: '' };
@@ -28,11 +28,7 @@ function splitBilingual(text) {
   }
   return { en: raw.slice(0, cut).trim(), zh: raw.slice(cut + 1).trim() };
 }
-/* 词级 JSON 的 segments 是「英文 + 译文」同段导出的，中文和英文天然一一对应。
-   旧版曾用时长短/汉字数做相关，猜「译文整体落后几句」；这个启发式会被一句长停顿
-   误导，一旦锁到负偏移就永不回退，把本来对齐的译文整体左移（SmartLess 13:19 就是
-   这样错的）。中文时间戳本来就跟着同段英文，merge() 会按时间窗口配对，所以这里
-   不再做任何猜测，原样交给 merge()。 */
+
 function parseJson(doc) {
   const sentences = Array.isArray(doc.sentences) ? doc.sentences.map(s => ({
     startTime: s.start, endTime: s.end,
@@ -50,7 +46,7 @@ function parseJson(doc) {
     if (!en && !split.zh) continue;
     vtt.push({ start, end, speaker: s.speaker || '', text: en });
     side.push({ start: Math.round(start * 1000), end: endMs, speaker: s.speaker || '', text: en || split.zh, words: jsonWords(s.words) });
-    // 永远 push：译文偶尔缺失，索引也必须和英文一一对应，否则整集会错位。
+    
     zh.push({ start, end, text: split.zh });
   }
   return {
@@ -59,7 +55,7 @@ function parseJson(doc) {
     zhVtt: zh.length ? zh : null,
   };
 }
-// 英文 VTT 已不发布时，用词级 sidecar 的段文本当作 cue 源。
+
 function vttFromSidecar(sidecar) {
   const segs = Array.isArray(sidecar?.segments) ? sidecar.segments : [];
   return segs.map(s => {
@@ -270,14 +266,14 @@ function finalizeCues(cues) {
   cues.forEach((c, i) => {
     const fallbackEnd = c.end != null ? c.end : c.start + Math.max(2, (c.text || '').length / 15);
     let speechStart = c.words.length ? c.words[0].s : c.start;
-    // 不因首词与第二词之间有较长停顿就直接跳过首词：这可能是真实停顿，
-    // 跳过会让整句直到第二个词才激活。真正异常的长首词由下面的重叠检测单独处理。
+    
+    
     const speechEnd = c.words.length ? Math.max(...c.words.map(w => w.e)) : fallbackEnd;
     c.i = i; c.speechStart = speechStart; c.speechEnd = speechEnd; c.hasWords = c.words.length > 0;
   });
-  // 首词被拉成 >1.5 秒、且压住上一句的句尾：它是对齐粘过来的上一句尾巴，
-  // 实际语音从第二个词开始（899 的 "And" 2.7 秒）。激活起点跳过它。
-  // 只对修正过的 sidecar 生效；词级 JSON 的首词就是 ASR 判定的词，跳过会漏字。
+  
+  
+  
   for (let i = 1; i < cues.length; i++) {
     const c = cues[i], lead = c.words[0];
     if (!c.native && c.words.length > 1 && lead && lead.e - lead.s > 1.5 && lead.s < cues[i - 1].speechEnd - 0.2) {
@@ -309,13 +305,13 @@ function smoothCompressedWords(words) {
 function merge(vtt, sidecar, zhVtt, options = {}) {
   const segs = Array.isArray(sidecar?.segments) ? sidecar.segments : [];
   const native = sidecar?.native === true;
-  // 长度相等也可能是两条流各自漂移；先按时间抽查，抽不上再退回逐条匹配。
+  
   const aligned = segs.length === vtt.length && vtt.every((c, i) =>
     Math.abs((Number(segs[i]?.start) || 0) / 1000 - c.start) < 1.5);
   const zh = Array.isArray(zhVtt) ? zhVtt : [];
-  // 中文永远按时间找，不再“长度相等就按下标取”。
-  // 规则：译文起点必须落在本句起点前 0.8s ~ 本句结束+0.25s 的窗口里；
-  // 找不到就宁可留空，也不把上一句/下一句的译文贴过来。
+  
+  
+  
   const zhForCue = cue => {
     const start = Number(cue.start) || 0;
     const end = Number.isFinite(cue.end) ? cue.end : start + 2;

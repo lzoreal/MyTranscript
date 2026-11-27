@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-# transcribe 需要这些名字，导入阶段不真正加载重依赖。
 sys.modules.setdefault("faster_whisper", types.SimpleNamespace(WhisperModel=object))
 google = sys.modules.setdefault("google", types.ModuleType("google"))
 genai = sys.modules.setdefault("google.genai", types.ModuleType("google.genai"))
@@ -35,9 +34,9 @@ class MissingIndexTests(unittest.TestCase):
     def test_only_sentences_without_chinese_are_selected(self):
         doc = document([
             {"en": "Good line.", "zh": "好句子。"},
-            {"en": "Echoed line.", "zh": "Echoed line."},       # 模型回英文原文
+            {"en": "Echoed line.", "zh": "Echoed line."},
             {"en": "Empty line.", "zh": ""},
-            {"en": "example.com", "zh": "example.com"},          # 链接照抄，不算缺
+            {"en": "example.com", "zh": "example.com"},
         ])
         self.assertEqual(fix.missing_indices(doc), [1, 2])
 

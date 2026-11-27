@@ -1,5 +1,3 @@
-//! 识别模型：清单、下载（多镜像 + 断点分块）、安装目录、导入与删除、模型状态列表。
-//! 模型本体不进仓库，这里只负责按清单拼 URL 并落到 ProgramData。
 
 use std::time::Duration;
 
@@ -15,7 +13,6 @@ struct ModelSpec {
     lang: &'static str,
     desc: &'static str,
     repo: &'static str,
-    /// (远端文件名, 本地规范化文件名)
     files: &'static [(&'static str, &'static str)],
 }
 
@@ -92,7 +89,6 @@ const MODELS: [ModelSpec; 4] = [
     },
 ];
 
-// 国内直连官方的 Hugging Face 经常超时，镜像放前面先试；镜像挂了再回官方。
 const MODEL_MIRRORS: [&str; 2] = ["https://hf-mirror.com/", "https://huggingface.co/"];
 
 
@@ -141,7 +137,6 @@ pub fn installed(dir: &std::path::Path) -> bool {
     nonempty("encoder.onnx") && nonempty("decoder.onnx") && nonempty("tokens.txt")
 }
 
-/// 老布局的两个候选位置：ProgramData 下的老目录，和旧的 app_data 目录。
 fn legacy_sources(app: &tauri::AppHandle) -> Vec<std::path::PathBuf> {
     let mut sources = Vec::new();
     if let Ok(program_data) = std::env::var("ProgramData") {
@@ -157,17 +152,10 @@ fn legacy_sources(app: &tauri::AppHandle) -> Vec<std::path::PathBuf> {
     sources
 }
 
-/// 搬迁只做一次：成功后写标记。没有这个标记，用户删掉 en-mini 后，
-/// 下一次 `asr_models` 会再跑一遍搬迁，把老目录的 41 MB 原样拷回来，
-/// 界面上就成了「删了又回来」（2026-11-27 实测：删完同一次刷新 model.json
-/// 就以新时间重建，onnx 因 fs::copy 保留老 mtime）。
 fn legacy_marker(root: &std::path::Path) -> std::path::PathBuf {
     root.join(".legacy-en-mini-migrated")
 }
 
-/// 老版本的模型放在 `sherpa-en-20M`（文件名是 epoch 原名），新版统一进
-/// `models/<id>/` 并重命名成 encoder.decoder.joiner.onnx。这里做一次性搬迁，
-/// 让已经下过 41 MB 的用户不用再下一遍。
 pub fn migrate_legacy(app: &tauri::AppHandle) {
     let Ok(root) = models_root() else { return };
     let marker = legacy_marker(&root);
@@ -209,8 +197,6 @@ pub fn write_model_json(
         .map_err(|e| format!("写模型清单失败：{e}"))
 }
 
-/// 缺哪个下哪个，边下边把进度 emit 给设置页。
-/// 支持断点续传（`.part` 留着，下次带 Range 接着下）与取消（页面塞进 `asr_cancel`）。
 async fn download_model_file(
     app: &tauri::AppHandle,
     state: &AppState,
@@ -244,7 +230,6 @@ async fn download_model_file(
         if resume > 0 {
             req = req.header(reqwest::header::RANGE, format!("bytes={resume}-"));
         }
-        // 镜像有时连上了却迟迟不回响应头；60 秒拿不到就换下一个源，别整页干等。
         let res = match tokio::time::timeout(Duration::from_secs(60), req.send()).await {
             Err(_) => {
                 last = "响应超时".to_string();
@@ -260,7 +245,6 @@ async fn download_model_file(
                 continue;
             }
         };
-        // 服务器认 Range 才续传；回 200 说明它把整个文件重新发了，只能从头写。
         let resuming = resume > 0 && res.status() == reqwest::StatusCode::PARTIAL_CONTENT;
         let start_at = if resuming { resume } else { 0 };
         let total = res.content_length().map(|len| len + start_at);
@@ -288,8 +272,6 @@ async fn download_model_file(
                 );
                 return Err("已取消下载".to_string());
             }
-            // 镜像偶尔会卡住几十秒；给每个分块 3 分钟上限，真断了自己失败退出，
-            // 别让设置页一直停在「下载中」等 30 分钟总额超时。
             match tokio::time::timeout(Duration::from_secs(180), res.chunk()).await {
                 Err(_) => {
                     failed = Some("读取超时（断点已保留）".to_string());
@@ -324,7 +306,6 @@ async fn download_model_file(
         }
         drop(file);
         if let Some(reason) = failed {
-            // 保留 .part，下次进来能从断点接着下。
             last = reason;
             continue;
         }
@@ -347,8 +328,6 @@ async fn download_model_file(
     Err(format!("下载模型 {remote} 失败（{last}）"))
 }
 
-/// 列出内置模型与导入模型的安装状态。
-/// 首次启动会搬老目录里的 41 MB 模型——这个拷贝放进阻塞线程池，别卡住设置页/主线程。
 #[tauri::command]
 pub async fn asr_models(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || list_models(&app))
@@ -401,7 +380,6 @@ pub fn list_models(app: &tauri::AppHandle) -> Result<serde_json::Value, String> 
     Ok(serde_json::Value::Array(items))
 }
 
-/// 没下完的 `.part` 总字节：告诉页面「已有 X MB，可续传」。
 pub fn part_bytes(dir: &std::path::Path) -> u64 {
     let mut total = 0u64;
     if let Ok(entries) = std::fs::read_dir(dir) {
@@ -415,7 +393,6 @@ pub fn part_bytes(dir: &std::path::Path) -> u64 {
     total
 }
 
-/// 准备模型目录：缺哪个下哪个，下完返回绝对路径。第二次进来直接返回缓存。
 #[tauri::command]
 pub async fn asr_prepare(
     app: tauri::AppHandle,
@@ -424,11 +401,9 @@ pub async fn asr_prepare(
 ) -> Result<String, String> {
     let id = model.unwrap_or_else(|| "en-mini".to_string());
     let spec = spec_by_id(&id).ok_or_else(|| format!("未知模型：{id}"))?;
-    // 新的一次下载把上一次的「取消」清掉，否则刚重试就立刻被取消。
     if let Ok(mut set) = state.asr_cancel.lock() {
         set.remove(spec.id);
     }
-    // 老目录迁移可能要拷几十 MB，放阻塞线程池里做。
     {
         let app = app.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || migrate_legacy(&app)).await;
@@ -451,7 +426,6 @@ pub async fn asr_prepare(
     Ok(dir.to_string_lossy().to_string())
 }
 
-/// 取消正在进行的模型下载：保留 `.part`，下次点下载会从断点续传。
 #[tauri::command]
 pub fn asr_cancel(state: State<'_, AppState>, model: String) -> Result<(), String> {
     if model.is_empty() {
@@ -465,7 +439,6 @@ pub fn asr_cancel(state: State<'_, AppState>, model: String) -> Result<(), Strin
     Ok(())
 }
 
-/// 在资源管理器里打开模型目录，方便用户备份/清理。
 #[tauri::command]
 pub fn asr_open_dir(model: String) -> Result<(), String> {
     if model.is_empty()
@@ -495,7 +468,6 @@ pub fn asr_open_dir(model: String) -> Result<(), String> {
     }
 }
 
-/// 删除一个模型目录。是否「正在使用」由页面拦（壳里不存选择状态）。
 #[tauri::command]
 pub fn asr_remove(app: tauri::AppHandle, model: String) -> Result<(), String> {
     if model.is_empty()
@@ -511,12 +483,10 @@ pub fn asr_remove(app: tauri::AppHandle, model: String) -> Result<(), String> {
         return Err(format!("模型不存在：{model}"));
     }
     if model == "en-mini" {
-        // 先钉住「搬迁已做过」，否则下一次列表刷新又会从老目录复活。
         let _ = std::fs::write(legacy_marker(&root), b"1");
     }
     std::fs::remove_dir_all(&dir).map_err(|e| format!("删除模型失败：{e}"))?;
     if model == "en-mini" {
-        // 老目录是同一份 41 MB，删除就该一起清掉，免得磁盘上还留着。
         for src in legacy_sources(&app) {
             let _ = std::fs::remove_dir_all(src);
         }
@@ -546,8 +516,6 @@ pub fn slugify(name: &str) -> String {
     }
 }
 
-/// 导入本地模型文件夹：把 encoder/decoder/joiner/tokens 复制进 ASCII 目录，
-/// 原目录可以随便放（中文路径也行），识别只认复制后的这一份。
 #[tauri::command]
 pub fn asr_import(app: tauri::AppHandle, path: String) -> Result<serde_json::Value, String> {
     use std::path::Path;

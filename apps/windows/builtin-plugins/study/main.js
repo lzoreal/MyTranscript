@@ -1,5 +1,5 @@
-// 学英语插件：句子卡、整集总结、复习、练习、生词本和词卡都归它。
-// 字幕插件关闭时没有 cue，学习插件即使启用也保持不可用。
+
+
 MyTPlugins.define('study', {
   contributions: {
     'capability:study': {
@@ -21,7 +21,7 @@ MyTPlugins.define('study', {
           study.registerUi(createStudyUi(api, study.host()));
         }
         document.body.classList.add('study-plugin-on');
-        // 宿主按 claim 的返回值做卸载清理：停用插件后别把 body 的类名留在页面上。
+        
         return () => {
           document.body.classList.remove('study-plugin-on');
           delete document.body.dataset.studyPlugin;

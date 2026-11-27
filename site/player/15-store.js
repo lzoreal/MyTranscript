@@ -1,18 +1,4 @@
-/* layer: store —— localStorage 的唯一读写口
-   这个仓库里有 16 个 key（`myt-theme*`、`myt-reader`、`myt-prefs`、`myt-showprefs`、
-   `myt-scroll`、`myt-mode`、`progress.json` 的前端副本 `myt-progress-*`…），
-   外加两族动态键（`myt-ep-<id>`、`myt-rail-<slug>`）。以前 `readJSON / writeJSON`
-   住在 05，其余 60 多处直接 `localStorage.getItem/setItem`。
 
-   接口：
-     readJSON(key, fallback)        —— 读，坏数据回退到 fallback，不抛
-     writeJSON(key, value)          —— 写，配额满时静默失败（用户不该看到 toast）
-     removeKey(key)                 —— 删
-     listKeys(prefix)               —— 按前缀列键（动态键族的唯一遍历入口）
-     migrateKey(from, to, normalize) —— 老键迁到新键，保留原值、迁完删老键
-
-   `subscribe` 故意没做：目前没有任何跨层"写入后要通知"的真实场景，
-   等出现第二个真实订阅方再加，别先造一个没人挂的适配器。 */
 import { registerLayer } from './00-layers.js';
 
 function readJSON(key, fallback) {

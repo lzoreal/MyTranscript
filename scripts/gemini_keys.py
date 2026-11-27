@@ -56,7 +56,6 @@ def _default_factory(api_key: str):
     from google import genai
     from google.genai import types
 
-    # SDK 默认不设请求超时：Gemini 卡住不回包时，一集能把整个 6 小时 job 耗光。
     return genai.Client(
         api_key=api_key,
         http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS),
@@ -77,10 +76,6 @@ class GeminiKeyRing:
         if not keys:
             raise QuotaExhausted("没有任何可用的 Gemini key")
         self._keys = list(keys)
-        # 先走完一个模型的所有 key 再换模型：日额度是整块没的，同模型内换 key 救不回来。
-        # models=None 表示调用方自己带模型名，桶只按 key 分。
-        # dead 按模型给出"已判死"的 key：同一个 job 里反复新建环时直接跳过，
-        # 否则每批都会从 #1 重新撞一遍 429。
         dead = dead or {}
         self._slots = [
             (model, key)
@@ -89,13 +84,10 @@ class GeminiKeyRing:
             if key not in dead.get(model, ())
         ]
         self._clients: dict[str, Any] = {}
-        # 各分片从不同的桶起跑，否则所有 job 同时压在同一把 key 上。
         self._index = int(start) % len(self._slots) if self._slots else 0
         self._factory = factory or _default_factory
         self.requests = 0
-        # 已用掉的"全 key 429 冷却"次数（每进程上限，防止每日额度用完后一直等）
         self.cooldowns = 0
-        # 每次切换的原因（"quota" / "auth"）：最后一次的原因决定是"配额用完"还是"key 全被拒"
         self.switch_kinds: list[str] = []
 
     def __len__(self) -> int:

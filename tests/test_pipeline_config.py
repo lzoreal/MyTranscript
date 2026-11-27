@@ -38,7 +38,6 @@ class ConfigTests(unittest.TestCase):
                 pcfg.load_feeds(path)
 
     def test_sharding_is_stable_and_partitions_episodes(self):
-        # 一个节目 121 集也必须能切给多个 job：同一份候选集的分片结果可复现。
         episodes = [{"guid": f"g{i}"} for i in range(121)]
         parts = [pcfg.shard_episodes(episodes, shard=i, shards=8) for i in range(8)]
         self.assertEqual(sum(len(part) for part in parts), 121)

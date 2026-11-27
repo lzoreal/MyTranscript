@@ -74,7 +74,6 @@ class ResetTests(unittest.TestCase):
                 "g2": {"vtt_filename": "B.vtt"},
             }}}}), encoding="utf-8")
             seed.seed(progress, "pod", root / "data", shards=2)
-            # 真跑出来的集不该被 reset 带走
             shard = seed.shard_of("g2", 2)
             path = root / "data" / "pod" / f"state-{shard}.json"
             state = json.loads(path.read_text(encoding="utf-8"))

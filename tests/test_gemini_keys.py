@@ -46,8 +46,6 @@ class RingTests(unittest.TestCase):
             keys_mod.GeminiKeyRing([])
 
     def test_rotates_through_every_model_before_giving_up(self):
-        # 日额度按 (key, model) 计：一个模型的 key 全耗尽只是少了一份额度，
-        # 必须继续换下一个模型；轮换表上所有模型的所有 key 都用完才算耗尽。
         ring = keys_mod.GeminiKeyRing(
             ["key-aaaa", "key-bbbb"],
             factory=lambda k: object(),
@@ -77,7 +75,6 @@ class RingTests(unittest.TestCase):
         self.assertNotIn("key-aaaa", ring.label(), "标签不能泄露完整 key")
 
     def test_start_offset_spreads_shards_over_models(self):
-        # 各分片从不同槽位起跑：2 模型 × 2 key 时，第 4 片落在第二个模型上。
         ring = keys_mod.GeminiKeyRing(
             ["k1", "k2"], factory=lambda k: object(), models=["m1", "m2"], start=3
         )

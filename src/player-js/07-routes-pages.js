@@ -20,9 +20,8 @@ const syncMiniCaption = lazyFn('09-player-integration', 'syncMiniCaption');
 const syncReaderTop = lazyFn('09-player-integration', 'syncReaderTop');
 const closeThemePop = lazyFn('10-desktop-bridge-tail', 'closeThemePop');
 const syncAutoNextSwitch = lazyFn('10-desktop-bridge-tail', 'syncAutoNextSwitch');
-/* layer: view —— 路由与页面渲染（renderPage 派发）
-   本片只做该层的事，跨层调用走 kernel / host() / setState。 */
-/* ---------- routing ---------- */
+
+
 function updateDocumentTitle() {
   const route = app.route || parseRoute();
   let label = PAGE_NAMES[route.page] || 'MyTranscript';
@@ -50,7 +49,7 @@ function applyRoute() {
   document.querySelectorAll('.page.anim-page-leave').forEach(el => el.classList.remove('anim-page-leave'));
   const current = document.querySelector('.page.active');
   const nextId = 'page-' + route.page;
-  /* 页面退出只做一次短淡出；减少动态效果或标签页不可见时直接切换。 */
+  
   if (current && current.id !== nextId && !motionReduced() && !document.hidden) {
     current.classList.add('anim-page-leave');
     pageExitTimer = setTimeout(() => {
@@ -64,17 +63,14 @@ function applyRoute() {
 }
 function applyRouteNow(route) {
   app.route = route;
-  /* routePage 是此刻真正打开的页面，lastPage 只留给返回按钮用「上一页」。
-     两者混用会让播放器/视频页把自己的页面记成上一页，返回按钮就原地跳。 */
+  
   const currentPage = app.routePage || '';
-  /* 先排除别名与未知路由，别让一次无效跳转先保存/清零首页位置。 */
+  
   if (route.page === 'echo') { navigate('stats'); return; }
   if (!PAGE_NAMES[route.page]) { navigate('home'); return; }
-  /* 全屏封面是原生 dialog，盖在整个应用上；换页（尤其 Alt+左键/历史返回）时
-     不关它，就会回到首页后仍被一整屏封面糊住，而且 Esc 之外没有任何出口。 */
+  
   if ($('coverStage')?.open) closeCoverStage();
-  /* 首页和别的页共用一个滚动容器：离开首页时把墙的位置记下来，回来时还原。
-     任何别的页面切换也一并归零，否则播客库滚到一半再切发现页，会从半截开始。 */
+  
   const sc = document.querySelector('.main');
   const jumpTop = top => {
     if (!sc) return;
@@ -86,17 +82,15 @@ function applyRouteNow(route) {
       app.homeScroll = sc.scrollTop;
       app.homeScrollX = sc.scrollLeft;
       app.homeWallCount = document.getElementById('homeRecommended')?.querySelectorAll('.pod-card').length || 0;
-      /* 连“当时选中的是哪一块”一起记下来：从详情页退回来只还原滚动位置的话，
-         墙停在原地但没有选中框，看不出自己刚点的是哪一档。 */
+      
       const cur = document.querySelector('#homeRecommended .pod-card.is-cursor');
       app.homeCursorSlug = cur ? tileSlugOf(cur) : '';
     }
     if (route.page !== 'home') jumpTop(0);
   }
-  // 离开视频页就一起收：画面停、旁路转写停（进度已由 timeupdate 落盘，回来自动接上）。
+  
   if (currentPage === 'video' && route.page !== 'video') leaveVideoPage();
-  /* 播放器的沉浸/壁纸/侧栏是播放页专属，离开后必须退回普通外壳，
-     否则首页会带着 body.immersive 把底栏藏掉，或者整屏壁纸盖住应用。 */
+  
   if (currentPage === 'player' && route.page !== 'player') {
     if (state.wallpaper) setWallpaper(false).catch(() => {});
     if (state.immersive) setImmersive(false);
@@ -109,9 +103,7 @@ function applyRouteNow(route) {
   }
   app.routePage = route.page;
   if (currentPage && currentPage !== route.page) app.lastPage = currentPage;
-  /* 返回按钮要「从哪来回哪去」：只有无参页面进栈，单集/播放器不占位。
-     否则首页 → 节目 → 单集 →（历史返回）节目的路径会把 lastPage 落成 episode，
-     按钮退化成「返回播客库」，回不到首页。 */
+  
   if (BACK_PAGES.includes(route.page)) {
     const trail = app.pageTrail = Array.isArray(app.pageTrail) ? app.pageTrail : [];
     if (trail[trail.length - 1] !== route.page) {
@@ -121,7 +113,7 @@ function applyRouteNow(route) {
   }
   const isPlayer = route.page === 'player';
   document.body.classList.toggle('player-open', isPlayer);
-  // 首页自己的 hero 已经有搜索框，顶栏那个不再重复出现。
+  
   document.body.classList.toggle('on-home', route.page === 'home');
   document.querySelectorAll('.page').forEach(el => el.classList.toggle('active', el.id === 'page-' + route.page));
   document.querySelectorAll('[data-route]').forEach(el => {
@@ -147,7 +139,7 @@ function applyRouteNow(route) {
   closeThemePop();
   if (isPlayer) { destroyV2Page(); openPlayerRoute(route); return; }
   renderPage(route.page, route);  emitPlugin('route:change', { page: route.page, args: route.args });
-  // 新页面渲染时焦点/滚动锚点会把 .main 顶到半截；渲染完再归零，别让统计页从首页的几百像素处开始
+  
   if (route.page !== 'home' && sc) {
     const zero = () => {
       if (app.routePage !== route.page) return;
@@ -162,9 +154,7 @@ function applyRouteNow(route) {
     const plane = foliaPlane();
     const left = app.homeScrollX != null ? app.homeScrollX : Number(plane?.dataset.blockW || 0);
     if (sc) {
-      /* 正在播放时回首页：镜头直接追到播放的那块（Folia 的 locate 也是这个含义），
-         不再“还原上次滚到哪儿”——两者一起做会互相拉扯，镜头刚追过去又被拉回原位。
-         没有播放才回落到上次的滚动位置 / 选中的那块。 */
+      
       const playing = state.current ? (() => {
         syncPlayingTiles();
         return document.querySelector('#homeRecommended .pod-card.is-playing-tile');
@@ -182,7 +172,7 @@ function applyRouteNow(route) {
         syncMini();
         return;
       }
-      // 墙会先补回上次的纵深再能滚到底；高度不够时多试几次，别把位置截在旧墙底
+      
       let tries = 0;
       const restore = () => {
         if (app.routePage !== 'home') return;
@@ -204,7 +194,7 @@ function applyRouteNow(route) {
             if (r.width < 1 || offX > 80 || offY > 80) centerTileAnywhere(card);
           }
         }
-        // 墙在这一屏还没铺够时滚动会被截住，多试几轮，直到位置真的落回原处
+        
         if ((Math.abs(sc.scrollTop - top) > 4 || sc.scrollHeight < top + sc.clientHeight) && tries++ < 8) setTimeout(restore, 150);
       };
       requestAnimationFrame(restore);
@@ -248,9 +238,7 @@ async function openPlayerRoute(route) {
     const episodes = state.episodes.length ? state.episodes : episodesOf(show);
     if (episodes.length) selectEpisode(episodes[0], true);
   } else if (subtitlePluginOn() && box && box.dataset.nativeAudio === '1') {
-    /* 之前在「字幕插件未启用」的音频模式下停过这一集：插件刚被重新启用，
-       阅读区还挂着那条旧说明，cue 数据也是空的。回到本集时补载一次文字稿，
-       否则用户只能去点别的单集再点回来才会恢复。 */
+    
     selectEpisode(state.current, true);
   }
   if (t > 0 && state.current?.id === ep && state.show?.slug === show.slug) {
@@ -258,9 +246,9 @@ async function openPlayerRoute(route) {
     seekTo(t);
   }
   syncReaderTop(); syncMini(); syncBookmarkBtn();
-  // 从悬浮栏或别的页面进入时，当前句可能已经高亮，但 reader 之前是隐藏的，
-  // 高亮句并不在视野内；布局可同步读取，直接带回视野。
-  // 字幕尚未加载时保留 pendingFollow，由首帧 paint 在句子上线后强制滚动。
+  
+  
+  
   if (state.cues.length) {
     returnToCue();
     setState('pendingFollow', false);
@@ -273,18 +261,16 @@ function renderPage(page, route) {
     return;
   }
   if (page === 'downloads') {
-    /* 进下载页先按磁盘实际内容重读一次。壳推的 myt://offline 事件可能没到
-       （窗口失焦、监听还没挂上、限流），只信事件的话页面就是进应用时的旧快照，
-       表现就是「下载完了，列表里没有，刷新一下才出来」。 */
+    
     refreshOffline();
   }
   if (renderV2Page(page)) {
     enhanceClickableRows();
     applySlotMounts(document);
-    // 首页现在由 home 插件渲染，宿主只在它画完之后补一张「继续看视频」卡。
+    
     if (page === 'home') {
-      // 首页由 home 插件渲染，但「继续收听」必须由宿主再校验一次：
-      // 插件可能来自旧安装，仍会把已删除本地文件的孤儿进度画成卡片。
+      
+      
       renderHomeContinue();
       appendHomeVideoCard();
       renderHomeOnboard();
@@ -300,8 +286,7 @@ function renderPage(page, route) {
   else if (page === 'discover') renderDiscover();
   else if (page === 'search') renderSearch(route.args[0] || '');
   else if (page === 'podcast') {
-    /* #/podcast 不带 slug 是「回主页」的入口（顶栏的 ← 主页），不是某一档节目：
-       以前按空 key 去查节目，查不到就弹「找不到这档节目」再跳回家，每次回主页都闪一个假错误。 */
+    
     const showKey = route.args[0] || '';
     if (!showKey) { navigate('home'); return; }
     renderPodcast(showKey); afterPodcastRender();
@@ -313,8 +298,7 @@ function renderPage(page, route) {
   else if (page === 'stats') renderStats();
   else if (page === 'favorites') renderFavorites();
   else if (page === 'bookmarks') {
-    /* 书签是「按句收藏」，字幕能力关掉后连入口都收起了：直接的手打 hash 也改道收藏页，
-       不留在空页面上。 */
+    
     if (!subtitlePluginOn()) { navigate('favorites'); return; }
     renderBookmarks();
   }
@@ -326,7 +310,7 @@ function renderPage(page, route) {
   applySlotMounts(document);
 }
 
-/* ---------- shared page fragments ---------- */
+
 function enhanceClickableRows() {
   document.querySelectorAll('[data-open-episode],[data-open-podcast],[data-resume],[data-play-episode]').forEach(el => {
     if (el.matches('button, a, input, select, textarea') || el.closest('button, a')) return;
@@ -372,8 +356,7 @@ function transcriptCoverage(show) {
   const done = Number(show?.transcript_count) || 0;
   return total > 0 && done > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
 }
-/* 字幕是桌面插件能力。网页版没有宿主，不能沿用“100% 覆盖”的说法；
-   所有徽章、详情、单集页统一走这里，避免文案说有、点进去却没有。 */
+
 function subtitleCapability() {
   try { if (subtitlePluginOn()) return 'on'; } catch (e) {}
   return host() ? 'desktop-off' : 'web';
@@ -381,7 +364,7 @@ function subtitleCapability() {
 function subtitleCardBadge(show) {
   const cap = subtitleCapability();
   if (cap === 'on') return show?.transcript_count ? '双语词级文字稿' : '增强文字稿';
-  /* 插件关掉就当作“这个应用没有字幕”，卡片上不再挂任何相关徽章。 */
+  
   return cap === 'web' ? '网页版仅音频' : '';
 }
 function subtitleShowSuffix(show) {
@@ -393,7 +376,7 @@ function subtitleShowSuffix(show) {
 function subtitleKvLabel(show) {
   const cap = subtitleCapability();
   if (cap === 'on') return show?.builtin ? '双语词级' : '无';
-  /* 空串＝这一行整行不渲染，节目资料里不再出现“文字稿”一栏。 */
+  
   return cap === 'web' ? '网页版仅音频' : '';
 }
 function subtitleEpisodeLabel(show, ep) {
@@ -407,7 +390,7 @@ function coverageHTML(show) {
   const total = Number(show?.episode_count) || 0;
   const done = Number(show?.transcript_count) || 0;
   if (!show?.builtin || !total || !done) return '';
-  // 网页版没有字幕插件，覆盖率数字只会制造“点了却没有”的落差。
+  
   if (subtitleCapability() !== 'on') return '';
   return '<span class="pill">文字稿 ' + done + '/' + total + ' 集 · ' + transcriptCoverage(show) + '%</span>';
 }
@@ -420,7 +403,7 @@ function podCardHTML(show) {
   const badge = badgeLabel
     ? '<span class="pill' + (show.builtin && subtitleCapability() === 'on' ? '' : ' dim') + '">' + badgeLabel + '</span>'
     : '';
-  // 内置订阅→进节目页管理；内置未订阅→订阅；站外订阅→进节目页（不把“＋”做成退订）
+  
   const subscribed = isSubscribed(show.slug);
   const actionLabel = show.builtin ? (subscribed ? '管理中' : '订阅') : '打开';
   const action = show.builtin
@@ -441,7 +424,7 @@ function podCardHTML(show) {
     '<span class="pill dim">' + (count ? count + ' 集' : '—') + '</span></div>' + latestLine +
     '</a><div class="pod-actions">' + action + '</div></div>';
 }
-/* ---- 主题动效钩子：瓦片 → 节目页封面延续；正在播放的单集行标记 ---- */
+
 let coverFeFrom = null;
 document.addEventListener('pointerdown', (e) => {
   const card = e.target && e.target.closest ? e.target.closest('.pod-card') : null;
@@ -457,7 +440,7 @@ function afterPodcastRender() {
   syncPlayingRows();
 }
 
-/* 把瓦片的位置写成 CSS 变量喂给封面：主题用它能做“从这块瓦片原位放大成通栏封面”。 */
+
 function applyCoverFe() {
   const hero = document.querySelector('#page-podcast .show-hero');
   const from = coverFeFrom;
@@ -495,7 +478,7 @@ function syncPlayingRows() {
     else row.classList.remove('is-playing-live');
   });
 }
-/* 播放器 <audio> 由 00-runtime 建好挂到 body 上，这里只能到运行时再取，不能在模块顶层引用。 */
+
 function bindPlayingRowSync() {
   const el = document.querySelector('audio');
   if (!el || el.dataset.mytPlayingSync) return;
@@ -509,12 +492,7 @@ function bindPlayingRowSync() {
   });
   el.addEventListener('seeked', () => tileWordPaint());
 }
-/* 首页瓦片：正在播放的那个节目的瓦片亮起珊瑚描边（Folia 的“正在播放”标记）。
-   二维墙里同一档节目每列各有一块，"正在播放"却只该有一块——以前是每列各标一块，
-   两列同框时就会看到两块一模一样的封面同时挂着字幕。现在全墙只挑一块，并且**挑完就不挪窝**：
-   标记跟人走成本太高（换位要重切两列各 11 席、实测 22 块换槽位 + 144 次内联槽位重写，
-   再整列 FLIP；和相机平移叠在一起，就是"一滚瓦片就重排"），
-   所以只在"换了节目 / 那块被墙收掉或重建 / 墙上一块都没标"时重新挑一块。 */
+
 function syncPlayingTiles() {
   const folia = document.documentElement.dataset.theme === FOLIA_THEME_ID;
   const key = (state.current && state.current.showKey) || '';
@@ -522,13 +500,11 @@ function syncPlayingTiles() {
   const live = el ? !el.paused : false;
   const cards = [...document.querySelectorAll('#homeRecommended .pod-card')];
   const marked = cards.filter(c => c.classList.contains('is-playing-tile'));
-  /* 墙还在滚时一律不动手：除了重排，这里还会顺手 FLIP / 补块，
-     任何一次都足以在滚动手感上留下一次"卡顿 + 换位置"。停手 180ms 后再由调用方复核。 */
+  
   if (folia && marked.length && document.documentElement.classList.contains('wall-scrolling')) return;
   let target = folia && key ? (marked.find(c => tileSlugOf(c) === key) || null) : null;
   if (folia && key && !target) {
-    /* 首次标记（刚开播 / 墙刚重建 / 标记那块被回收）：挑露得最多、离镜头中心最近的一块。
-       之后不再按视口重算——滚出去就让它滚出去，想跳回来点右下角「正在播放」。 */
+    
     const sc = document.querySelector('.main');
     const sr = (sc || document.documentElement).getBoundingClientRect();
     const score = (card) => {
@@ -546,7 +522,7 @@ function syncPlayingTiles() {
       return sa.d - sb.d;
     })[0] || null;
   }
-  /* 标记没变、墙上一块多余的都没标：只剩"直播/暂停"这一位要更新，别把 144 块全过一遍 */
+  
   if (target && marked.length === 1 && marked[0] === target) {
     target.classList.toggle('is-playing-tile-live', live);
     updateLocateBtn();
@@ -558,18 +534,14 @@ function syncPlayingTiles() {
     const on = card === target;
     const was = card.classList.contains('is-playing-tile');
     const changed = on !== was;
-    /* 既没变、也不在播放态，卡上也没有播放/展开留下的东西：直接跳过。
-       以前这里照样走一遍 apply()，于是每轮同步都会把全墙 143 张封面的 .pod-art
-       innerHTML 重写（paintTileArt(false)），folia 下还逐卡 restoreTileSpan（=整块重排）。
-       点右下角「正在播放」时这轮同步正压在平滑滚动上，实测 143 张封面同批重建、
-       主线程停约 78ms，就是"正在播放那块封面闪一下"的来源。 */
+    
     if (!changed && !on && !card.classList.contains('has-tile-lyric') &&
         !card.querySelector('.tile-full, .tile-live-lyric, .pod-art.has-ep-art')) return;
     const apply = () => {
       card.classList.toggle('is-playing-tile', on);
       card.classList.toggle('is-playing-tile-live', on && live);
       if (on) {
-        // 播放态接管这一块的重排（6×6 钉在原槽位）：手动展开的卡已经钉好了，别重算
+        
         if (changed && !card.classList.contains('is-peek')) applyBlockLayout(card.closest('#homeRecommended'));
         ensureTileLyric(card);
       } else {
@@ -581,25 +553,22 @@ function syncPlayingTiles() {
         card.classList.remove('has-tile-lyric');
         if (!folia) clearTileSpan(card);
         else if (changed && foliaPlane()) {
-          // 退出播放态：这一块要还原成图样（手动展开的那张此时已经不是 is-playing，同样按块重排）
+          
           applyBlockLayout(card.closest('#homeRecommended'));
         } else if (!card.classList.contains('is-peek')) {
           restoreTileSpan(card);
         }
       }
     };
-    // 播放状态变化会让瓦片从小格长成大格：和点开一样走 FLIP，别让整墙硬跳
+    
     if (changed) { flipTile(card, apply); if (on) grew = true; } else apply();
   });
-  // 瓦片撑成 6×6 会多占两行，密排会留下一个洞；二维墙靠块内重排吸收，单列墙才补块
+  
   if (grew) setTimeout(() => { const w = foliaWall(); if (w && homeActive() && !foliaPlane()) extendWall(w); }, 520);
   updateLocateBtn();
   if (target) warmTileLyric();
 }
-/* 启动恢复上次进度（暂停态）：应用启动只 loadShows + 回首页，不建 state.current，
-   底栏一直是"未在播放"。这里在首页就位后认领 myt-progress 里最新、未播完、还能解析的
-   一条：只装载并 seek 到上次位置，保持暂停，不跳路由、不出声；按播放才继续。
-   外部节目首次启动还没有 feed，先把目录取回来再决定装不装；取回期间不碰 state。 */
+
 let bootRestoreOn = false;
 async function restoreLastProgress() {
   if (bootRestoreOn) return;
@@ -626,17 +595,16 @@ async function restoreLastProgress() {
       ep = feed.episodes.find(item => item.id === best.epId) || null;
     }
     if (!ep) return;
-    // 取 feed 可能花了几秒；用户已经自己点了别的页/别的集就让路
+    
     if (state.current || (app.route && app.route.page !== 'home')) return;
-    app.autoplay = false;                       // 只装不播：启动恢复是暂停态
+    app.autoplay = false;                       
     const loaded = await loadShow(show.slug, ep.id, { strict: true });
     if (!loaded || state.current?.id !== ep.id) return;
-    syncPlayingTiles();                          // 底栏和墙上补"正在播放"标记（暂停也标）
-  } catch (e) { /* 启动恢复失败不能挡启动 */ }
+    syncPlayingTiles();                          
+  } catch (e) {  }
 }
 document.addEventListener('myt:boot-home', restoreLastProgress);
-/* 字幕数据是异步到的：播放态瓦片先被标出来，cue 还在路上时字幕块是空的，
-   如果这时按了暂停（没有 timeupdate）就会一直空着。这里短轮询几次把它填上。 */
+
 let tileLyricWarm = 0;
 function warmTileLyric() {
   if (tileLyricWarm) return;
@@ -648,9 +616,7 @@ function warmTileLyric() {
     if ((box && box.innerHTML) || tries >= 40) { clearInterval(tileLyricWarm); tileLyricWarm = 0; }
   }, 400);
 }
-/* 墙平移时换"正在播放"那块：滚完 160ms 再算一次，别拖成每帧一次 FLIP。
-   有瓦片正撑开（is-peek）时不算：这时它 neighbourhood 的槽位正在变，
-   重排一次就把撑开的卡挤走，镜头去追、再挤，就是"左右来回闪"。 */
+
 let playingSyncTimer = 0;
 function schedulePlayingSync() {
   if (playingSyncTimer) return;
@@ -661,7 +627,7 @@ function schedulePlayingSync() {
   }, 160);
 }
 
-/* 墙页右下角的「回到正在播放」：点了就把正在播放的瓦片滚到视口正中并闪一圈珊瑚边 */
+
 function updateLocateBtn() {
   let btn = document.querySelector('.folia-locate');
   if (!btn) {
@@ -672,8 +638,8 @@ function updateLocateBtn() {
     btn.innerHTML = '<span class="folia-locate-bars"><i></i><i></i><i></i></span>' +
       '<span class="folia-locate-label">正在播放</span>';
     btn.addEventListener('click', () => {
-      // 已经标好播放瓦片就别再算一遍：syncPlayingTiles 会顺手 FLIP 放大/补墙，
-      // 和紧接着的整墙滑动叠在一起，看起来就是"大瓦片在闪"。
+      
+      
       if (!document.querySelector('#homeRecommended .pod-card.is-playing-tile')) syncPlayingTiles();
       const key = (state.current && state.current.showKey) || '';
       const cards = [...document.querySelectorAll('#homeRecommended .pod-card')];
@@ -681,14 +647,12 @@ function updateLocateBtn() {
       const cx = sc ? sc.getBoundingClientRect().left + sc.clientWidth / 2 : 0;
       const cy = sc ? sc.getBoundingClientRect().top + sc.clientHeight / 2 : 0;
       const dist = c => { const r = c.getBoundingClientRect(); return (r.left + r.width / 2 - cx) ** 2 + (r.top + r.height / 2 - cy) ** 2; };
-      // 二维墙同一档节目每列各有一块：定位到离视口中心最近的那块，不要跨两列回左上
+      
       const card = cards.filter(c => c.classList.contains('is-playing-tile')).sort((a, b) => dist(a) - dist(b))[0] ||
         cards.find(c => tileSlugOf(c) === key);
       if (!card) return;
       centerTile(card);
-      /* 描边闪烁必须等墙面滑稳再打。原来是一边 smooth 滑 460ms、一边给 6×6 的大瓦片
-         逐帧动画 box-shadow，整块在动 + 整块重绘叠在一起，WebView2 上就是"大瓦片闪"。
-         有 scrollend 就等它，没有就按实测的 520ms 兜底。 */
+      
       const flash = () => {
         card.classList.remove('locate-flash');
         void card.offsetWidth;
@@ -717,9 +681,9 @@ function updateLocateBtn() {
   btn.classList.toggle('on', playing && onHome && document.documentElement.dataset.theme === FOLIA_THEME_ID);
 }
 document.addEventListener('hashchange', () => updateLocateBtn());
-/* 切主题不会走 hashchange：Folia 的定位钮要立刻收掉，切回 Folia 时再按当前页状态恢复 */
+
 document.addEventListener('myt:theme-change', () => updateLocateBtn());
-/* 首页由 home 插件渲染，宿主只挂一个观察器：墙重画完就把描边补回去 */
+
 function watchHomeTiles() {
   const host = document.getElementById('homeRecommended');
   if (!host || host.dataset.mytTileSync) return;
@@ -729,18 +693,17 @@ function watchHomeTiles() {
 }
 document.addEventListener('DOMContentLoaded', () => { bindPlayingRowSync(); watchHomeTiles(); bindCoverStage(); });
 
-/* ---- Folia「海报墙」主题的三件交互：瓦片原地展开 / 墙无限补块 / 播放瓦片压歌词 ---- */
+
 const FOLIA_THEME_ID = 'ct-pack-folia-poster';
 const foliaWall = () => (document.documentElement.dataset.theme === FOLIA_THEME_ID
   ? document.getElementById('homeRecommended') : null);
 const homeActive = () => !!$('page-home')?.classList.contains('active');
-const TILE_SET_SIZE = 12;   // 一块 = 12 席，12 栏 × 8 行严格铺满（BLOCK_TEMPLATES）
-const TILE_MAX = 120;       // 单列瀑布的硬上限：120 块 ≈ 10 屏，再往后全是重复节目，白白占内存
-/* Folia 的二维墙按列算：48 = 12×4，四整块；纵向搬块要上下各留一块缓冲，三列合计 144 块。
-   原来 84/列（三列 252 块）在 1180×880 的窗口里根本没有一屏能同时看到，只贡献 DOM 和合成层。 */
+const TILE_SET_SIZE = 12;   
+const TILE_MAX = 120;       
+
 const FOLIA_COL_CAP = 48;
-const FOLIA_COLUMNS = 3;    // 二维墙：三列 12 栏块并排，左右各留一块，走到边上就原地倒块
-/* 窄屏（<=900，与 CSS 的移动端断点一致：这个宽度起底栏导航已经接管）不铺二维墙，退回单页瀑布 */
+const FOLIA_COLUMNS = 3;    
+
 const foliaNarrow = () => !!(window.matchMedia && window.matchMedia('(max-width: 900px)').matches);
 
 function tileSlugOf(card) {
@@ -773,11 +736,11 @@ function collapseTiles(except) {
       flipTile(card, () => { card.classList.remove('is-peek'); restoreTileSpan(card); });
     }
   });
-  // 收起后槽位又变了，补一次播放瓦片的同步（撑开期间是被主动跳过的）
+  
   if (closed) setTimeout(schedulePlayingSync, 320);
 }
 
-/* ---------- 封面全屏：把瓦片里正在看的那张封面铺满窗口 ---------- */
+
 let coverLyricRaf = 0;
 let coverLoadToken = 0;
 function updateCoverLyric() {
@@ -810,8 +773,7 @@ function stopCoverLyricLoop() {
   if (coverLyricRaf) cancelAnimationFrame(coverLyricRaf);
   coverLyricRaf = 0;
 }
-/* 共享元素转场：先在页面上放一张和卡片封面同位置同裁切的克隆图，让它长到整屏，
-   长满后再在它下面 showModal 真舞台；对话框创建那一下的卡顿被克隆图挡掉。 */
+
 let coverMorph = null;
 let coverSourceCard = null;
 let coverMorphReverse = false;
@@ -891,8 +853,7 @@ function closeCoverStage() {
     && /folia-poster/.test(document.documentElement.getAttribute('data-theme') || '');
   const im = $('csImg');
   if (canReverse) {
-    /* 反向共享元素：先把整屏克隆图盖上去，再在它下面关 dialog（关闭那一下卡顿被同图挡住），
-       然后让克隆图缩回卡片原位。舞台不做淡出，少一次整屏重绘。 */
+    
     coverMorphReverse = true;
     startCoverMorph(im && im.src ? im.src : '', r, () => {
       coverMorphReverse = false;
@@ -913,8 +874,7 @@ function openCoverStage(card) {
   const epImg = playing && state.current && state.current.img ? state.current.img : '';
   const show = showByKey(tileSlugOf(card));
   const showArt = show && show.artwork ? show.artwork : '';
-  /* 分集封面优先，但外站封面经常 403 / 超时：候选按顺序退，最后一张也失败时
-     落到 CSS 生成的深色底，不再把整块窗口留成纯黑。 */
+  
   const candidates = [...new Set([epImg, showArt, artImg ? artImg.getAttribute('src') : '']
     .filter(Boolean)
     .filter(src => !/^http:\/\/mytmedia\.localhost/i.test(src)))];
@@ -924,8 +884,7 @@ function openCoverStage(card) {
   const showName = (playing && state.show && state.show.name) ? state.show.name : (card.querySelector('.pod-meta') ? card.querySelector('.pod-meta').textContent.trim() : '');
   const img = $('csImg'), bg = $('csBg');
   const token = ++coverLoadToken;
-  /* 共享元素：全屏封面从卡片里那块封面长出来，而不是先黑一下再原地淡入。
-     只有 Folia 的封面是全屏铺满的，其它主题的封面是小卡片，硬套裁切会算错边。 */
+  
   const artBox = artImg || card.querySelector('.pod-art');
   const srcRect = artBox ? artBox.getBoundingClientRect() : card.getBoundingClientRect();
   const clipFromRect = /folia-poster/.test(document.documentElement.getAttribute('data-theme') || '')
@@ -933,7 +892,7 @@ function openCoverStage(card) {
   layer.classList.add('cover-empty');
   const paintCover = (src) => {
     if (token !== coverLoadToken) return;
-    /* 舞台/底图都走同一条代理链路：命中本地缓存时开全屏不用再等远端。 */
+    
     const real = coverSrc(src);
     if (img) { img.src = real; img.alt = title || '节目封面'; }
     if (bg) bg.style.backgroundImage = 'url(' + JSON.stringify(real) + ')';
@@ -968,7 +927,7 @@ function openCoverStage(card) {
     delete layer.dataset.closing;
     layer.classList.toggle('lyric-on', hasLyric);
     if (instant) {
-      /* 克隆图已经长满整屏：真舞台必须一帧到位，不能再走 0→1 的淡入 */
+      
       layer.style.transition = 'none';
       if (img) {
         img.style.transition = 'none';
@@ -989,7 +948,7 @@ function openCoverStage(card) {
       img.style.top = srcRect.top + 'px';
       img.style.width = srcRect.width + 'px';
       img.style.height = srcRect.height + 'px';
-      void img.offsetWidth;   // 先把起始盒提交一帧，否则和终点同帧写入会被压成瞬移
+      void img.offsetWidth;   
     }
     layer.showModal();
     if (hasLyric) updateCoverLyric();
@@ -1018,13 +977,13 @@ function openCoverStage(card) {
     }
     if (hasLyric) startCoverLyricLoop();
   };
-  // 3k 封面解码/首帧光栅化会顶掉一整帧；先把图解码好再开 dialog，过渡里只做合成层动画
+  
   const ready = (img && first && img.decode)
     ? Promise.race([img.decode().catch(() => {}), new Promise(r => setTimeout(r, 140))])
     : Promise.resolve();
   ready.then(() => {
     if (!clipFromRect || !img || motionReduced()) { startStage(false); return; }
-    // 先在页面上长克隆图，长满后再换真舞台：模态层那一下的卡顿被同图挡掉
+    
     startCoverMorph(img.src, srcRect, () => startStage(true));
   });
 }
@@ -1036,7 +995,7 @@ function bindCoverStage() {
   if (close) close.addEventListener('click', closeCoverStage);
   const backdrop = $('csBackdrop');
   if (backdrop) backdrop.addEventListener('click', closeCoverStage);
-  /* 窗口全屏/改尺寸时，已经铺满的封面要跟着长，不能被钉在打开那一刻的像素尺寸上 */
+  
   window.addEventListener('resize', () => {
     const stage = $('coverStage');
     if (!stage || !stage.open) return;
@@ -1074,14 +1033,13 @@ function bindCoverStage() {
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bindCoverStage);
 else bindCoverStage();
 
-/* Folia 的手感：格子尺寸变化本身不能过渡，用 FLIP 把“旧矩形”先画出来再收回新矩形；
-   旁边被挤动的瓦片只做位移，避免整墙一起缩放。 */
+
 function flipTile(card, mutate) {
   if (typeof motionReduced === 'function' && motionReduced()) { mutate(); return card.getBoundingClientRect(); }
   const wall = card.closest('#homeRecommended');
   const cards = wall ? [...wall.querySelectorAll('.pod-card')].filter(c => {
     const r = c.getBoundingClientRect();
-    // 只动视口内（含一点预看）的瓦片；1.6 屏外的也做 FLIP 会把整列几十块一起拉起
+    
     return r.width > 0 && r.bottom > -40 && r.top < window.innerHeight + 40;
   }) : [card];
   const before = new Map(cards.map(c => [c, c.getBoundingClientRect()]));
@@ -1097,15 +1055,10 @@ function flipTile(card, mutate) {
     const sx = a.width / b.width;
     const sy = a.height / b.height;
     const scaled = Math.abs(sx - 1) > 0.02 || Math.abs(sy - 1) > 0.02;
-    /* 槽位变化时宽高比也会变（4×6 方卡 → 6×6 播放卡、展开的 6×6 等）。
-       对宽高比差异大的瓦片不再用 scale(sx, sy) 硬拉：非等比缩放会把封面里的斜线、人像
-       暂时拉歪，看着就是“封面斜了一下”。这类只做位移 + 淡入，保持画面比例不畸变。 */
+    
     const distorted = Math.abs(sx / sy - 1) > 0.08;
     if (distorted) {
-      /* 被点开的这一块只做位移。以前这里补间 width/height（border-box）+ opacity 0.86→1：
-         宽高不是合成属性，4K 宽的墙上每帧都要整块重排重绘，带字幕/大封面的播放瓦片最明显，
-         看上去就是"点一下这块闪一下"。宽高直接落到新值，只补一段位移。
-         旁边被挤动的也只位移，不做 opacity 一闪（几十块一起闪比不动更刺眼）。 */
+      
       if (c === card && a.width > 0 && b.width > 0 && (Math.abs(dx) > 1 || Math.abs(dy) > 1)) {
         c.animate([
           { transform: 'translate(' + dx + 'px,' + dy + 'px)' },
@@ -1139,12 +1092,12 @@ function flipTile(card, mutate) {
 }
 
 function bindTilePeek() {
-  // 捕获阶段拦：宿主自己的 data-open-podcast 路由监听比 bubble 更早跑，晚了就压不住跳转
+  
   document.addEventListener('click', (e) => {
-    // 二维墙里镜头可能正对着复制列；容器要用整块平面，不能只认原始的那一列
+    
     const wall = foliaPlane() || foliaWall();
     if (!wall) return;
-    /* 底栏 / 播放工具面板 / 任何浮层都是控件，不是“点空白”：不要顺手把展开的播放封面收掉。 */
+    
     if (e.target.closest('.dock, .mini-player, #dockSheet, dialog, .anim-sheet, .drawer, .details')) return;
     const collapse = e.target.closest('[data-tile-collapse]');
     if (collapse) { e.preventDefault(); e.stopPropagation(); collapseTiles(); return; }
@@ -1157,11 +1110,11 @@ function bindTilePeek() {
     }
     const card = e.target.closest('.pod-card');
     if (!card || !wall.contains(card)) { collapseTiles(); clearWallCursor(); return; }
-    if (e.target.closest('.tile-peek-actions a, .pod-actions')) return;   // 让链接与快钮各自干活
+    if (e.target.closest('.tile-peek-actions a, .pod-actions')) return;   
     const main = e.target.closest('.pod-card-main');
     if (!main) return;
-    // 左右两列也是墙的一部分：点击同样「放大居中」，不再直跳节目页——
-    // 想进详情就点展开后描述层里的「进入节目页」。
+    
+    
     e.preventDefault();
     e.stopPropagation();
     setWallCursor(card, { pan: false });
@@ -1176,16 +1129,12 @@ function bindTilePeek() {
       applyBlockLayout(card.closest('#homeRecommended'));
       ensureTilePeek(card);
     });
-    // 用“撑开后的最终矩形”算镜头目标；动画中途量到的是补间宽高，会把大卡推偏
+    
     if (final) centerTileAnywhere(card, final);
-    /* 撑开之后封面/描述/字号还在陆续落位，瓦片会被再挤一两次。
-       以前挂 500/950/1500 三个定时器、每个都走 centerTileAnywhere（smooth 460ms），
-       一次点击能滚三四趟，看上去就是“这块瓦片在左右闪来闪去最后才停”。
-       现在只留一个观察器：等第一趟滑停（520ms）后再守 1.1s，最多修两次，
-       偏差不到 24px 一律不动，修正用 auto（几十像素的位移肉眼看不出来）。 */
+    
     scheduleSettle(card);
-    // 二维墙本身有几十块纵深，撑开不会把墙走到底；单列短墙才需要补块填洞
-    // 展开改成块内重排（anchorExpandedTile）后，二维墙不再往墙尾补新块
+    
+    
     if (!foliaPlane() && !card.classList.contains('is-playing-tile')) {
       setTimeout(() => { const w = foliaWall(); if (w && homeActive()) extendWall(w); }, 520);
     }
@@ -1206,7 +1155,7 @@ function bindTilePeek() {
       return;
     }
     if (e.key !== 'Escape') return;
-    /* 有真正的弹层在前台时，Escape 先归弹层，别顺手把瓦片动作层也收掉。 */
+    
     if (document.querySelector('dialog[open], .details.on, .drawer.on, .docksheet.on, .typesheet.on')) return;
     const open = document.querySelectorAll('#homeRecommended .pod-card.is-peek');
     if (!open.length) {
@@ -1224,10 +1173,7 @@ function bindTilePeek() {
   }, true);
 }
 
-/* 当前句压到正在播放的瓦片上：Folia 播放态瓦片显示上一句 / 当前句 / 下一句三行。
-   句间停顿（`state.activeCue` 变 -1）不是"没字幕"，是"这句话还在屏幕上"：
-   停在刚读完的那句上，直到下一句开口再换——壁纸早就这么做了（wpCueIndex），
-   瓦片和全屏舞台跟着来，不然每句话之间字幕整块闪一下。 */
+
 let tileCueHold = -1;
 let tileCueTag = '';
 function tileLyricLines() {
@@ -1239,7 +1185,7 @@ function tileLyricLines() {
   if (i >= 0 && cues[i]) tileCueHold = i;
   else if (tileCueHold >= 0 && cues[tileCueHold]) i = tileCueHold;
   if (i < 0 || !cues[i]) return [];
-  /* 往回拖进度：留住的那句如果还没轮到，就先别顶上来 */
+  
   const now = (Number(audio.currentTime) || 0) + (Number(state.offset) || 0);
   if ((Number(cues[i].start) || 0) > now + 0.25) return [];
   const out = [];
@@ -1250,8 +1196,7 @@ function tileLyricLines() {
   }
   return out;
 }
-/* 当前句拆成词级 span：首页封面上也要看得到“现在读到哪个词”，
-   不再只换整句（整句切换会让播放中的封面像一块静态海报）。 */
+
 function tileCueMarkup(cue, text) {
   if (!cue || !cue.hasWords || !Array.isArray(cue.words) || !cue.words.length) return esc(text);
   const parts = splitLabel(text, cue.words);
@@ -1265,17 +1210,7 @@ function tileLyricHTML() {
     (l.rel < 0 ? 'prev' : l.rel > 0 ? 'next' : 'cur') + '">' +
     (l.rel === 0 ? tileCueMarkup(l.cue, l.text) : esc(l.text)) + '</span>').join('');
 }
-/* ---------- 封面字幕：不丢词 + 按封面亮度自动取色 ----------
-   两件事一起治：
-   1) 字幕行原来是「两行 clamp + flex 收缩」，三行抢高度时每行被压成一行，
-      浏览器直接吐省略号，句尾半截消失。现在行不再裁，字号按可用高度逐档下调
-      （fitLyricBox），三句都完整放下为止。
-   2) 逐词高亮原来是固定的「30% 主题色 + 白字」，压在 SmartLess 那种米色海报上
-      就是一块看不清的糊色。现在把封面缩成 32×32 亮度网格（缓存），
-      字幕带按平均亮度选深/浅字色，高亮词按它自己身后的亮度选
-      「深底白字」还是「主题色深字」。封面走 mytmedia 代理（带 CORS），
-      canvas 不会被污染；拿不到像素时自动退回原来的配色。
-   低亮度 → 白字；高亮度 → 近黑字。阈值 0.6/0.52 是拿深浅两类海报实测的折中。 */
+
 const LYRIC_LUMA = new Map();
 function lyricLumaMap(src) {
   if (!src) return null;
@@ -1321,9 +1256,7 @@ function lyricLumaAt(entry, nx, ny) {
   }
   return n ? sum / n : -1;
 }
-/* 一条字幕常常横跨亮暗两块（SmartLess 的米色名字压着深色底），
-   只看中心点会漏掉最亮的那一段。取字幕框内 3×3 个采样里的峰值，
-   按「最亮处」决定要不要垫底板——宁可多垫一点，也不让半句话看不清。 */
+
 function lyricBandPeak(entry, br, hr) {
   let peak = -1;
   for (let iy = 0; iy < 3; iy++) {
@@ -1335,9 +1268,7 @@ function lyricBandPeak(entry, br, hr) {
   }
   return peak;
 }
-/* 字幕只保留一种字色（白字 + 双层黑阴影）：封面是照片/插画，一条字幕往往
-   一半压在亮色、一半压在暗色上，整行翻成深字必然有一截看不清。
-   真正需要动态处理的是「底板」和「高亮块」——见下面两处。 */
+
 function lyricHostOf(box) {
   return box ? (box.closest('.cover-stage') || box.closest('.pod-card')) : null;
 }
@@ -1347,8 +1278,7 @@ function lyricCoverSrcOf(box) {
   const img = host.querySelector('.cs-img, .pod-art img');
   return img ? (img.currentSrc || img.src || '') : '';
 }
-/* 主题色有时带 alpha（Folia 的 --accent 就是半透明的），
-   直接拿来铺高亮底会在浅海报上二次混色。这里把它还原成实色再铺。 */
+
 const LYRIC_SOLID = new Map();
 function lyricSolid(host, varName) {
   const raw = getComputedStyle(host).getPropertyValue(varName).trim();
@@ -1385,17 +1315,14 @@ function refreshLyricPalette(box, wordEl) {
   const hr = host.getBoundingClientRect();
   const br = box.getBoundingClientRect();
   if (hr.width < 8 || hr.height < 8 || br.width < 8) return;
-  /* 字幕不再需要"看底色换字色"：Folia 的展开海报是先给整块瓦片压一层
-     底+左的两段黑幕（`.lattice-poster.is-expanded .lattice-poster-shade`），
-     字永远用主题的近白色，靠字形自带的描边/辉光读。这里同理，字色交给 CSS。 */
+  
   if (!wordEl) return;
   const wr = wordEl.getBoundingClientRect();
   if (wr.width < 1) return;
   const wordLuma = lyricLumaAt(entry, (wr.left + wr.width / 2 - hr.left) / hr.width,
     (wr.top + wr.height / 2 - hr.top) / hr.height);
   if (wordLuma < 0) return;
-  /* 高亮块：底幕已经把字幕区压暗，固定用主题色实心块 + 近黑字，
-     不再按局部亮度切深色块（深块压在黑幕上等于消失）。 */
+  
   const key = 'hl-accent';
   if (box.dataset.hlKey === key) return;
   box.dataset.hlKey = key;
@@ -1404,19 +1331,15 @@ function refreshLyricPalette(box, wordEl) {
   box.style.setProperty('--tl-hl-ring', 'transparent');
   box.style.setProperty('--tl-hl-glow', '0 0 18px color-mix(in srgb, var(--accent) 55%, transparent)');
 }
-/* 字号阶梯：从设计上限往下试，第一个能完整放下的档位留下。
-   一屏最多 14 次重排，且只在换句时跑，不在每帧跑。 */
-/* 字号只按「固定预算」算，不跟当前这句的长短走。Folia 的 resolveLatticeTypography
-   就是这么定的（"Fits a fixed lyric budget, never the current sentence, so line changes
-   cannot pump the font size"）。按句量高度的话，长句压到 18px、短句又弹回 26px，
-   播放时整块字幕像在呼吸。 */
+
+
 const LYRIC_FS_CACHE = new Map();
 function lyricBudgetPx(avail, maxPx) {
   const cap = Number(maxPx) || 26;
   const key = Math.round(avail) + ':' + cap;
   const hit = LYRIC_FS_CACHE.get(key);
   if (hit) return hit;
-  /* 预算 = 3 行 × 1.3 行高 + 两处 0.55em 行距 + 余量 ≈ 5.5em，按 6.2em 反推字号 */
+  
   const px = Math.max(13, Math.min(cap, Math.floor(avail / 6.2)));
   LYRIC_FS_CACHE.set(key, px);
   return px;
@@ -1429,8 +1352,7 @@ function fitLyricBox(box, maxPx) {
   if (!h) return;
   const avail = host.classList.contains('cover-stage') ? h * 0.44 : h * 0.62;
   box.style.setProperty('--tl-fs', lyricBudgetPx(avail, maxPx) + 'px');
-  /* 固定字号之后，超长的一句会顶出预算。Folia 的处理是把整块上移、让正在读的那一行
-     留在框里（resolveLatticeLongLineOffset），既不缩字号也不吃字。 */
+  
   const cur = box.querySelector('.tl-cur');
   const overflow = box.scrollHeight - avail;
   const shift = overflow > 3 && cur
@@ -1438,7 +1360,7 @@ function fitLyricBox(box, maxPx) {
     : 0;
   box.style.setProperty('--tl-shift', Math.round(shift) + 'px');
 }
-/* 按音频时钟给当前句的词上色；首页瓦片和全屏封面共用同一套词级状态。 */
+
 function paintCueWordEl(el) {
   if (!el) return;
   const words = el.querySelectorAll('.tl-word');
@@ -1453,7 +1375,7 @@ function paintCueWordEl(el) {
     words[i].classList.toggle('on', i === idx);
     words[i].classList.toggle('past', i >= 0 && i < idx);
   }
-  /* 高亮块的颜色跟着「这个词身后的封面亮度」走，换词就换配色键，但同一键不重复写样式 */
+  
   refreshLyricPalette(el.closest('.tile-live-lyric, .cs-lyric'), idx >= 0 ? words[idx] : null);
 }
 function tileWordPaint() {
@@ -1467,9 +1389,7 @@ function startTileLyricLoop() {
   if (!homeActive() || !foliaWall()) return;
   const step = () => {
     if (!el || el.paused || !homeActive() || !foliaWall()) { tileLyricRaf = 0; return; }
-    /* 墙面正在滚（bindFoliaCamera 挂的 wall-scrolling）就只续帧、不上色：
-       这块播放瓦片 589×589、歌词还带四向 text-shadow，滚动时每帧改一次 class
-       等于每帧把整块重绘一遍，WebView2 上就是"带字幕的瓦片在闪"。停稳 180ms 后补画一次。 */
+    
     if (!document.documentElement.classList.contains('wall-scrolling')) tileWordPaint();
     tileLyricRaf = requestAnimationFrame(step);
   };
@@ -1484,7 +1404,7 @@ function updateTileLyric() {
   document.querySelectorAll('#homeRecommended .pod-card.is-playing-tile').forEach(syncTileLyric);
   tileWordPaint();
 }
-/* 有分集封面就优先用分集封面；没有才沿用节目封面。 */
+
 function paintTileArt(card, on) {
   const art = card && card.querySelector('.pod-art');
   if (!art) return;
@@ -1522,8 +1442,7 @@ function paintTileArt(card, on) {
     art.classList.remove('has-ep-art');
   }
 }
-/* 有句子才留字幕位：没有字幕的集子不该在播放瓦片底部空出 112px（Folia 遇到无歌词
-   就是一张干净的封面 + 标题，不会留一条空band）。`has-tile-lyric` 同时驱动 CSS 留白。 */
+
 function syncTileLyric(card) {
   const html = tileLyricHTML();
   let el = card.querySelector('.tile-live-lyric');
@@ -1564,17 +1483,11 @@ function ensureTileLyric(card) {
   return el;
 }
 
-/* ---- 模板块（对照 Folia 的 blockTemplates）----
-   一块 = 12 栏 × 8 行 = 96 格，正好 12 席铺满，不留空格。块高恒定是后面两件事的前提：
-   ① 展开时只在这一块里重切，块底不动，下面的瓦片一格都不挪；
-   ② 纵向搬块时位移是整数块高，补偿量精确，不会整屏抖。
-   以前是 14 块一套，变体 2 只有 140 格（有 4 格空缺），整块搬行总高就变，补偿对不上——
-   这正是之前纵向无限试一版又撤掉的原因。 */
+
 const BLOCK_COLS = 12;
 const BLOCK_ROWS = 8;
 const BLOCK_SLOTS = 12;
-/* 四套 12 席图样，每套都精确 96 格。尺寸组合故意做得不一样（6×4 / 4×4 / 6×2 / 3×4 / 2×2 混排），
-   块与块按坐标哈希换图样、再按哈希做左右镜像，往下滚就不会看到同一幅墙在原地复制。 */
+
 const BLOCK_TEMPLATES = [
   [[0, 0, 6, 4], [6, 0, 3, 2], [9, 0, 3, 2], [6, 2, 3, 2], [9, 2, 3, 2], [0, 4, 3, 2], [3, 4, 3, 2], [6, 4, 3, 4], [9, 4, 3, 2], [9, 6, 3, 2], [0, 6, 4, 2], [4, 6, 2, 2]],
   [[0, 0, 3, 2], [3, 0, 3, 2], [6, 0, 6, 4], [0, 2, 3, 2], [3, 2, 3, 2], [0, 4, 3, 2], [3, 4, 3, 2], [0, 6, 2, 2], [2, 6, 2, 2], [4, 6, 2, 2], [6, 4, 6, 2], [6, 6, 6, 2]],
@@ -1589,7 +1502,7 @@ function shuffle(list) {
   }
   return a;
 }
-/* 块用哪一套图样：坐标哈希（Folia 里是 hash 选朝向），相邻块基本不会同款。 */
+
 function blockTemplateOf(col, block) {
   const seed = ((Number(col.dataset.wallVariant || 0) * 2654435761) + block * 40503) >>> 0;
   let h = (seed ^ (seed >>> 15)) * 2246822519; h >>>= 0;
@@ -1598,7 +1511,7 @@ function blockTemplateOf(col, block) {
   const mirror = (h & 16) !== 0;
   return tpl.map(([x, y, w, hh]) => ({ x: mirror ? BLOCK_COLS - x - w : x, y, w, h: hh }));
 }
-/* 把一块矩形切成 k 份，份数/面积都要满足（每份至少 2×2）；回溯挑最匀的切法，切不出来就回退。 */
+
 function partitionRect(x, y, w, h, k, out) {
   if (k === 1) { out.push({ x, y, w, h }); return true; }
   if (w < 2 || h < 2 || w * h < 4 * k) return false;
@@ -1626,8 +1539,7 @@ function partitionRect(x, y, w, h, k, out) {
   }
   return false;
 }
-/* 展开态：6×6 钉在原槽位（夹进能放下的范围），剩下 60 格按面积比例分给另外 11 席，
-   每份重新切成长方形。整块还是 96 格，所以块高不变、后面的块一格都不动。 */
+
 function reflowBlockRects(ax, ay) {
   const free = [];
   if (ay > 0) free.push({ x: 0, y: 0, w: BLOCK_COLS, h: ay });
@@ -1659,10 +1571,9 @@ function placeCardSlot(card, x, y, w, h, rowOffset) {
   card.style.gridColumn = (x + 1) + ' / span ' + w;
   card.style.gridRow = (rowOffset + y + 1) + ' / span ' + h;
 }
-/* 一列按块重排：没有展开的块照图样铺；有展开的块把 6×6 钉回原槽位、其余 11 席在块内重新切。
-   坐标全部显式写死，CSS 的 dense 不再参与决策——这才是 Folia 的“块 footprint 不变”。 */
+
 function applyBlockLayout(col) {
-  if (!col || !foliaPlane()) return;   // 窄屏退回单列瀑布时由 CSS 的普通跨度接管
+  if (!col || !foliaPlane()) return;   
   const cards = [...col.querySelectorAll('.pod-card')];
   if (!cards.length) return;
   for (let b = 0; b * BLOCK_SLOTS < cards.length; b++) {
@@ -1685,13 +1596,12 @@ function applyBlockLayout(col) {
       continue;
     }
     const bx = Number(ex.dataset.baseX || 0), by = Number(ex.dataset.baseY || 0);
-    /* 6×6 只能落在 0/2 行上：落在中间会剩两条 1 行高的横带，2×2 的邻居塞不进去。
-       左右同理，避开 1 栏宽的竖带（那一条没法切出 2×2）。 */
+    
     const ax = Math.max(0, Math.min(BLOCK_COLS - 6, bx === 1 ? 2 : (bx === 5 ? 4 : bx)));
     const ay = by <= 1 ? 0 : 2;
     const rects = reflowBlockRects(ax, ay) || [{ x: ax, y: ay, w: 6, h: 6 }].concat(
       tpl.filter((s, i) => block[i] !== ex).map(s => ({ x: s.x, y: s.y, w: s.w, h: s.h })));
-    /* 11 个空位按“离自己原槽位中心最近”分配，重排后邻居关系尽量不变，FLIP 才不像洗牌 */
+    
     const pool = rects.slice(1).map(r => ({ r, cx: r.x + r.w / 2, cy: r.y + r.h / 2 }));
     block.filter(card => card !== ex).forEach(card => {
       const ox = Number(card.dataset.baseX || 0) + 0.5, oy = Number(card.dataset.baseY || 0) + 0.5;
@@ -1709,7 +1619,7 @@ function applyBlockLayout(col) {
   }
   if (foliaPlane()) layoutFoliaPlane();
 }
-/* 单列墙没有块图样，按 data-span 还回去；二维墙整块重排（展开时邻居尺寸被改过）。 */
+
 function clearTileSpan(card) {
   card.style.removeProperty('grid-column');
   card.style.removeProperty('grid-row');
@@ -1723,20 +1633,19 @@ function restoreTileSpan(card) {
     card.style.gridRow = 'span ' + span[1];
   }
 }
-/* 一块瓦片对应哪档节目；补块和“别撞同一档”都靠它认人。 */
+
 function extendWallOne(wall, exclude) {
   const cards = [...wall.querySelectorAll('.pod-card')];
   const plane = wall.closest('.folia-wall-plane');
   const cap = plane ? FOLIA_COL_CAP : TILE_MAX;
   if (cards.length >= cap) return;
-  // 只补到“下一整套”的边界：首屏不足 14 块时先把当前这套补满，之后每次 +14
+  
   const need = Math.min(TILE_SET_SIZE - (cards.length % TILE_SET_SIZE), cap - cards.length);
   if (need <= 0) return;
   const pool = [];
   {
     const srcs = cards.filter(c => !c.dataset.wallClone);
-    /* 侧列整列都是复制出来的（没有“原型”卡），不能因此停止生长，否则三列深浅不一，
-       左右平移时某一列先到底。 */
+    
     const all = srcs.length ? srcs : cards;
     if (!all.length) return;
     const fresh = exclude && exclude.size ? all.filter(c => !exclude.has(tileSlugOf(c))) : all;
@@ -1749,23 +1658,22 @@ function extendWallOne(wall, exclude) {
     clone.classList.remove('is-peek', 'is-playing-tile', 'is-playing-tile-live');
     clone.dataset.wallClone = '1';
     clone.dataset.wallFresh = '1';
-    clone.style.setProperty('--i', String(index));   // 新补的这批瓦片按序号轻微错峰淡入
+    clone.style.setProperty('--i', String(index));   
     clone.querySelectorAll('.tile-peek, .tile-live-lyric').forEach(n => n.remove());
     return clone;
   });
   const frag = document.createDocumentFragment();
   clones.forEach(c => frag.appendChild(c));
   wall.appendChild(frag);
-  /* 一次补一整段可能越过上限（之前实测长到 89/列，84 的硬上限没拦住），补完再削一次。 */
+  
   const grown = [...wall.querySelectorAll('.pod-card')];
   if (grown.length > cap) grown.slice(cap).forEach(c => c.remove());
   applyBlockLayout(wall);
 }
-/* 二维墙里三列必须一起长，否则左右平移时会看到某一列提前到底。 */
+
 function extendWall(wall) {
   const cols = wall && wall.closest('.folia-wall-plane') ? wallColumns() : [wall];
-  /* 三列一起长时共用同一份“刚出现过”的名单：新补的瓦片落在现有内容下面，
-     紧挨着的左右两格要是同一档节目，一滚就露出来。 */
+  
   const exclude = new Set();
   cols.forEach(col => {
     [...col.querySelectorAll('.pod-card')].slice(-TILE_SET_SIZE * 2)
@@ -1781,13 +1689,12 @@ function ensureWallDepth() {
   if (!wall.querySelectorAll('.pod-card').length) return;
   if (!wall.dataset.wallVariant) wall.dataset.wallVariant = String(Math.floor(Math.random() * BLOCK_TEMPLATES.length));
   applyBlockLayout(wall);
-  // 二维墙铺满四整块（纵向搬块上下各留一块缓冲）；单列墙两套够用
+  
   const target = foliaPlane() ? TILE_SET_SIZE * 4 : TILE_SET_SIZE * 2;
   let guard = 0;
   while (wall.querySelectorAll('.pod-card').length < target && guard++ < 8) extendWall(wall);
 }
-/* 切出 Folia 时把这张墙还给普通主题：补块、展开态、内联网格槽位和歌词层都是 Folia 专属，
-   留着会在 4 列基础网格里撑出隐式列，或者把歌词当普通文本塞回卡片。 */
+
 function resetWallForTheme() {
   const wall = document.getElementById('homeRecommended');
   if (!wall) return;
@@ -1800,10 +1707,7 @@ function resetWallForTheme() {
     clearTileSpan(card);
   });
 }
-/* ---- Folia 二维画布：三列 12 栏块并排 ----
-   Folia 的墙是横向无限重复的块；这里用三列同宽块做环：镜头走到最右列时，
-   把最左列整列搬到右边，再把三列和 scrollLeft 一起左移一格，画面像素不变，
-   但右边又长出一整块。列里的瓦片都是真实节点，不做镜像，播放态和歌词跟着节点走。 */
+
 const foliaPlane = () => document.querySelector('.folia-wall-plane');
 function wallColumns() {
   const plane = foliaPlane();
@@ -1832,8 +1736,7 @@ function layoutFoliaPlane() {
   plane.style.width = (cols.length * W) + 'px';
   plane.style.height = height + 'px';
 }
-/* 一块的宽度就是“一屏宽”，列位置是块的整数倍。窗口改尺寸后不同步这块宽度的话，
-   列还停在旧尺寸上，镜头算出来的目标全对不准——表现就是“点哪块都可能滑到别处去”。 */
+
 function resizeFoliaPlane() {
   if (foliaNarrow()) { teardownFoliaPlane(); return; }
   const plane = foliaPlane();
@@ -1856,9 +1759,7 @@ function resizeFoliaPlane() {
   layoutFoliaPlane();
   const maxLeft = Math.max(0, sc.scrollWidth - sc.clientWidth);
   sc.scrollLeft = Math.min(maxLeft, Math.max(0, Math.round(prevLeft * (oldW ? newW / oldW : 1))));
-  /* 宽度换了，块宽也换了，但纵向没跟着动：把窗口改矮时展开的卡会留在原来的纵向位置，
-     直接从画面上方飞出去（实测 h 880→680 后卡顶在 -455）。所以重排完按新视口再对准一次。
-     只对准手动撑开的那张：播放标记是"钉在原地的"，跟着它跑等于改窗口就把镜头拖走。 */
+  
   const focus = sc.querySelector('.pod-card.is-peek');
   if (focus) {
     const r = focus.getBoundingClientRect();
@@ -1880,8 +1781,7 @@ function rebuildFoliaSides() {
   wallColumns().forEach(col => { if (col !== host) col.remove(); });
   host.dataset.foliaCol = '0';
   host.dataset.foliaX = '0';
-  /* 三列的节目顺序统一由 arrangeWallCycle 排（侧列先按同一份内容克隆出来）：
-     每列各自打乱同一套的话，相邻两格随时会撞同一档节目。 */
+  
   for (let i = 1; i < FOLIA_COLUMNS; i++) {
     const col = host.cloneNode(true);
     col.dataset.foliaCol = String(i);
@@ -1895,9 +1795,7 @@ function rebuildFoliaSides() {
   arrangeWallCycle(host);
   syncPlayingTiles();
 }
-/* 三列的节目顺序排成同一条循环序列，按列错开一个步长：订阅节目少的时候
-   每列本来就只能循环播放那十几档，各自打乱必然并排撞同一档；统一排成
-   S[i + k*stride] 之后，同一横排三列永远是三个不同的节目（stride = N/列数）。 */
+
 function arrangeWallCycle(host) {
   if (!foliaWall()) return;
   const cols = wallColumns();
@@ -1909,15 +1807,12 @@ function arrangeWallCycle(host) {
   const S = shuffle(slugs.slice());
   const N = S.length;
   const stride = Math.max(1, Math.floor(N / cols.length));
-  /* 直接把一列铺到四整块（48）：以前只按当前 15 块铺，剩下的靠 extendWallOne 随机克隆，
-     克隆不看“最近出现过谁”，块里就会冒出两张同款封面。铺满之后再补块也不会走到 48 以上。 */
+  
   const depth = Math.max(all.length, TILE_SET_SIZE * 4);
-  // 每档节目留一张“原型”卡，所有列都从它克隆，保证内容一致、顺序可控
+  
   const proto = new Map();
   all.forEach(card => { const slug = tileSlugOf(card); if (slug && !proto.has(slug)) proto.set(slug, card); });
-  /* 一列 42 块、只有 14 档节目，等于同一份顺序每 14 块原样重来一次：上下隔一屏就会
-     撞回同一批封面。Folia 的格子靠「模板 + 朝向」按坐标哈希来打散，这里等价地给每个
-     周期（每 N 块）换一份顺序，而同一周期内三列仍按 stride 错开。 */
+  
   const permOf = (cycle) => {
     if (!cycle) return S;
     const arr = S.slice();
@@ -1931,8 +1826,7 @@ function arrangeWallCycle(host) {
     const offset = k * stride;
     [...col.querySelectorAll('.pod-card')].forEach(card => card.remove());
     let localPerm = null, localCycle = -1;
-    /* 一列只有 14 档节目、48 块，块里 12 席要是撞上最近出现过的同一档，
-       并排就会看到两张一样的封面。留一个 11 块的滑动窗口，撞了就往后换一席。 */
+    
     const recent = [];
     for (let i = 0; i < depth; i++) {
       const cycle = Math.floor(i / N);
@@ -1940,12 +1834,11 @@ function arrangeWallCycle(host) {
         localCycle = cycle;
         let perm = perms.get(cycle);
         if (!perm) { perm = permOf(cycle); perms.set(cycle, perm); }
-        localPerm = perm.slice();   // 每列单独调序，别把别的列的顺序也改了
+        localPerm = perm.slice();   
       }
       let at = (i % N + offset) % N;
       if (recent.indexOf(localPerm[at]) >= 0) {
-        /* 这一席撞上最近 11 块里的同一档：在本周期里挑一档没出现过的换上。
-           14 档节目、窗口 11，永远挑得到，不会换回原样 */
+        
         for (let j = 0; j < N; j++) {
           if (recent.indexOf(localPerm[j]) < 0) {
             [localPerm[at], localPerm[j]] = [localPerm[j], localPerm[at]];
@@ -1962,7 +1855,7 @@ function arrangeWallCycle(host) {
       node.removeAttribute('id');
       node.classList.remove('is-cursor', 'is-peek', 'is-playing-tile', 'is-playing-tile-live');
       node.querySelectorAll('.tile-peek, .tile-live-lyric').forEach(n => n.remove());
-      if (k > 0) node.dataset.wallClone = '1';   // 侧列仍算补块来的，补块时不会把它当原型
+      if (k > 0) node.dataset.wallClone = '1';   
       col.appendChild(node);
     }
     applyBlockLayout(col);
@@ -1971,8 +1864,7 @@ function arrangeWallCycle(host) {
 }
 function setupFoliaPlane() {
   if (!foliaWall()) return;
-  /* 窄屏不做二维墙：一块 = 一屏宽，三列加起来三屏，切到手机尺寸就只剩半张海报，
-     左右邻居还会从边上插进来。窄屏退回普通瀑布（主题的移动端规则接管列数）。 */
+  
   if (foliaNarrow()) { teardownFoliaPlane(); return; }
   const host = document.getElementById('homeRecommended');
   if (!host || !host.querySelectorAll('.pod-card').length) return;
@@ -1992,7 +1884,7 @@ function setupFoliaPlane() {
   layoutFoliaPlane();
   const sc = wallScroller(host);
   if (sc) {
-    // 首屏落在中间那一列，左右都有整整一块可以走
+    
     sc.style.scrollBehavior = 'auto';
     sc.scrollLeft = W;
     sc.style.scrollBehavior = '';
@@ -2005,7 +1897,7 @@ function setupFoliaPlane() {
     let timer = 0;
     window.addEventListener('resize', () => {
       clearTimeout(timer);
-      // 变窄时 plane 会被拆掉；再拉宽回来要重新搭，否则墙停在拆掉后的普通网格里
+      
       timer = setTimeout(() => { if (foliaPlane()) resizeFoliaPlane(); else setupFoliaPlane(); }, 140);
     });
   }
@@ -2022,10 +1914,10 @@ function syncFoliaPlane() {
   const n = host.querySelectorAll('.pod-card').length;
   if (!n) return;
   const counts = cols.map(col => col.querySelectorAll('.pod-card').length);
-  // 块内布局要求块是完整的：目标深度取整到 12 的倍数
+  
   const target = Math.max(TILE_SET_SIZE * 4,
     Math.ceil(Math.max(n, ...counts, Number(app.homeWallCount) || 0) / TILE_SET_SIZE) * TILE_SET_SIZE);
-  // 页面重画会把主列换回 15 块；按上次离开首页时的纵深把缺的列补回来，别让滚动位置被截断
+  
   if (Math.min(...counts) < target) {
     let guard = 0;
     while (Math.min(...cols.map(col => col.querySelectorAll('.pod-card').length)) < target && guard++ < 8) {
@@ -2036,8 +1928,7 @@ function syncFoliaPlane() {
   }
   layoutFoliaPlane();
 }
-/* 镜头走到最右 / 最左列时，把最远那一列搬到另一头，再整世界平移一格。
-   三列内容不同，但同宽同高；平移后选中卡在屏幕上的位置不变。 */
+
 function rotateWallWorld(dir) {
   const plane = foliaPlane();
   const sc = wallScroller(foliaWall());
@@ -2064,9 +1955,7 @@ function rotateWallWorld(dir) {
   sc.style.scrollBehavior = prevBehavior;
   return true;
 }
-/* 纵向无限：块高恒定（12 栏 × 8 行），所以整块上下搬的位移是精确的一块高。
-   往下滚快到底时把第一块搬到末尾、scrollTop 减一块高；往上滚快到顶时反过来。
-   因为块的 footprint 一样，搬完重排的行号只差整数块，补偿量对得上，画面一像素不抖。 */
+
 function blockHeightOf(col) {
   if (!col) return 0;
   const cs = getComputedStyle(col);
@@ -2080,7 +1969,7 @@ function rotateWallRows(dir) {
   if (!sc || !homeActive()) return false;
   const cols = wallColumns();
   if (!cols.length) return false;
-  /* 正在手动撑开时不动：那一块里有 6×6，整块搬走会把镜头里的卡换掉 */
+  
   if (sc.querySelector('#homeRecommended .pod-card.is-peek')) return false;
   const bh = blockHeightOf(cols[0]);
   if (!bh) return false;
@@ -2104,7 +1993,7 @@ function rotateWallRows(dir) {
     return false;
   }
   cols.forEach(col => applyBlockLayout(col));
-  // 内容整体挪了一块高：滚动量反向补回去，画面留在原地
+  
   sc.scrollTop = Math.max(0, sc.scrollTop + (dir === 'down' ? -bh : bh));
   sc.style.scrollBehavior = prevBehavior;
   foliaRecycleLock = Date.now() + 300;
@@ -2121,7 +2010,7 @@ function teardownFoliaPlane() {
     host.removeAttribute('data-folia-x');
     host.style.left = '';
     host.style.width = '';
-    // 块图样的显式坐标只在二维墙里成立，拆掉 plane 就还给 CSS 的普通跨度
+    
     host.querySelectorAll('.pod-card').forEach(clearTileSpan);
   }
   plane.remove();
@@ -2149,7 +2038,7 @@ function syncWallTheme() {
 }
 new MutationObserver(syncWallTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 function wallScroller(wall) {
-  if (!wall) return null;   // 路由切换时墙可能还没挂载：拿不到墙就别猜滚动容器，否则整次跳转会被异常打断
+  if (!wall) return null;   
   let el = wall.parentElement;
   while (el && el !== document.documentElement) {
     const cs = getComputedStyle(el);
@@ -2158,16 +2047,15 @@ function wallScroller(wall) {
   }
   return null;
 }
-/* 把某块瓦片推到滚动视口的正中（Folia 的镜头跟随） */
-/* 撑开后过几拍才画干净：只有真的偏了才再推一次，避免“看着已经对正还抖一下”。 */
+
+
 function settleCenter(card) {
   if (!card || !card.isConnected || !card.classList.contains('is-peek')) return;
   const sc = wallScroller(card.closest('#homeRecommended'));
   if (!sc) return;
   nudgeCenter(card, sc);
 }
-/* 只做“补正”：按当前偏差改 scrollLeft/Top，不重排世界、不做 smooth。
-   偏差在 tol 以内直接返回 false（撑开时的尺寸抖动不该再触发一次镜头移动）。 */
+
 function nudgeCenter(card, sc, tol = 24) {
   if (!sc) sc = wallScroller(card.closest('#homeRecommended'));
   if (!sc) return false;
@@ -2207,7 +2095,7 @@ function centerTile(card, rect) {
   const r = rect || card.getBoundingClientRect();
   const sr = sc.getBoundingClientRect();
   const top = sc.scrollTop + (r.top - sr.top) - Math.max(0, (sc.clientHeight - r.height) / 2);
-  // 二维墙还要横向跟随；普通单列墙 scrollWidth == clientWidth，left 会自然夹到 0
+  
   const left = sc.scrollLeft + (r.left - sr.left) - Math.max(0, (sc.clientWidth - r.width) / 2);
   const maxLeft = Math.max(0, sc.scrollWidth - sc.clientWidth);
   foliaRecycleLock = Date.now() + 900;
@@ -2217,9 +2105,7 @@ function centerTile(card, rect) {
     behavior: reduced ? 'auto' : 'smooth'
   });
 }
-/* 把点开的瓦片推到镜头正中。推得动就推；推到墙边会被夹住时，先看夹住之后卡还能不能
-   整个露出来——能露就贴着边算了（不动世界，旁边的东西一点不换）；连整块都露不全，
-   才“接一块”（rotateWallWorld 只换画面外的列、并同步平移滚动量，这一屏像素不变）。 */
+
 function centerTileAnywhere(card, rect) {
   if (!card || !card.isConnected || !homeActive()) return;
   const sc = wallScroller(foliaWall() || card.closest('#homeRecommended'));
@@ -2245,9 +2131,9 @@ function centerTileAnywhere(card, rect) {
       return;
     }
     if (!rotateWallWorld(wantLeft < 0 ? 'left' : 'right')) break;
-    r = card.getBoundingClientRect();   // 接完一块，卡在屏幕上的位置跟着平移，重新量
+    r = card.getBoundingClientRect();   
   }
-  /* 真的没有余量（比如列被锁死）：只做把它整个推进画面的最小位移，别再动世界。 */
+  
   const sr = sc.getBoundingClientRect();
   const maxLeft = Math.max(0, sc.scrollWidth - sc.clientWidth);
   const vLeft = r.left - sr.left;
@@ -2264,8 +2150,7 @@ function centerTileAnywhere(card, rect) {
     behavior: reduced ? 'auto' : 'smooth'
   });
 }
-/* 镜头快走到墙头/墙尾时，把最远那一列搬到另一头并同步平移滚动量：画面像素完全不变，
-   但左右永远还剩一整块可以走。这样贴边瓦片撑开后总能推到正中，也不会露出空白条。 */
+
 let foliaRecycleLock = 0;
 function bindFoliaCamera(sc) {
   if (!sc || sc.dataset.foliaRecycle === '1') return;
@@ -2273,14 +2158,13 @@ function bindFoliaCamera(sc) {
   let raf = 0;
   let idle = 0;
   sc.addEventListener('scroll', () => {
-    /* 滚动期间给 <html> 挂 wall-scrolling：播放瓦片的逐词上色在这个区间里让路，
-       免得整块大瓦片一边被合成器平移、一边每帧重绘文字。停 180ms 后自动摘掉。 */
+    
     document.documentElement.classList.add('wall-scrolling');
     if (idle) clearTimeout(idle);
     idle = setTimeout(() => {
       idle = 0;
       document.documentElement.classList.remove('wall-scrolling');
-      /* 停手后复核一次：标记是钉住的，这一步只在"标记那块被墙收掉了"或"刚开播还没标"时才有活干。 */
+      
       schedulePlayingSync();
     }, 180);
     if (raf) return;
@@ -2292,7 +2176,7 @@ function bindFoliaCamera(sc) {
       if (Date.now() < foliaRecycleLock) return;
       const W = Number(plane.dataset.blockW);
       if (!W) return;
-      /* 纵向也无限：镜头贴近块边界时整块搬行（块高恒定，位移精确补偿） */
+      
       const bh = blockHeightOf(sc.querySelector('#homeRecommended'));
       if (bh && sc.scrollHeight > sc.clientHeight + bh * 2) {
         const maxTop = sc.scrollHeight - sc.clientHeight;
@@ -2313,9 +2197,7 @@ function bindFoliaCamera(sc) {
     });
   });
 }
-/* ---- 墙的拖拽平移 ----
-   Folia 的墙是一台相机：指针按下拖 7px 才算拖动，松手带惯性；我们的墙是原生滚动容器，
-   等价地改 scrollLeft/Top。之前鼠标用户横不动这块墙（只能 Shift+滚轮或点右下角定位）。 */
+
 let wallDragSuppressUntil = 0;
 let wallDragClickBound = false;
 function bindWallDragPan(sc) {
@@ -2323,7 +2205,7 @@ function bindWallDragPan(sc) {
   sc.dataset.wallDrag = '1';
   if (!wallDragClickBound) {
     wallDragClickBound = true;
-    // 拖完松手会补一个 click：吃掉它，免得手一滑就把瓦片点开/进节目页
+    
     document.addEventListener('click', (e) => {
       if (Date.now() > wallDragSuppressUntil) return;
       wallDragSuppressUntil = 0;
@@ -2332,7 +2214,7 @@ function bindWallDragPan(sc) {
     }, true);
   }
   let drag = null, inertia = 0, vx = 0, vy = 0;
-  let savedBehavior = null;   // 拖动前 .main 的 inline scroll-behavior，拖完还原
+  let savedBehavior = null;   
   const restoreBehavior = () => {
     if (savedBehavior === null) return;
     sc.style.scrollBehavior = savedBehavior;
@@ -2345,8 +2227,8 @@ function bindWallDragPan(sc) {
     if (e.target.closest('button, input, select, textarea, [role="slider"], .tile-peek-actions')) return;
     stopInertia();
     vx = vy = 0;
-    // .main 挂着 scroll-behavior: smooth：拖动时每帧改 scrollLeft 会被它变成补间，
-    // 跟手变成拖泥带水。拖动期间强制 auto，松手/取消后还原。
+    
+    
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: sc.scrollLeft, top: sc.scrollTop,
       lastX: e.clientX, lastY: e.clientY, lastT: e.timeStamp, moved: false };
     savedBehavior = sc.style.scrollBehavior || '';
@@ -2378,8 +2260,8 @@ function bindWallDragPan(sc) {
     if (sc.hasPointerCapture && sc.hasPointerCapture(e.pointerId)) sc.releasePointerCapture(e.pointerId);
     if (!moved) { restoreBehavior(); return; }
     wallDragSuppressUntil = Date.now() + 400;
-    if (stale > 100) { restoreBehavior(); return; }   // 停手一会儿才松：不惯性
-    if (Math.hypot(vx, vy) < 60) { restoreBehavior(); return; }  // 慢拖不惯性
+    if (stale > 100) { restoreBehavior(); return; }   
+    if (Math.hypot(vx, vy) < 60) { restoreBehavior(); return; }  
     let px = vx, py = vy, last = performance.now();
     const step = (now) => {
       const dt = Math.min(50, now - last);
@@ -2394,7 +2276,7 @@ function bindWallDragPan(sc) {
   };
   sc.addEventListener('pointerup', end);
   sc.addEventListener('pointercancel', end);
-  // 封面图是 <img>，原生拖拽会把指针手势抢走（拖出半张图）；卡内一律禁掉
+  
   sc.addEventListener('dragstart', (e) => {
     if (e.target instanceof Element && e.target.closest('.pod-card')) e.preventDefault();
   });
@@ -2404,10 +2286,7 @@ function nearWallBottom(wall) {
   if (!sc) return window.scrollY + window.innerHeight + 1000 >= document.documentElement.scrollHeight;
   return sc.scrollTop + sc.clientHeight + 320 >= sc.scrollHeight;
 }
-/* ---- 方向键选瓦片：照 Folia 的布局候选模型走，不是“中心点最近邻” ----
-   Folia 的墙先把当前瓦片周围一块的槽位都当候选，再按前进代价挑：
-   候选必须整个落在当前瓦片的前进方向之外；横轴有重叠就只比前进距离，
-   没有重叠才按绕行代价（横轴间距 ×2 + 一格）计。所以左右也能顺着同一行走。 */
+
 const WALL_AXIS = {
   right: { along: 'left', cross: 'top', alongSize: 'width', crossSize: 'height', sign: 1 },
   left: { along: 'left', cross: 'top', alongSize: 'width', crossSize: 'height', sign: -1 },
@@ -2428,7 +2307,7 @@ function pickWallNeighbor(dir, cur, items) {
     const gap = axis.sign === 1
       ? box[axis.along] - (cur[axis.along] + cur[axis.alongSize])
       : cur[axis.along] - (box[axis.along] + box[axis.alongSize]);
-    if (gap < -0.5) return;   // 还压在当前瓦片身上：Folia 直接跳过，不拿它当右边/下边
+    if (gap < -0.5) return;   
     const overlap = Math.min(cur[axis.cross] + cur[axis.crossSize], box[axis.cross] + box[axis.crossSize]) -
       Math.max(cur[axis.cross], box[axis.cross]);
     const crossGap = Math.abs(
@@ -2443,7 +2322,7 @@ function pickWallNeighbor(dir, cur, items) {
   });
   return best;
 }
-/* 还没选中时 Folia 落的不是左上第一张，而是离视口中心最近的那张（nearest + viewportCenter）。 */
+
 function nearestWallCard(wall, cards) {
   const sc = wallScroller(wall);
   const sr = sc ? sc.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
@@ -2477,8 +2356,7 @@ function setWallCursor(card, opts) {
   card.classList.add('is-cursor');
   const main = card.querySelector('.pod-card-main');
   if (main && typeof main.focus === 'function') main.focus({ preventScroll: true });
-  /* Folia 每走一步都把选中卡滑到视口正中（panTo）。点击路径先不抢跑，
-     等瓦片撑开后再由 centerTile 推一次，避免连推两下。 */
+  
   if (!opts || opts.pan !== false) centerTile(card);
 }
 function moveWallCursor(dir) {
@@ -2493,13 +2371,13 @@ function moveWallCursor(dir) {
   if (!cards.length) return false;
   const cur = wallCursorCard();
   if (!cur || !cards.includes(cur)) {
-    /* 第一下方向键：落在视口中心最近的瓦片上，跟 Folia 的首次 nearest 一样。 */
+    
     const first = nearestWallCard(wall, cards);
     setWallCursor(first);
     return true;
   }
   if (plane) {
-    // 走到最右 / 最左列：先把另一列搬到前方，画面不变但右边/左边又有一整块
+    
     const cols = wallColumns().slice().sort((a, b) => Number(a.dataset.foliaX) - Number(b.dataset.foliaX));
     const index = cols.indexOf(wallColumnOf(cur));
     if (dir === 'right' && index === FOLIA_COLUMNS - 1) {
@@ -2535,8 +2413,8 @@ function bindInfiniteWall() {
       const wall = foliaWall();
       if (!wall) return;
       if (!homeActive()) return;
-      if (foliaPlane()) return;   // 二维墙的纵向靠块搬行，不再往墙尾补块
-      if (Date.now() - lastAt < 900) return;   // 平滑滚动会连续触发 scroll，别一口气补几十套
+      if (foliaPlane()) return;   
+      if (Date.now() - lastAt < 900) return;   
       if (nearWallBottom(wall)) { lastAt = Date.now(); extendWall(wall); }
     });
   };
@@ -2547,7 +2425,7 @@ function bindInfiniteWall() {
   ensureWallDepth();
 }
 
-/* 侧栏只剩图标，标签转成悬停提示（Folia 的 rail 也是图标 + 浮出名字） */
+
 function labelSidebarNav() {
   document.querySelectorAll('.sidebar .nav button, .sidebar .nav a').forEach(el => {
     const text = (el.textContent || '').trim();
@@ -2578,7 +2456,7 @@ function fmtHours(seconds) {
   return (total / 3600).toFixed(1) + ' 小时';
 }
 
-/* ---------- home ---------- */
+
 function renderHomeContinue() {
   const progress = readAllProgress();
   const entries = Object.entries(progress).filter(([, rec]) => Number(rec.t) > 5);
@@ -2629,8 +2507,7 @@ function renderHome() {
   appendHomeVideoCard();
   $('homeStats').innerHTML = statHTML('订阅节目', subs.length, '含内置与站外')
     + statHTML('开始收听', entries.length, '有播放位置的单集')
-    /* 书签是「按句收藏」，靠 .subs-off-hide 由 body class 收掉——不在渲染时判断插件状态，
-       否则首页在插件加载完成前渲染会把这一格留下。 */
+    
     + statHTML('收藏片段', app.bookmarks.length, '播放器里点 ☆', 'subs-off-hide');
 
   const recent = [];
@@ -2643,7 +2520,7 @@ function renderHome() {
     : emptyLine('订阅节目的最近更新会出现在这里。');
   $('homeRecentCount').textContent = recent.length ? '来自 ' + subs.length + ' 个节目' : '';
 
-  // 海报墙要“无限”：全部有 feed 的内置节目都上墙，不再截断成 4 张
+  
   const recommended = app.builtinShows
     .filter(show => show.feed)
     .toSorted((a, b) => String(a.slug).localeCompare(String(b.slug)));
@@ -2651,13 +2528,12 @@ function renderHome() {
     ? recommended.map(podCardHTML).join('')
     : emptyLine('所有内置节目都已订阅。');
   const wallHost = $('homeRecommended');
-  if (wallHost) wallHost.dataset.foliaRender = String(Date.now());   // 二维墙据此重建两侧列
+  if (wallHost) wallHost.dataset.foliaRender = String(Date.now());   
   backfillWallArt();
   renderHomeOnboard(subs, entries);
 }
 
-/* 首启三步：产品第一次打开时，首页最缺的是“下一步做什么”。
-   三步都真实可判定：订阅数、播放记录、打开过阅读器；做完或跳过就永久收起。 */
+
 function renderHomeOnboard(subs, entries) {
   const host = $('homeOnboard');
   if (!host) return;
@@ -2694,16 +2570,14 @@ function renderHomeOnboard(subs, entries) {
     '</div></footer>';
 }
 
-/* 视频看到一半回主页，原来就彻底找不回去了：这里给它留一张卡。
-   首页在插件手里（page:home），宿主只负责把这张卡追到 #homeContinue 末尾。 */
+
 function appendHomeVideoCard() {
   const box = $('homeContinue');
   if (!box || box.querySelector('[data-video-resume]')) return;
   const card = homeVideoCard();
   if (!card) return;
   box.insertAdjacentHTML('beforeend', card);
-  /* 卡片自己的元信息写「看到 11:37」，节标题就别再统一写「上次停在这里」。
-     只有音频续播卡也在时，标题才回到中性的说法。 */
+  
   const hint = $('continueHint');
   if (hint && !/条失效记录/.test(hint.textContent)) {
     hint.textContent = box.querySelectorAll('.continue:not([data-video-resume])').length
@@ -2713,13 +2587,13 @@ function appendHomeVideoCard() {
 function homeVideoCard() {
   const ep = readJSON('myt-video-ep', null);
   if (!ep || !ep.id) return '';
-  // 本地视频已经从「本地文件」移除时，首页不要再挂一张点开必然失败的卡。
+  
   if (ep.localPath && !app.local.some(item => item.kind === 'video' && (item.localPath === ep.localPath || item.id === ep.id))) return '';
   const rec = readJSON(videoProgressKey(ep), null);
   if (!rec || Number(rec.t) <= 5) return '';
   const dur = Number(rec.duration) || 0;
   const t = Number(rec.t) || 0;
-  if (dur && t > dur - 10) return ''; // 快看完了就别再提示
+  if (dur && t > dur - 10) return ''; 
   const pct = dur ? Math.min(100, Math.round((t / dur) * 100)) : 0;
   const title = ep.title || ep.name || ep.showName || '继续看视频';
   const meta = [ep.showName, '看到 ' + fmtClock(t) + (dur ? ' / ' + fmtClock(dur) : '')].filter(Boolean).join(' · ');
@@ -2730,7 +2604,7 @@ function homeVideoCard() {
     '<button class="round-play" data-video-resume>▶</button></div>';
 }
 
-/* ---------- library / discover ---------- */
+
 function renderLibrary() {
   const query = ($('libraryFilter')?.value || '').trim().toLowerCase();
   const shows = app.subs.map(s => showByKey(s.key)).filter(Boolean)
@@ -2815,7 +2689,7 @@ function renderDiscover() {
   renderChartPanel();
 }
 
-/* ---------- search ---------- */
+
 let searchTab = 'all';
 function setSearchTab(value) { searchTab = String(value || 'all'); }
 function searchIndex() {
@@ -2829,7 +2703,7 @@ function searchIndex() {
   return { shows, catalog, episodes };
 }
 async function idxSearch(q, limit = 60) {
-  /* 字幕能力关掉后没有「文字稿库」这项能力：索引与搜索一起停，不再读旧索引。 */
+  
   if (!subtitlePluginOn()) return [];
   const records = await idxGetAll();
   const hits = [];
@@ -2843,7 +2717,7 @@ async function idxSearch(q, limit = 60) {
   return hits;
 }
 async function renderSearch(query) {
-  /* 字幕能力关掉后没有「当前文字稿 / 文字稿库」两档，残留的标签值回落到全部。 */
+  
   if (!subtitlePluginOn() && (searchTab === 'library' || searchTab === 'transcripts')) searchTab = 'all';
   const input = $('searchInput');
   if (input && input.value !== query) input.value = query || '';
@@ -2897,7 +2771,7 @@ async function renderSearch(query) {
   enhanceClickableRows();
 }
 
-/* ---------- podcast / episode ---------- */
+
 function renderLocal() {
   const hint = $('localHint');
   if (hint) hint.textContent = app.local.length ? app.local.length + ' 个本地音频 · 只读本机文件' : '从本机文件夹导入音频；不会上传，也不占离线目录。';
@@ -2955,7 +2829,7 @@ async function importLocalFolder() {
 function renderVideo() {
   const videos = app.local.filter(ep => ep.kind === 'video');
   const local = videos.find(item => item.id === state.videoId) || videos[0];
-  // 站外视频集只在内存里记着，刷新/重开就丢；顺手落一份，重开还能直接看。
+  
   const saved = state.videoEp || readJSON('myt-video-ep', null);
   const ep = saved || local;
   const video = $('localVideo');
@@ -2977,7 +2851,7 @@ function renderVideo() {
     video.dataset.src = src;
     video.dataset.direct = direct;
     video.dataset.proxied = proxied || '';
-    // 代理地址要显式走 CORS 请求，否则 createMediaElementSource 依旧是脏流。
+    
     if (proxied && src === proxied) video.setAttribute('crossorigin', 'anonymous');
     else video.removeAttribute('crossorigin');
     video.src = src;
@@ -2985,16 +2859,13 @@ function renderVideo() {
     bindVideoExtras(video, ep);
   }
 }
-/* 离开视频页：画面和声音一起收，旁路转写也停。
-   以前这里什么都不做，回主页后画面看不见、声音还在放，又没有入口点回去。 */
+
 function leaveVideoPage() {
   const video = $('localVideo');
   if (video && !video.paused) video.pause();
   stopVideoAsr();
 }
-/* 视频页原来只有一个裸 <video>：关掉就忘了看到哪，字幕也完全不显示。
-   这里补两件小事——按集记住播放位置、有 cue 时把当前句叠在画面上。
-   字幕只对「已经加载过文字稿的这一集」生效：本地视频本来就没有文字稿。 */
+
 function videoProgressKey(ep) { return 'myt-video-progress:' + String(ep && ep.id ? ep.id : ''); }
 function bindVideoExtras(video, ep) {
   video._mytEp = ep || null;
@@ -3024,18 +2895,18 @@ function bindVideoExtras(video, ep) {
       const saved = readJSON(videoProgressKey(ep2), null);
       if (!saved || !saved.t) return;
       const total = Number(video.duration) || 0;
-      if (total && saved.t > total - 10) return; // 快看完了就别跳回去
+      if (total && saved.t > total - 10) return; 
       if (saved.t < 8) return;
       video.currentTime = saved.t;
       showToast('从 ' + fmtClock(saved.t) + ' 继续', 3000);
     });
-    // 先把 AudioContext 在「真实点击」的激活窗口里建起来：Chromium 只认手势，
-    // 在 play 事件里现建的 ctx 会是 suspended，接到 MediaElementSource 之后
-    // video 会卡在 waiting（看得到画面、时间不往前走）。点一下视频区域就补上。
+    
+    
+    
     video.addEventListener('pointerdown', () => { kickVideoAudio(video); }, true);
     video.addEventListener('play', () => {
       kickVideoAudio(video);
-      // 优先让宿主自己解音轨（不跟播放抢 WebAudio）；宿主这条路不通才退回实时抽流。
+      
       startSideAsr(video, video._mytEp).then(ok => {
         if (ok) { videoAsrMute(true); return; }
         videoAsrMute(false);
@@ -3048,7 +2919,7 @@ function bindVideoExtras(video, ep) {
     video.addEventListener('pause', () => { videoAsrMute(true); });
     video.addEventListener('seeking', () => { videoAsrAnchor(video); });
     video.addEventListener('ratechange', () => {
-      // 旁路转写跟播放器时钟无关，倍速不用停；只有实时抽流这条路要停。
+      
       if (sideActive()) return;
       if (Math.abs(Number(video.playbackRate) || 1) > 1.01) {
         VIDEO_ASR.hold = true;
@@ -3062,7 +2933,7 @@ function bindVideoExtras(video, ep) {
     });
     video.addEventListener('error', () => {
       const direct = video.dataset.direct || '';
-      // 代理挂了不能连累播放：切回直连，只是没有边看边转写。
+      
       if (direct && video.dataset.src === video.dataset.proxied) {
         stopVideoAsr();
         video.removeAttribute('crossorigin');
@@ -3076,20 +2947,14 @@ function bindVideoExtras(video, ep) {
     });
   }
 }
-/* ---------- 视频：同源代理 + 边看边转写 ----------
-   画面走 mytmedia（本进程代理，Range 透传 + 落盘缓存），音频从 MediaElementSource
-   进 AudioWorklet 降成 16k，攒约 1 秒喂一次原生 sherpa，只取增量文本。
-   字幕按「播放时刻」对齐：喂进去的采样属于刚播过的那一段，所以 cue 起点 = 起喂时的
-   currentTime + token 相对时间。 */
+
 const VIDEO_ASR = {
   video: null, ep: null, graph: null, ctx: null,
   id: 0, base: 0, fed: 0, pending: [], pendingLen: 0,
   inflight: false, cue: null, cues: [], lastTs: -1, timer: 0, model: '', hold: false,
 };
 
-/* 用户点击（真的鼠标手势）时把 AudioContext 建起来/唤醒。
-   Chromium 的自动播放策略只认手势：suspended 的 ctx 一旦接上
-   MediaElementAudioSourceNode，媒体元素会停在 waiting，画面不动。 */
+
 function kickVideoAudio(video) {
   if (VIDEO_ASR.graph && VIDEO_ASR.graph.ctx) {
     const c = VIDEO_ASR.graph.ctx;
@@ -3149,7 +3014,7 @@ function videoAsrAnchor(video) {
 }
 
 async function startVideoAsr(video, ep) {
-  if (!ep || !ep.videoUrl) return;                       // 本地文件走「整集预转写」，不走这一支
+  if (!ep || !ep.videoUrl) return;                       
   const H = host();
   if (!H || typeof H.asrOpen !== 'function') return;
   if (prefs.modules && prefs.modules.liveAsr === false) return;
@@ -3168,8 +3033,8 @@ async function startVideoAsr(video, ep) {
       const ctx = VIDEO_ASR.ctx || new AC();
       VIDEO_ASR.ctx = ctx;
       await ctx.audioWorklet.addModule('./asr-worklet.js');
-      // captureStream 只「旁听」元素的声音，不动它的输出通路，播放不会卡；
-      // 拿不到流才退回 MediaElementSource（对这种源有卡在 waiting 的风险）。
+      
+      
       let srcNode = null;
       let tapped = 'element';
       try {
@@ -3184,7 +3049,7 @@ async function startVideoAsr(video, ep) {
       if (!srcNode) srcNode = ctx.createMediaElementSource(video);
       const node = new AudioWorkletNode(ctx, 'myt-asr-tap');
       srcNode.connect(node);
-      if (tapped === 'element') srcNode.connect(ctx.destination);   // 声音照常从扬声器出来
+      if (tapped === 'element') srcNode.connect(ctx.destination);   
       node.port.onmessage = ev => videoAsrPush(ev.data);
       graph = { video, ctx, srcNode, node, tapped };
     }
@@ -3258,7 +3123,7 @@ async function flushVideoAsr() {
   const id = VIDEO_ASR.id;
   VIDEO_ASR.inflight = true;
   try {
-    // 时间对齐改成「这一批开始喂时的播放位置」：暂停、缓冲都不会把时间轴拖歪。
+    
     const t0 = VIDEO_ASR.video ? Number(VIDEO_ASR.video.currentTime) || 0 : 0;
     await host().asrFeed(id, Array.from(batch.pcm), Math.round(batch.rate));
     if (VIDEO_ASR.id !== id) return;
@@ -3281,7 +3146,7 @@ function videoAsrParse(json, t0) {
   if (!toks.length || !ts.length) return;
   const startRel = Number(ts[0]) || 0;
   if (!VIDEO_ASR.seg || startRel < VIDEO_ASR.seg.lastRel - 0.02) {
-    // 流内断句（或换集）：新段的绝对起点 = 这一批开始喂时的播放位置。
+    
     VIDEO_ASR.seg = { base: Number(t0) || 0, ts: [], toks: [], lastRel: -1 };
   }
   VIDEO_ASR.seg.lastRel = startRel;
@@ -3290,7 +3155,7 @@ function videoAsrParse(json, t0) {
 }
 
 function videoLiveText(now) {
-  // 叠层只显示滚动的最近十秒：在线模型一句话可以很长，整段贴上去会糊住画面。
+  
   const seg = VIDEO_ASR.seg;
   if (!seg || !seg.ts.length) return '';
   const newest = seg.base + seg.ts[seg.ts.length - 1];
@@ -3302,11 +3167,7 @@ function videoLiveText(now) {
   out = out.replace(/\s+/g, ' ').trim();
   return out.length > 240 ? out.slice(-240) : out;
 }
-/* ---------- 旁路转写（宿主解码） ----------
-   网页里那套 WebAudio 取 PCM 只是兜底：它受自动播放手势、倍速、缓冲影响。
-   宿主这条更干净——Rust 把 mp4 音轨逐帧解成 16k 单声道直接喂 sherpa，
-   时间戳来自容器，跟播放器时钟无关；播放暂停时它照样在后台往前跑，
-   所以字幕常常是你还没看到就已经在了。 */
+
 const VASR = {
   sid: 0, since: 0, tokens: [], audio: 0, stage: '', total: 0, downloaded: 0,
   timer: 0, video: null, ep: null, starting: false, failed: false,
@@ -3384,7 +3245,7 @@ async function pollSideAsr() {
   } else if (VASR.stage === 'error') {
     videoAsrStatus('旁路转写失败：' + (r.error || '未知原因') + '，改用实时识别', true);
     if (VASR.timer) { clearInterval(VASR.timer); VASR.timer = 0; }
-    // 宿主这条路垮了不能连累字幕：会话号丢掉，立刻退回网页抽流那条。
+    
     const video = VASR.video;
     const ep = VASR.ep;
     VASR.sid = 0;
@@ -3392,7 +3253,7 @@ async function pollSideAsr() {
   }
 }
 
-/* 按播放位置从「已经转好在手」的词里取最近 9 秒：不再有追着喂、追着认的问题。 */
+
 function sideCueText(now) {
   const list = VASR.tokens;
   if (!list.length) return '';
@@ -3403,7 +3264,7 @@ function sideCueText(now) {
     const t = list[i][0];
     if (t > at + 4) break;
     if (t < at - 9) continue;
-    // 播放位置落在两词之间时，把更近的那个也带上，避免一开播空一行
+    
     if (t > at && last >= 0 && out === '') out += list[last][1];
     out += list[i][1];
     last = i;
@@ -3450,7 +3311,7 @@ function renderPodcast(key) {
   const filterChips = '<div class="ep-filter-row">' + [
     ['all', '全部'], ['unplayed', '未听'], ['played', '已听'], ['favorite', '收藏'], ['offline', '离线'],
   ].map(([id, label]) => '<button data-ep-filter="' + id + '" class="' + (filter === id ? 'on' : '') + '">' + label + '</button>').join('') + '</div>';
-  /* 返回按钮跟来源走：从首页/搜索/发现/播客库进来就回那一页；带参数的路由（单集/播放器）无法裸跳，退回播客库。 */
+  
   const trail = app.pageTrail || [];
   let backPage = '';
   for (let i = trail.length - 1; i >= 0 && !backPage; i--) {
@@ -3501,9 +3362,7 @@ function renderPodcast(key) {
   }
   enhanceClickableRows();
 }
-/* 单集页给插件槽位的载荷：只放「插件自己也拿不到」的字段——当前这一集的
-   id、名单、替代音源、本机路径。播放进度之类的走 api.player.state，不塞进来，
-   免得同一份数据两个真源。 */
+
 function epSlotPayload(show, ep, offlineRec) {
   const payload = {
     showKey: show.slug,
@@ -3574,7 +3433,7 @@ async function renderEpisode(key, epId) {
   applySlotMounts(view);
 }
 
-/* ---------- inbox / favorites / queue / history ---------- */
+
 function inboxEpisode(item) {
   const show = showByKey(item.showKey) || { slug: item.showKey, name: item.show || item.showKey, key: item.showKey };
   const ep = episodesOf(show).find(entry => entry.id === item.ep) || {
@@ -3585,7 +3444,7 @@ function inboxEpisode(item) {
 function renderInbox() {
   const hint = $('inboxHint');
   if (hint) hint.textContent = app.inbox.length ? app.inbox.length + ' 集待处理 · 新单集先放这里' : '新单集先放这里，决定入队、收藏或标记已听。';
-  // 空态里没有可清的内容，清空按钮不该出现（§8.4：不展示无用的支撑操作）
+  
   const clearBtn = $('inboxClearBtn');
   if (clearBtn) clearBtn.hidden = !app.inbox.length;
   const inboxBox = $('inboxList');
@@ -3796,9 +3655,9 @@ function renderNotes() {
   enhanceClickableRows();
 }
 
-/* ---------- listening / settings ---------- */
-// 原来一个 LISTEN_MODES 把「外观」和「续播」混成四个互斥值：选驾驶就等于不续播，
-// 选连续播放就不能同时用驾驶界面。现在拆成两组独立设置。
+
+
+
 const LISTEN_APPEARANCE = {
   default: { name: '默认界面', icon: '◱', desc: '正文与底栏都在，适合边听边读。', note: '日常使用' },
   car: { name: '简洁驾驶', icon: '◖', desc: '隐藏正文，放大核心播放按钮。', note: '驾驶或走路时用' },
@@ -3824,8 +3683,8 @@ function renderListening() {
   syncAutoNextSwitch();
   document.querySelectorAll('[data-sleep]').forEach(button => {
     const value = button.dataset.sleep;
-    // 剩余时间随秒在掉，用「整分钟严格相等」会让选中态在下一分钟立刻消失；
-    // 和底栏一样按 ±1 分钟认。
+    
+    
     const remainMin = app.sleepUntil ? (app.sleepUntil - Date.now()) / 60000 : -1;
     const on = value === 'end' ? app.sleepEnd
       : value === 'off' ? (!app.sleepUntil && !app.sleepEnd)
@@ -3905,7 +3764,7 @@ function renderSettings() {
   if (typeof syncTranslateSettings === 'function') syncTranslateSettings();
 }
 
-/* ---------- 自动翻译 ---------- */
+
 const TR_KEY = 'myt-translate';
 const TR_DEFAULTS = { on: false, engine: 'mymemory', target: 'zh-CN', endpoint: '', key: '', region: '', model: '' };
 let TR = (() => {
@@ -3956,7 +3815,7 @@ function trNoteError(err) {
     showToast('自动翻译失败：' + msg, 7000);
   }
 }
-// 原文字稿：只翻播放头附近还没有中文的句子；译完写回 cue.zh 并补到已渲染的句子上。
+
 function trPrimeCues(ci) {
   if (!trReady() || ci < 0) return;
   const want = [];

@@ -168,7 +168,6 @@ def main(argv=None) -> int:
             previous = json.loads(output.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             previous = None
-        # 内容没变就不重写，避免每次 publish 都因为 generated_at 产生空提交。
         if isinstance(previous, dict) and previous.get("shows") == document["shows"]:
             print(f"目录未变化：{len(document['shows'])} 个节目")
             return 0

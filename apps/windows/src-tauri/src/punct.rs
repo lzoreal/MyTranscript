@@ -1,5 +1,3 @@
-//! 离线标点：sherpa-onnx 的流式英文标点模型（cnn_bilstm + bpe.vocab）。
-//! 纯本地，不联网；模型目录里优先用 int8。
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
 

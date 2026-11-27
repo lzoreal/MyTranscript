@@ -1,6 +1,6 @@
-// 首页功能域插件：原先由 07 的 renderHome 渲染，现在由贡献点接管。
-// 只使用宿主的纯视图原语（ctx.ui）和按域拆开的数据服务（ctx.catalog / ctx.progress），
-// 不直接改宿主状态。
+
+
+
 MyTPlugins.define('home', {
   contributions: {
     'page:home': {
@@ -38,9 +38,9 @@ MyTPlugins.define('home', {
         const statsEl = $('homeStats');
         const statCards = statHTML('订阅节目', subs.length, '含内置与站外')
           + statHTML('开始收听', entries.length, '有播放位置的单集')
-          // 书签是「按句收藏」，字幕能力关掉后由 .subs-off-hide 收掉这一格
+          
           + statHTML('收藏片段', ctx.catalog.bookmarks().length, '播放器里点 ☆', 'subs-off-hide');
-        // 三个数都是 0 时，这排统计没有任何信息量：收起来，让首页只留“下一步”
+        
         statsEl.innerHTML = statCards;
         statsEl.hidden = !(subs.length || entries.length || ctx.catalog.bookmarks().length);
 
@@ -54,7 +54,7 @@ MyTPlugins.define('home', {
           : emptyLine('订阅节目的最近更新会出现在这里。');
         $('homeRecentCount').textContent = recent.length ? '来自 ' + subs.length + ' 个节目' : '';
 
-        // 海报墙要“无限”：所有已订阅节目都上墙（含站外 RSS），整页跟着滚
+        
         const recommended = [...new Map(subs.map(show => [show.slug, show])).values()]
           .sort((a, b) => String(a.slug).localeCompare(String(b.slug)));
         $('homeRecommended').innerHTML = recommended.length

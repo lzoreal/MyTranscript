@@ -1,9 +1,6 @@
-/* 宿主 v2 公共契约：清单校验、版本判断、依赖排序。
-   这一层不碰 DOM、不碰播放器，只做纯数据判断，方便在 node 里单测，
-   也方便以后把旧宿主换成贡献点宿主时逐条迁移。 */
 
-/* 2.2：按贡献类型收窄 ctx，并给每类 payload 独立版本号。
-   2.0/2.1 插件继续拿 2.1 的全量 ctx（兼容档案见 contextKeysFor）。 */
+
+
 export const HOST_API_VERSION = '2.2';
 export const API_MAJOR = 2;
 export const CONTEXT_RULES_VERSION = '2.2';
@@ -21,8 +18,7 @@ export const CONTRIBUTION_TYPES = Object.freeze([
   'themes',
 ]);
 
-/* 清单用复数（pages），运行时实现键用单数（page:home），这里给唯一映射，
-   避免两边各写一套前缀。 */
+
 export const CONTRIBUTION_PREFIXES = Object.freeze({
   pages: 'page',
   slots: 'slot',
@@ -42,7 +38,7 @@ export function contributionKey(type, id) {
   return prefix + ':' + String(id);
 }
 
-/* 槽位名从 2.1 起固定；追加新槽位算 2.x，改名或删除算 3.0。 */
+
 export const FIXED_SLOTS = Object.freeze([
   'nav.main',
   'home.hero.after',
@@ -65,14 +61,13 @@ export const KNOWN_PERMISSIONS = Object.freeze([
   'providers',
   'subtitles',
   'study',
-  // 2.2 追加：本机媒体处理（探测 / 裁片段 / 只取音轨），只走桌面壳命令，不给网页版。
+  
   'media',
-  // 2.2 追加：LLM 问答，复用「设置 → AI 学英语」里已填的 provider / key / model。
+  
   'llm',
 ]);
 
-/* 2.2 起每种贡献只拿自己需要的上下文组，插件公共 API 不再随功能堆积无限膨胀。
-   2.0/2.1 清单走 LEGACY_CONTEXT_KEYS，保持 2.1 的完整上下文（一个版本周期的兼容层）。 */
+
 export const CONTEXT_KEYS = Object.freeze([
   'player', 'events', 'storage', 'navigate', 'capability',
   'api', 'ui', 'catalog', 'progress', 'downloads', 'settings',
@@ -93,8 +88,7 @@ export const CONTEXT_PROFILES = Object.freeze({
   themes: Object.freeze([]),
 });
 
-/* api 对象的投影：null 表示整份（页面与能力接管需要完整 api），数组表示白名单。
-   收益不是少几个键，而是 subtitles/study/storage 这些大组不再出现在菜单、搜索源里。 */
+
 export const SCOPED_API_FIELDS = Object.freeze({
   pages: null,
   slots: Object.freeze(['id', 'version', 'apiVersion', 'host', 'toast', 'navigate',
@@ -114,8 +108,7 @@ export const SCOPED_API_FIELDS = Object.freeze({
   themes: Object.freeze([]),
 });
 
-/* 每类 payload 独立版本：槽位、设置分区、搜索结果、页面各自演进，不互相绑死。
-   宿主按版本号决定怎么解释，插件在 ctx.payloadVersion 里读到当前期望值。 */
+
 export const PAYLOAD_KINDS = Object.freeze({
   pages: 'page',
   slots: 'slot',
@@ -150,8 +143,7 @@ export function payloadVersionFor(type) {
   return kind ? PAYLOAD_VERSIONS[kind] : 0;
 }
 
-/* apiVersion 低于 2.2 的插件仍按 2.1 的完整上下文装配；2.2 起按类型收窄。
-   未知类型退回完整档案：宁可多给，也不要让插件因为宿主漏配而静默变成 undefined。 */
+
 export function contextKeysFor(type, apiVersion) {
   const wanted = parseVersion(apiVersion);
   if (!wanted || wanted.major < API_MAJOR || wanted.minor < 2) return LEGACY_CONTEXT_KEYS;
@@ -205,8 +197,7 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-/* 只认主机点：次版本必须不高于宿主。2.0 插件在 2.1 宿主上仍然可用，
-   2.2 插件在 2.1 宿主上拒绝，3.x 一律拒绝。空值按旧插件兼容处理。 */
+
 export function apiCompatible(version, hostVersion = HOST_API_VERSION) {
   const want = asString(version);
   if (!want) return true;

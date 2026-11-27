@@ -1,6 +1,4 @@
-/* 测试宿主：用真实契约 + 注册表 + 上下文构造器装配插件，验证失败只影响自己的槽位。
-   这不是产品运行时，只用于 node 侧的契约测试。2.2 起它也负责模拟 AbortSignal：
-   槽位卸载/设置分区回收/停用插件都会 abort 对应的 ctx.signal。 */
+
 import { validateManifest } from '../../src/player-js/host/contract.js';
 import { createContributionRegistry } from '../../src/player-js/host/registry.js';
 import { createContributionContext } from '../../src/player-js/host/context.js';
@@ -40,7 +38,7 @@ function mockApi(pluginId) {
 export function createTestHost(options = {}) {
   const registry = createContributionRegistry(options);
   const states = new Map();
-  const aborts = new Map();   // pluginId -> Set<AbortController>
+  const aborts = new Map();   
 
   function registerAbort(pluginId) {
     const key = String(pluginId);
@@ -152,7 +150,7 @@ export function createTestHost(options = {}) {
     }
   }
 
-  /* 与真实宿主同口径：槽位由插件自己 mount，抛错只回收自己那一格。 */
+  
   function mountSlot(name, payload = null, payloadVersion = 1) {
     const element = { children: [] };
     const live = [];
@@ -179,7 +177,7 @@ export function createTestHost(options = {}) {
             if (typeof rec.impl.unmount === 'function') {
               rec.impl.unmount(node, contextFor(rec.pluginId, 'slots', rec.id, states.get(rec.pluginId)?.manifest));
             }
-          } catch (err) { /* 回收失败不影响其他槽位 */ }
+          } catch (err) {  }
           scope.abort();
           element.children = element.children.filter(item => item !== node);
         });
@@ -187,7 +185,7 @@ export function createTestHost(options = {}) {
     };
   }
 
-  /* 设置分区：pane 过滤 + 停用回收。 */
+  
   function mountSettings(pane) {
     const element = { children: [] };
     const live = [];

@@ -57,8 +57,6 @@ def process_episode(show, episode, deps, data_dir: Path, now=None) -> str:
             raise RuntimeError("没有任何句子")
         deps["translate"](sentences)
         for sentence in sentences:
-            # 没有小句（当前翻译器不产 clauses）时也必须走 DTW 兜底，
-            # 否则 zh_words 全是空数组——中文词级时间就白生成了。
             words = []
             if sentence.get("zh"):
                 if sentence.get("clauses") and not sentence.get("coarse"):
@@ -71,7 +69,6 @@ def process_episode(show, episode, deps, data_dir: Path, now=None) -> str:
                         sentence["start"], sentence["end"],
                     )
                 if not words:
-                    # 门控放弃时按字数均分，保证每句都有词级时间（消费方靠标记降级）。
                     words = zh_align.evenly_timed_words(
                         deps["segment"](sentence["zh"]), sentence["start"], sentence["end"]
                     )
@@ -79,7 +76,6 @@ def process_episode(show, episode, deps, data_dir: Path, now=None) -> str:
                         sentence["zh_word_mode"] = "even"
             sentence["zh_words"] = words
     except (QuotaExhausted, GeminiAuthFailed):
-        # 配额用完/配置失效不是这一集的锅：记 attempts 会让它在两轮之后永久出局。
         raise
     except Exception as exc:
         print(f"{show['slug']}/{guid}: 失败 {type(exc).__name__}: {exc}")
@@ -98,7 +94,6 @@ def process_episode(show, episode, deps, data_dir: Path, now=None) -> str:
         "generated_at": updated,
     }
     store.write_episode(store.episode_path(data_dir, show["slug"], guid), document)
-    # 只让 publish 重新处理有改动的节目；标记随分片提交，publish 消费后删除。
     store.mark_dirty(data_dir, show["slug"])
     coarse = any(sentence.get("coarse") for sentence in sentences)
     _record(state, guid, "done", updated, attempts=attempts)

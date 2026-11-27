@@ -50,7 +50,7 @@ const syncDockBadge = lazyFn('05-transport-transcript-nav', 'syncDockBadge');
 const syncDockSleep = lazyFn('05-transport-transcript-nav', 'syncDockSleep');
 const syncRateSeg = lazyFn('05-transport-transcript-nav', 'syncRateSeg');
 const writeJSON = lazyFn('05-transport-transcript-nav', 'writeJSON');
-/* 插件看到的播放接口与 UI / 系统媒体键是同一个入口（14-transport）。 */
+
 const transportPlay = lazyFn('14-transport', 'play');
 const transportPause = lazyFn('14-transport', 'pause');
 const transportToggle = lazyFn('14-transport', 'toggle');
@@ -111,9 +111,8 @@ const app = layerObject('05-transport-transcript-nav', 'app');
 const TR_CACHE = layerObject('07-routes-pages', 'TR_CACHE');
 const STUDY = layerObject('08-study-ai', 'STUDY');
 const studyCache = layerObject('08-study-ai', 'studyCache');
-/* layer: bridge —— 本地音频插件宿主与预转写
-   本片只做该层的事，跨层调用走 kernel / host() / setState。 */
-/* ---------- 本地无稿音频：整集预转写 ---------- */
+
+
 function localAsrAvailable() {
   return host() && host().kind === 'tauri' && tauriHost() && tauriHost().core;
 }
@@ -142,7 +141,7 @@ async function openLocalTranscript(item, seq) {
     applyLocalDoc(item, JSON.parse(raw));
     return;
   } catch (e) {
-    // 没有现成稿子：给个预转写入口
+    
   }
   box.innerHTML = '<div class="empty"><div>这一集还没有文字稿。</div>' +
     '<div class="smalltext" style="margin:8px 0 12px">可以用本机模型「' + esc(asrModelName(localAsrModelId())) + '」整集预转写，跑完就存到音频旁边，下次直接读。</div>' +
@@ -199,8 +198,7 @@ function startLocalTranscribe(path) {
   }, 1200);
 }
 
-/* 单句精听 / 精听刚才：把一小段音频交给本机模型重转，不动整集稿子。
-   不依赖官方稿：没有 cue 的时候按当前播放位置截取最近十几秒。 */
+
 function clipPanelHost(el) {
   let panel = el.nextElementSibling;
   if (panel && panel.classList.contains('cue-clip')) return panel;
@@ -240,7 +238,7 @@ async function clipRun(startSec, endSec, panel, btn, onRetry) {
   let unlisten = null;
   try {
     if (target.remoteUrl) {
-      // 服务器不支持 Range 时后端会退回整集缓存，这时才有下载进度事件。
+      
       if (tauriHost().event && tauriHost().event.listen) {
         unlisten = await tauriHost().event.listen('myt://offline', e => {
           if (e.payload && e.payload.key === target.offKey) note('正在缓存整集音频 ' + Math.round(Number(e.payload.pct) || 0) + '%…');
@@ -331,10 +329,7 @@ function smallArtwork(url) {  try {
   } catch (e) {}
   return '';
 }
-/* 封面一律走本进程代理（`mytmedia` + 落盘缓存）：慢 CDN、防盗链、混合内容都在壳里解决，
-   同一个 URL 第二次只读磁盘不出网。网页版没有代理，直接回原地址。
-   `px` 是"这张图最多显示多宽"：壳会按宽度缩一次再给浏览器，海报墙/列表用小尺寸、
-   全屏封面舞台不传（要原图），避免 3000px 原图在 195px 的瓦片上解码 + 传纹理。 */
+
 function coverSrc(url, px) {
   if (!url) return '';
   const base = smallArtwork(url) || url;
@@ -346,28 +341,20 @@ function coverSrc(url, px) {
   } catch (e) {}
   return base;
 }
-/* 那张 <img> 上给「延迟加载 / 失败回退 / 卸图重挂」用的属性：
-   data-art   —— 真正要加载的地址（带代理的 w=）；墙把远端封面卸掉后按它原样补回；
-   data-px    —— 这块槽位最多显示多宽，0 表示原图位（全屏封面舞台）；
-   data-small —— 直连地址本来就是小图（smallArtwork 命中），代理失手时还能退。 */
+
 function coverAttrs(url, px) {
   if (!url) return '';
   const small = smallArtwork(url);
   return ' data-art="' + esc(coverSrc(url, px)) + '" data-px="' + (px || 0) +
     '" data-small="' + (small ? '1' : '0') + '" data-raw="' + esc(small || url) + '"';
 }
-/* 回退只允许退到「小图」或「看得见的大图」：原图动辄 3000×3000，解一张 34 MB。
-   46/96/128/200px 的槽位退回原图纯属白占图片缓存，宁可显示占位字母底；
-   墙面 640px、播放瓦片这类大图缺封面比多解码更糟，照旧可退；
-   px=0 是全屏封面舞台，本来就要原图。 */
+
 function coverFallbackAllowed(img) {
   if (!img || !img.dataset) return false;
   const px = Number(img.dataset.px) || 0;
   return !px || px >= 400 || img.dataset.small === '1';
 }
-/* 代理这次没拿到（首次落盘失败之类）：小图位先试直连小图，再失败就让字母底顶上
-   ——占位 span 一直在 img 底下，摘掉 img 不会留空白。小图位没有小图可退时
-   绝不退原图：一张 3000px 封面比整块瓦片的像素还多，宁可显示占位。 */
+
 function coverOnError(img) {
   if (!img) return;
   const raw = img.dataset ? img.dataset.raw : '';
@@ -380,11 +367,10 @@ function coverOnError(img) {
   if (typeof img.remove === 'function') img.remove();
 }
 if (typeof window !== 'undefined') window.__coverErr = coverOnError;
-/* 铺墙那一刻 catalog 还没回来，节目还没有 artwork 字段：目录到了要把这些瓦片补上图，
-   否则它们永远是字母底；墙靠 cloneNode 续页，空白还会跟着扩散。 */
+
 function backfillWallArt() {
-  // 二维墙是三列同名容器（`#homeRecommended` 被复制到左/中/右），getElementById 只会拿到第一列，
-  // 这里必须按 document 里的全部瓦片扫。
+  
+  
   const cards = document.querySelectorAll('.pod-card');
   if (!cards.length) return;
   const shows = app.builtinShows || [];
@@ -410,14 +396,12 @@ function backfillWallArt() {
     img.onerror = () => coverOnError(img);
     img.setAttribute('src', img.dataset.art);
     art.appendChild(img);
-    // 瓦片的「原始封面快照」是早于目录到达时抓的：不一起刷新，
-    // paintTileArt 收回播放态时会把刚补上的图还原没。
+    
+    
     card.dataset.baseArtHtml = art.innerHTML;
   });
 }
-/* 剧集行封面：建行时只登记 URL，等这行接近视口才写 src。
-   一档节目常有几百集，行一建就落原图 src 的话，滚动到哪就解码到哪；实测一张
-   3000×3000 的单集封面，落在 36px 的缩略位上要吃掉 34 MB 图片缓存。 */
+
 const EP_ART_WIDTH = 96;
 let epArtObserver = null;
 if (typeof window !== 'undefined' && typeof window.IntersectionObserver === 'function') {
@@ -435,7 +419,7 @@ function paintRowArt(row) {
   if (!img || !src || img.getAttribute('src')) return;
   img.setAttribute('src', src);
 }
-/* 首屏只建这一批，其余分批补：七百多行一次性 append，首帧会卡成白板。 */
+
 const LIST_FIRST_ROWS = 120;
 const LIST_FILL_BATCH = 120;
 const listModel = { items: [], end: 0 };
@@ -486,7 +470,7 @@ function appendListRows(count) {
   listModel.end = to;
 }
 
-/* 补齐剩下的行：分批让出主线程。换节目/改过滤会让 token 失效，旧任务自己退出。 */
+
 function fillListRest(token) {
   listFillTimer = 0;
   if (token !== listFillToken || listModel.end >= listModel.items.length) return;
@@ -495,7 +479,7 @@ function fillListRest(token) {
 }
 
 function renderList(filter = '') {
-  /* 过滤/排序只做位置过渡；首次渲染与后台刷新不触发，因为没有可比对的旧位置。 */
+  
   motionFlip(listBox, '.ep', () => {
   clearTimeout(listFillTimer); listFillTimer = 0;
   listFillToken += 1;
@@ -521,7 +505,7 @@ async function loadShow(slug, episodeId, options = {}) {
   try { savedEpisode = localStorage.getItem('myt-ep-' + show.slug) || ''; } catch (e) {}
   const catalogEps = show.builtin && !hasFreshFeed(show.slug) ? catalogLatest(show) : [];
   const wanted = episodeId || savedEpisode;
-  // 本地文件没有 feed，不能走下面的“等 feed”分支，直接按 app.local 建列表。
+  
   if (show.local) {
     const seq = ++state.loadSeq;
     setState('show', show);
@@ -626,14 +610,12 @@ async function loadShow(slug, episodeId, options = {}) {
 }
 
 const SHELL_TIMEOUT = 8000, CATALOG_TIMEOUT = 12000;
-/* ================== 插件运行时 ==================
-   插件是本地目录里的 JS/CSS，拥有完整页面与网络权限（用户明确选择这一档）。
-   这里只提供注册页面、事件、快捷播放器操作和一个命名空间存储，不做沙箱。 */
+
 const PLUGIN_REGISTRY = new Map();
 const PLUGIN_PAGES = new Map();
 const PLUGIN_HOOKS = new Map();
 const PLUGIN_COMMANDS = new Map();
-/* 每个插件注册出去的东西都记账：停用/重载时按插件回收，不靠刷新整页。 */
+
 const PLUGIN_CLEANUP = new Map();
 function trackPlugin(id, fn) {
   const key = String(id);
@@ -651,8 +633,7 @@ let pluginApiReady = false;
 const PLUGIN_DIAGNOSTICS = createPluginDiagnostics({ limit: 20 });
 const PLUGIN_FAULTS = createPluginFaultBoundary({ reportError: pluginReportError });
 
-/* 插件宿主：能力图 + 依赖解析 + 内核注册 + 生命周期。字幕/学习等功能不再由主程序写死开关，
-   而是插件通过 claim(capability) 登记，主程序只按能力是否被接管来装配界面。 */
+
 const PluginHost = {
   kernels: new Map(),
   can(name) { return !!app.capabilities[name]; },
@@ -662,7 +643,7 @@ const PluginHost = {
     const current = app.capabilities[cap];
     if (current && current !== id) throw new Error('能力 ' + cap + ' 已由插件 ' + current + ' 接管');
     app.capabilities[cap] = id;
-    // 兼容旧调用点，owner 字段仍是单一真相的投影，不参与判断。
+    
     if (cap === 'subtitles') { app.subtitleOwner = id; document.body.dataset.subtitlePlugin = id; }
     if (cap === 'study') { app.studyOwner = id; document.body.dataset.studyPlugin = id; }
     PluginHost.applyLayout();
@@ -672,7 +653,7 @@ const PluginHost = {
     const key = String(id);
     const plugin = (list || []).find(p => p && p.id === key);
     if (!plugin || !plugin.enabled) return false;
-    // 依赖环直接判不满足（历史实现返回 true，会把 A→B→A 当合法配置）。
+    
     if (stack.has(key)) return false;
     const path = new Set(stack);
     path.add(key);
@@ -711,7 +692,7 @@ const PluginHost = {
     }
     PluginHost.kernels.set(key, { owner, impl });
     if (owner) {
-      // 停用/软重载时只摘掉自己这一层；同名内核已被别人接走就不动。
+      
       trackPlugin(owner, () => {
         const cur = PluginHost.kernels.get(key);
         if (cur && cur.impl === impl) PluginHost.kernels.delete(key);
@@ -736,13 +717,11 @@ function definitionStarted(id) {
   return !!(PLUGIN_REGISTRY.get(String(id) || '')?.__started);
 }
 
-/* ---------- 宿主 v2：声明式贡献点 ---------- */
+
 const HOST_V2 = createContributionRegistry();
 const HOST_V2_PAGES = new Map();
 let HOST_V2_PAGE_ACTIVE = null;
-/* 官方功能域插件暂时复用宿主的 UI 视图助手；这些是只读视图服务，不是内核表。
-   ctx.ui 只保留纯展示原语，状态与动作按域拆到 catalog / progress / downloads / settings。
-   真正的窄运行时 API 由 ctx.player / ctx.events / ctx.storage / ctx.navigate 提供。 */
+
 function v2UiKit() {
   return Object.freeze({
     $, esc, fmt, emptyLine, statHTML, coverHTML, episodeRowHTML, podCardHTML,
@@ -769,9 +748,7 @@ function v2DownloadsKit() {
     html: (entries, query) => downloadsHTML(entries, query),
     info: rec => downloadInfo(rec),
     fmtBytes: n => fmtBytes(n),
-    /* 下载页的所有权在宿主：插件的 page:downloads 只做「补装饰」，
-       正文一律由宿主 renderDownloads 画——它带「下载中」行、也带动手势。
-       插件自己画一份的话，下载中的条目看不见，就会变成「要刷新才有」。 */
+    
     refresh: () => renderDownloads(),
     active: () => (app.downloadProgress ? app.downloadProgress.size : 0),
   });
@@ -783,7 +760,7 @@ function v2SettingsKit() {
     auto: () => app.auto,
     cont: () => app.cont,
     themeNames: () => THEME_NAMES,
-    /* 主题查询：data-theme 现在可能是内置档 id，也可能是 ct-pack-<slug>，插件不要自己比字符串 */
+    
     themeId: () => themeId(),
     themeBase: () => themeBase(),
     themeIsLight: () => themeIsLight(),
@@ -795,9 +772,8 @@ function v2SettingsKit() {
     syncLiveLeadSelect,
   });
 }
-/* 插件调用可以被真取消：每个作用域一个 AbortController，按插件记账。
-   停用、切集、新搜索、页面销毁、槽位卸载都会 abort，底层 fetch/等待循环能停就停。 */
-const PLUGIN_ABORTS = new Map();   // pluginId -> Set<scope>
+
+const PLUGIN_ABORTS = new Map();   
 function pluginAbortScope(pluginId, label, externalSignal = null) {
   const key = String(pluginId || '');
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -852,10 +828,10 @@ function v2CapabilityFacade(id) {
 }
 function pluginDeclaredApiVersion(id) {
   const source = pluginManifestFor(id);
-  // 缺省按 2.0：没写 apiVersion 的旧插件不能因为宿主升级就突然拿到窄上下文。
+  
   return (source && source.apiVersion) || '2.0';
 }
-/* 2.2 起按贡献类型只挂需要的组；2.0/2.1 插件走 context.js 里的完整兼容档案。 */
+
 function v2Context(pluginId, type, options = {}) {
   const id = String(pluginId || '');
   const contributionType = String(type || 'pages');
@@ -901,12 +877,9 @@ function renderV2Page(page) {
   }
 }
 
-/* ---------- 贡献点落地：槽位与设置分区 ----------
-   宿主只给锚点元素，插件在 mount(el, ctx, payload) / render(el, ctx) 里自己填。
-   页面用 data-plugin-slot="<固定槽位名>" 标锚点，渲染后扫描挂载；
-   插件停用、失败或重新加载时按 pluginId 回收，锚点回到空态。 */
-const SURFACE_OWNERS = new Map();   // pluginId -> Set<entry>
-const SURFACE_ANCHORS = new Map();  // 锚点元素 -> Set<entry>
+
+const SURFACE_OWNERS = new Map();   
+const SURFACE_ANCHORS = new Map();  
 
 function detachSurface(entry) {
   const owners = SURFACE_OWNERS.get(entry.pluginId);
@@ -915,7 +888,7 @@ function detachSurface(entry) {
   if (anchors) anchors.delete(entry);
   if (entry.impl && typeof entry.impl.unmount === 'function') {
     try {
-      // 卸载本身要能跑完：给它一份不带取消信号的上下文，清理完再 abort 在途工作。
+      
       const result = entry.impl.unmount(entry.node, v2Context(entry.pluginId, entry.type || 'slots'));
       watchPluginPromise(entry.pluginId, 'surface:unmount', result);
     } catch (err) {
@@ -973,13 +946,13 @@ function slotPayload(anchor) {
   if (!raw) return null;
   try { return JSON.parse(raw); } catch (err) { return null; }
 }
-/* 锚点可以声明自己这份 payload 的版本；没写按 1 处理，插件在 ctx.payloadVersion 里读到。 */
+
 function slotPayloadVersion(anchor) {
   const raw = Number(anchor.dataset.slotPayloadVersion);
   return Number.isFinite(raw) && raw > 0 ? raw : 1;
 }
 
-/* 页面整块重绘后旧锚点会脱离文档；顺手摘掉挂在死锚点上的贡献，避免泄漏。 */
+
 function pruneDetachedSurfaces() {
   [...SURFACE_OWNERS.values()].forEach(set => {
     [...set].forEach(entry => {
@@ -1043,7 +1016,7 @@ function applySettingsPanes(pane) {
   return count;
 }
 
-/* 插件装卸或重载后重算所有已挂载的贡献；设置页只重算当前激活分区。 */
+
 function refreshSurfaces() {
   clearSurfaces();
   applySlotMounts(document);
@@ -1053,8 +1026,7 @@ function refreshSurfaces() {
 }
 
 
-/* 字幕功能由插件接管：插件调用 api.subtitles.claim() 后才点亮字幕链路。
-   没有插件时主程序只保留音频、节目信息和播放控制，不下载文字稿。 */
+
 function subtitlePluginOn() { return PluginHost.can('subtitles'); }
 function syncSubtitleSettingsVisibility() {
   const off = !subtitlePluginOn();
@@ -1069,16 +1041,14 @@ function applySubtitleAvailability(force = false) {
   document.body.classList.toggle('subs-off', !on);
   syncSubtitleSettingsVisibility();
   if (on) return;
-  /* 「重新加载」插件会先把字幕能力收掉、再让插件重新 claim。这个窗口里要是把文字稿清掉，
-     重新 claim 之后没有任何一处会重绘它，就成了「只关掉片段收藏，播放页字幕也跟着没了，
-     得整页刷新才回来」。重载途中先不动 DOM，等重载结束再按最终状态收尾。 */
+  
   if (app.pluginReloading && !force) return;
   if (LIVE.on) liveDisable('实时识别已停止。');
   const typeSheet = $('typeSheet');
   if (typeSheet && typeSheet.classList.contains('on')) closeTypeSheet(false);
   setState('cues', []); setState('nodes', []); setState('activeCue', -1); setState('wordIdx', -1);
   setState('vtt', null); setState('sidecar', null); setState('zhVtt', null); setState('base', null);
-  /* 别留一块空白，也不提插件：只描述“这一集只有音频”。 */
+  
   if (box) {
     box.dataset.nativeAudio = '1';
     box.innerHTML = '<div class="empty">音频播放模式<br><span style="font-size:12px">' +
@@ -1088,8 +1058,7 @@ function applySubtitleAvailability(force = false) {
   syncJumpPill();
 }
 
-/* 学英语是独立插件：它只负责学习侧（句子卡、整集总结、复习、生词本、词卡）。
-   字幕插件关掉时没有 cue 可用，学习插件即使启用也不生效。 */
+
 function studyPluginOn() { return PluginHost.can('study') && PluginHost.can('subtitles'); }
 function syncStudySettingsVisibility() {
   const off = !studyPluginOn();
@@ -1117,8 +1086,7 @@ function pluginReportError(id, err, scope = 'runtime') {
 function pluginDiagnosticsText(id) {
   return PLUGIN_DIAGNOSTICS.text(id);
 }
-/* 插件事件、渲染和命令都可能返回 Promise；同步异常仍当场处理，
-   异步拒绝和超时统一记到诊断，回调负责把当前界面退回安全态。 */
+
 function watchPluginPromise(id, scope, value, onError) {
   return PLUGIN_FAULTS.watch(id, scope, value, onError);
 }
@@ -1161,9 +1129,7 @@ function renderPluginNav() {
   if (label) { label.hidden = !has; label.style.display = has ? '' : 'none'; }
 }
 
-/* ---------- 四类聚合贡献点：菜单、导入器、搜索源、主题 ----------
-   DOM 适配已经在 host/ui-adapters.js；这里只提供 port：
-   注册表查询、调用分发、搜索代次、主题前置动作。宿主体不再认识具体 DOM 结构。 */
+
 const PLUGIN_SEARCH_GATE = createRequestGate();
 
 function contributionRecord(type, pluginId, id) {
@@ -1209,7 +1175,7 @@ async function runPluginContribution(pluginId, type, id, method, args = [], opti
       { signal: scope.signal });
   } finally { scope.release(); }
 }
-/* 兼容旧调用点：这些名字仍由宿主导出，实际实现都在 adapter 里。 */
+
 function renderPluginMenu() { return PLUGIN_EXTENSIONS.renderMenu(); }
 function renderPluginImporters() { return PLUGIN_EXTENSIONS.renderImporters(); }
 function renderPluginSearchSources() { return PLUGIN_EXTENSIONS.renderSearchSources(); }
@@ -1253,8 +1219,8 @@ function pluginPlayerState() {
     paused: audio.paused,
     rate: audio.playbackRate,
     cueIndex: state.activeCue,
-    // 插件要「裁本机这一段」或「只取音轨」时，得拿到真实文件路径；
-    // 远程单集这里是空字符串，插件应提示先下载，而不是自己去拉流。
+    
+    
     localPath: localPath,
     kind: item?.video ? 'video' : 'audio',
     videoUrl: item?.videoUrl || '',
@@ -1268,8 +1234,7 @@ function assertPluginApi(version) {
   }
 }
 let pluginHostFacadeCache = null;
-/* 对外只给能力查询与内核注册，不把 PluginHost 的内部表（kernels / 能力映射）交出去。
-   内核注册按插件 id 记账：同一个门面实例只代表一个插件（或宿主自己，owner 为空）。 */
+
 function pluginHostFacade(ownerId) {
   const key = String(ownerId || '');
   if (!pluginHostFacadeCache) pluginHostFacadeCache = new Map();
@@ -1285,7 +1250,7 @@ function pluginHostFacade(ownerId) {
   }
   return pluginHostFacadeCache.get(key);
 }
-/* 插件拿到的字幕是一份只读快照：改它不会影响宿主状态。 */
+
 function cuesSnapshot() {
   return Object.freeze(state.cues.map(cue => Object.freeze({
     ...cue,
@@ -1307,7 +1272,7 @@ function releasePluginCapabilities(id) {
 }
 function stopPlugin(id) {
   const key = String(id);
-  // 先叫停在途任务，再回收注册物：插件停用后不该还有请求在后台跑。
+  
   abortPluginScopes(key);
   const activeSearch = PLUGIN_SEARCH_GATE.snapshot().key;
   if (activeSearch && activeSearch.startsWith(key + ':')) PLUGIN_SEARCH_GATE.invalidate(activeSearch);
@@ -1323,7 +1288,7 @@ function stopPlugin(id) {
   PLUGIN_GRANTS.delete(key);
   if (def) def.__started = false;
 }
-/* setup 中途失败：已注册的页面/事件/CSS/能力必须按停用同样的路径回收。 */
+
 function abortPluginStart(id, definition) {
   const key = String(id);
   abortPluginScopes(key);
@@ -1345,8 +1310,7 @@ function captionInvoke(command, args) {
   }
   return T.core.invoke(command, args || {});
 }
-/* 本机媒体处理只存在于桌面壳：网页版没有 invoke，直接拒绝而不是静默返回空数据，
-   免得插件把「失败」当成「这个文件没音轨」。 */
+
 function mediaInvoke(command, args) {
   const T = tauriHost();
   if (!T || !T.core || typeof T.core.invoke !== 'function') {
@@ -1354,16 +1318,14 @@ function mediaInvoke(command, args) {
   }
   return T.core.invoke(command, args || {});
 }
-/* LLM 服务：配置只有一份，在「设置 → AI 学英语」里填（provider / key / model / endpoint），
-   存在 study 插件的引擎设置里。这里读过来复用，不另开一套配置，免得用户填两次 Key。
-   插件只拿到「够不够用 + 模型名」，拿不到 Key 原文。 */
+
 function llmSettings() {
   try {
     const engine = studyEngine();
     if (engine && engine.settings) return engine.settings;
   } catch (e) {}
-  // 学习插件停用时没有 engine，但「设置 → AI 学英语」里的 Key 仍然有效；
-  // 本集问答只借这份配置，不应该因为学习面板被关掉就判定未配置。
+  
+  
   try {
     const raw = localStorage.getItem('myt-study');
     const saved = raw ? JSON.parse(raw) : null;
@@ -1385,7 +1347,7 @@ function llmConfigSummary() {
     model: s.model || '',
     endpoint: s.endpoint || '',
     configured: llmReady(),
-    // 只回末四位，和别处「密钥只露末4位」的口径一致。
+    
     keyHint: String(s.key || '').trim() ? String(s.key).slice(-4) : '',
   };
 }
@@ -1404,7 +1366,7 @@ async function llmChat(system, user) {
 }
 function pluginApiFor(id) {
   const storagePrefix = 'myt-plugin:' + id + ':';
-  // 每个能力组只在方法调用时校验一次，属性读取（比如 api.player.state）不受影响。
+  
   const only = (perm, group) => new Proxy(group, {
     get(target, prop) {
       const value = target[prop];
@@ -1438,7 +1400,7 @@ function pluginApiFor(id) {
     registerProvider: (name, impl) => {
       pluginRequire(id, 'providers');
       registerCoreProvider(id, name, impl);
-      // 同一插件重复覆盖只保留最后一次；回收时统一回退默认实现。
+      
       trackPlugin(id, () => releaseCoreProviders(id));
       return true;
     },
@@ -1455,8 +1417,7 @@ function pluginApiFor(id) {
       seekBy: delta => seekBy(Number(delta) || 0),
       setRate: rate => transportRate(rate),
     }),
-    /* 本机媒体：只写 clips/ 目录，不给插件任意写盘能力。
-       cut 的返回值带 path / bytes / durationMs，插件拿去做分享卡或下载提示。 */
+    
     media: only('media', {
       available: () => !!(tauriHost() && tauriHost().core && typeof tauriHost().core.invoke === 'function'),
       probe: path => mediaInvoke('media_probe', { path: String(path || '') }),
@@ -1467,7 +1428,7 @@ function pluginApiFor(id) {
       }),
       extractAudio: path => mediaInvoke('media_extract_audio', { path: String(path || '') }),
     }),
-    /* AI 问答：不是通用代理入口，只暴露 chat / ready / config 三件事。 */
+    
     llm: only('llm', {
       ready: () => llmReady(),
       config: () => llmConfigSummary(),
@@ -1564,8 +1525,7 @@ function pluginApiFor(id) {
     }),
   };
 }
-/* 学习实现的宿主侧接缝：内置 study 插件注册引擎后，数据/设置/复习算法由插件持有，
-   宿主只保留渲染与播放控制。没有引擎时宿主用本地回退，保证网页版与旧安装仍可用。 */
+
 let STUDY_ENGINE = null;
 let STUDY_ENGINE_OWNER = '';
 let STUDY_RUNTIME = null;
@@ -1598,8 +1558,7 @@ let STUDY_RUNTIME_OWNER = '';
 let STUDY_UI = null;
 let STUDY_UI_OWNER = '';
 const STUDY_UI_HOOKS = new Map();
-/* 桌面壳对学习渲染的扩展（磁盘缓存徽标、前情、时间线、盲听入口、学习计划）
-   通过 hook 挂到插件渲染之后，不再赋值覆盖全局渲染函数。 */
+
 function registerStudyUiHook(name, fn) {
   if (typeof fn === 'function') STUDY_UI_HOOKS.set(String(name), fn);
 }
@@ -1624,7 +1583,7 @@ function registerStudyUi(pluginId, impl) {
     try {
       next.bindStudyUI();
     } catch (err) {
-      // 绑定失败不能留下一个半初始化的界面实现；按停用同路径撤销已挂的监听。
+      
       disposeStudyUi(next);
       STUDY_UI = null;
       STUDY_UI_OWNER = '';
@@ -1760,8 +1719,7 @@ function registerStudyEngine(pluginId, impl) {
 }
 function studyEngine() { return STUDY_ENGINE; }
 
-/* v2 插件的启动：清单贡献点先过注册表，再把页面/能力/provider/命令桥到现有 UI。
-   这只是把旧的 UI 入口接到新契约，插件仍然拿窄上下文，不直接摸宿主内部表。 */
+
 function pluginManifestFor(id) {
   return (app.plugins || []).find(plugin => plugin && plugin.id === String(id)) || null;
 }
@@ -1877,7 +1835,7 @@ function ensurePluginApi() {
           if (typeof ret === 'function') definition.__dispose = ret;
         }
       } catch (err) {
-        // 初始化失败要和停用一样清理，否则已注册的页面/事件/能力会留在宿主里。
+        
         abortPluginStart(key, definition);
         throw err;
       } finally { startScope.release(); }
@@ -1901,9 +1859,7 @@ function ensurePluginApi() {
 }
 const PLUGIN_CONSENT_PREFIX = 'myt-plugin-consent:';
 const PLUGIN_HASH_PREFIX = 'myt-plugin-hash:';
-/* 能力粒度授权：清单声明 permissions 就按声明收窄；没声明（老清单）沿用全权限，
-   内置插件始终全权限。权限是宿主 API 层的调用约束，不是安全边界：插件与宿主共用
-   同一个 JS 环境，仍可以直接摸 window.fetch / __TAURI__，真正隔离要换进程或独立 WebView。 */
+
 const PLUGIN_PERMISSIONS = {
   'ui.dom': '读写页面内容（节目、字幕、学习数据）',
   net: '发起外部网络请求',
@@ -1949,7 +1905,7 @@ function pluginPermissionLabels(plugin) {
   return PLUGIN_PERMISSION_ALL.filter(name => granted.has(name))
     .map(name => PLUGIN_PERMISSIONS[name]);
 }
-/* 外部请求门：没 net 权限时只放行同源、blob/data/asset 这些本地资源。 */
+
 function pluginUrlIsLocal(input) {
   try {
     const url = new URL(typeof input === 'string' ? input : (input && input.url) || '', location.href);
@@ -1957,7 +1913,7 @@ function pluginUrlIsLocal(input) {
     return url.protocol === 'blob:' || url.protocol === 'data:' || url.protocol === 'asset:'
       || url.hostname === 'asset.localhost';
   } catch (e) {
-    return true; // 相对路径解析失败交给底层抛错，不当成外泄
+    return true; 
   }
 }
 function guardedFetchFor(id) {
@@ -2000,8 +1956,7 @@ window.MyTGuard = {
   ws: guardedSocketFor,
   es: guardedEventsourceFor,
 };
-/* 开了 CSP 之后，Tauri 会给页面注入 nonce；带 nonce 的 CSP 会让 'unsafe-inline' 失效。
-   插件的脚本和样式都是运行时建的，必须自带同一个 nonce，否则整段被拦。 */
+
 function cspNonceValue() {
   const el = document.querySelector('script[nonce], style[nonce]');
   if (!el) return '';
@@ -2017,7 +1972,7 @@ function pluginConsentState(id) {
 function setPluginConsent(id, allow) {
   try { localStorage.setItem(PLUGIN_CONSENT_PREFIX + id, allow ? 'allow' : 'deny'); } catch (e) {}
 }
-/* 授权时把插件内容指纹一起钉住：之后文件被改（哪怕只是加一行）都要重新授权。 */
+
 function pluginPinnedHash(id) {
   try { return localStorage.getItem(PLUGIN_HASH_PREFIX + id) || ''; } catch (e) { return ''; }
 }
@@ -2037,8 +1992,7 @@ function clearPluginConsent(id) {
   try { localStorage.removeItem(PLUGIN_PERMS_KEY_PREFIX + id); } catch (e) {}
   setPluginPinnedHash(id, '');
 }
-/* 第三方插件在同一个 WebView 里跑，与页面同权：首次启用必须显式授权。
-   用页面内弹层而不是 window.confirm —— wry 默认不实现 JS 对话框。 */
+
 function askPluginConsent(plugin, reason) {
   return new Promise(resolve => {
     const name = String(plugin.name || plugin.id || '');
@@ -2096,8 +2050,8 @@ async function loadPlugins() {
     if (!id) continue;
     if (seenIds.has(id)) { pluginReportError(id, '插件 id 重复，只加载第一个：' + id); continue; }
     seenIds.add(id);
-    // 旧清单先过 v2 契约的兼容校验：id、路径、权限、依赖字段不合法就拒绝。
-    // 注意这里不替换 plugin.requires，旧宿主仍按数组做可用性判断。
+    
+    
     const manifestReport = validateLegacyManifest(plugin);
     if (!manifestReport.ok) {
       pluginReportError(id, '插件清单校验失败：' +
@@ -2128,7 +2082,7 @@ async function loadPlugins() {
         setPluginPinnedHash(id, plugin.hash || '');
         setPluginPermissionSignature(plugin);
       } else if (!pluginPinnedHash(id) && plugin.hash) {
-        // 老安装：早先授权时还没记指纹，这次补记，之后就能发现改动。
+        
         setPluginPinnedHash(id, plugin.hash);
         setPluginPermissionSignature(plugin);
       }
@@ -2158,8 +2112,8 @@ async function loadPlugins() {
       '\n}catch(e){MyTPlugins._error(' + JSON.stringify(id) + ', e);}})' +
       '(MyTGuard.fetch(' + JSON.stringify(id) + '), MyTGuard.xhr(' + JSON.stringify(id) + '), ' +
       'MyTGuard.ws(' + JSON.stringify(id) + '), MyTGuard.es(' + JSON.stringify(id) + '));';
-    // CSP 生效后，运行时拼出来的内联脚本拿不到宿主 nonce 就会被拦；改走 blob: URL，
-    // 这样脚本是「外部源」而不是内联块，只要 script-src 放行 blob: 就能跑。
+    
+    
     let blobUrl = '';
     try {
       blobUrl = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
@@ -2169,7 +2123,7 @@ async function loadPlugins() {
       applyCspNonce(script);
     }
     document.body.append(script);
-    // blob 脚本是异步执行的：等它跑完（插件在顶层调 register）再 start。
+    
     await new Promise(resolve => {
       script.addEventListener('load', resolve, { once: true });
       script.addEventListener('error', resolve, { once: true });
@@ -2190,7 +2144,7 @@ async function loadPlugins() {
   }
   refreshSurfaces();
 }
-/* 软重载：按插件回收注册物后重新加载，不刷新整页。 */
+
 async function reloadPlugins() {
   app.pluginReloading = true;
   try {
@@ -2204,7 +2158,7 @@ async function reloadPlugins() {
   }
   renderPluginNav();
   if (typeof applyStudyAvailability === 'function') applyStudyAvailability();
-  /* 重载结束后按最终状态收尾：字幕真的被关掉才收文字稿，并留一条「去哪儿打开」的提示。 */
+  
   applySubtitleAvailability(true);
 }
 function renderPluginPage(pluginId, pageId) {
@@ -2212,16 +2166,13 @@ function renderPluginPage(pluginId, pageId) {
   if (!body) return;
   const def = PLUGIN_PAGES.get(pluginPageKey(pluginId, pageId));
   if (!def) {
-    /* 先拆掉上一张插件页：它的 render 可能是异步的（返回 Promise 后继续往容器里写），
-       只清 DOM 不 destroy，下一个 tick 又把旧卡片插回来——表现就是「插件页面不存在」
-       的页面上残留着「字幕中心」的内容。 */
+    
     const previousPage = app.pluginPageActive;
     app.pluginPageActive = null;
     if (previousPage && typeof previousPage.destroy === 'function') {
       guardedPluginCall(previousPage.pluginId, 'page:destroy', () => previousPage.destroy());
     }
-    /* 页头是上一页渲染时写进去的，插件页没了得收回默认值，否则会显示
-       「摘录本」的标题配「插件页面不存在：study/study」这种串味的组合。 */
+    
     const title = $('pluginPageTitle');
     if (title) title.textContent = '插件';
     const sub = $('pluginPageSub');
@@ -2319,7 +2270,7 @@ async function refreshPluginSettings() {
   }
 }
 
-/* 目录接缝：节目清单从哪来可以被插件替换（比如换成远端索引或本地缓存）。 */
+
 defineCoreProvider('catalog', { loadShows: () => getJson('shows.json', SHELL_TIMEOUT) });
 async function initPlayer() {
   const params = new URLSearchParams(location.search);
@@ -2338,7 +2289,7 @@ async function initPlayer() {
   }
   loadLocalState();
   refreshShows();
-  // 插件要在壳绑定之前就完成 claim：字幕插件决定了是否装配字幕链路。
+  
   await loadPlugins();
   applySubtitleAvailability();
   applyStudyAvailability();
@@ -2351,11 +2302,10 @@ async function initPlayer() {
   bindModuleSwitches();
   bindStudyUI();
   applyModules();
-  /* 首页就位、模块状态也定下来之后再认领上次进度：恢复只建 state.current，
-     不改路由、不出声。放在这里是为了不跟首屏渲染和模块装配抢先后。 */
+  
   document.dispatchEvent(new Event('myt:boot-home'));
   startAutoRefresh();
-  // 目录体积较大，后台加载；外壳、路由和交互先可用。
+  
   app.catalogPromise = loadCatalog().then(ready => {
     app.catalogPending = false;
     if (!ready) { app.catalogFailed = true; refreshCatalogPages(); return; }

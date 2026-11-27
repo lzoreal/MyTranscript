@@ -1,5 +1,3 @@
-// 翻译：桌面壳代发请求，避开浏览器 CORS；引擎、地址、Key、模型全部由前端配置传入。
-// 只做「一段文本 → 一段译文」，不缓存、不落盘，缓存留给前端按句管理。
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -94,8 +92,6 @@ pub async fn translate(req: TrRequest) -> Result<Vec<String>, String> {
     }
 }
 
-/// 通用 AI 对话：按服务商分发到不同协议，统一返回文本。
-/// OpenAI / DeepSeek / Kimi / GLM 走 Chat Completions；Claude 走 Messages；Gemini 走 generateContent。
 pub async fn llm_chat(req: LlmRequest) -> Result<String, String> {
     let engine = req.config.engine.trim().to_ascii_lowercase();
     match engine.as_str() {
@@ -267,7 +263,6 @@ fn parse_gemini_models(parsed: &serde_json::Value, raw: &str) -> Result<Vec<LlmM
     Ok(out)
 }
 
-/// 请求厂商模型目录。只返回 id + 展示名，不落盘；失败时保留前端手动输入。
 pub async fn llm_models(config: TrConfig) -> Result<Vec<LlmModel>, String> {
     let engine = config.engine.trim().to_ascii_lowercase();
     let key = non_empty(&config.key);
@@ -607,9 +602,6 @@ async fn libre(req: &TrRequest) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-// MyMemory：免费、不需要 Key，国内可直连；按条翻译，源语言固定英文（播客原文都是英文）。
-// 微软翻译（Azure AI Translator v3）：Key 必填，多区域资源的 Region 可填。
-// 请求体是 [{"Text": "..."}] 数组，一条请求可以带多句。
 async fn microsoft(req: &TrRequest) -> Result<Vec<String>, String> {
     let cfg = &req.config;
     let key = non_empty(&cfg.key);

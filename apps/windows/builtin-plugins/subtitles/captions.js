@@ -1,6 +1,4 @@
-/* 字幕插件：桌面全局字幕的会话入口。
-   WASAPI 采集、浮窗和识别进程留在 Rust（系统级能力）；插件负责会话开关、状态、
-   应用选择与显示选项，宿主只把它转成一个 captions 命令适配器。 */
+
 (function () {
   function createSubtitleCaptions(api) {
     const captions = api.subtitles && api.subtitles.captions;

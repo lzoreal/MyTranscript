@@ -286,7 +286,7 @@ class PluginHostTests(unittest.TestCase):
                       "宿主必须复用可测试的故障边界")
         self.assertIn("const PLUGIN_FAULTS = createPluginFaultBoundary({ reportError: pluginReportError });",
                       text, "故障边界必须把错误回写到插件诊断")
-        contribution = text[text.index("async function runPluginContribution"):text.index("/* 兼容旧调用点")]
+        contribution = text[text.index("async function runPluginContribution"):text.index("function renderPluginMenu")]
         self.assertIn("PLUGIN_FAULTS.run(rec.pluginId, type + ':' + id,", contribution,
                       "菜单/导入器/搜索源失败必须进入插件诊断")
         self.assertIn("pluginAbortScope(", contribution, "每次贡献调用都要有可中止的作用域")
@@ -300,8 +300,6 @@ class PluginHostTests(unittest.TestCase):
         page = text[text.index("function renderPluginPage"):text.index("async function refreshPluginSettings")]
         self.assertIn("guardedPluginCall(previousPage.pluginId, 'page:destroy'", page,
                       "异步页面销毁必须被隔离")
-        # 走「插件页面不存在」分支时也要先拆掉上一页：那张页面的 render 可能是异步的，
-        # 只清 DOM 不 destroy，下一个 tick 会把旧卡片（如字幕中心）写回来。
         missing = page[page.index("if (!def)"):page.index("return;\n  }")]
         self.assertIn("app.pluginPageActive = null", missing, "不存在页要断开上一页的引用")
         self.assertIn("'page:destroy'", missing, "不存在页也要销毁上一页，否则旧内容会回填")
@@ -326,7 +324,6 @@ class PluginHostTests(unittest.TestCase):
                       "停用自定义主题的实现仍应留在宿主（它读的是宿主配置）")
         self.assertIn("doc.addEventListener('myt:theme-change'", adapter,
                       "应用自定义/内置主题时必须回收插件主题")
-        # 主题的应用与广播归 13-theme（C 第一刀把主题搬出 01），01 只留同名转发。
         theme = (ROOT / "src" / "player-js" / "13-theme.js").read_text(encoding="utf-8")
         self.assertIn("new CustomEvent('myt:theme-change'", theme,
                       "主题模块必须广播主题切换")
@@ -399,8 +396,8 @@ const window = { fetch: () => Promise.resolve(), XMLHttpRequest: function Ghost(
         load = text.index("async function loadPlugins()")
         self.assertIn("validateLegacyManifest(plugin)", text[load:],
                       "加载前必须过 v2 契约的旧清单兼容校验")
-        self.assertIn("不替换 plugin.requires", text[load:],
-                      "兼容校验不能改写旧宿主仍要用的数组依赖")
+        self.assertNotIn("plugin.requires =", text[load:],
+                         "兼容校验不能改写旧宿主仍要用的数组依赖")
 
     def test_signature_gate_wired_into_loader(self):
         text = PART.read_text(encoding="utf-8")

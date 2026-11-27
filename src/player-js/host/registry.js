@@ -1,5 +1,4 @@
-/* 宿主 v2 贡献点注册表：只负责登记、校验冲突、排序和回收。
-   不执行插件代码，也不碰 DOM；测试宿主和以后的真实宿主共用这一层。 */
+
 import { CONTRIBUTION_TYPES, FIXED_SLOTS, contributionKey } from './contract.js';
 
 function isObject(value) {
@@ -22,7 +21,7 @@ function byOrder(left, right) {
   return left.pluginId.localeCompare(right.pluginId) || left.id.localeCompare(right.id);
 }
 
-/* 聚合贡献允许不同插件使用同一个 id；键必须带 owner，停用才能只摘自己。 */
+
 const SCOPED_TYPES = new Set(['importers', 'searchSources', 'menus', 'themes']);
 
 function tableKey(type, id, pluginId) {

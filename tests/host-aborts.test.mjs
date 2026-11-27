@@ -11,7 +11,7 @@ function assert(condition, message) {
 }
 
 async function main() {
-  // 1. 新请求会 abort 上一轮：旧信号是"真的断了"，不是只被忽略
+  
   const gate = createRequestGate();
   const first = gate.begin('a:local');
   const firstSignal = gate.signal();
@@ -23,7 +23,7 @@ async function main() {
   gate.invalidate('b:web');
   assert(gate.signal() === null, '归属失效后不应再留信号');
 
-  // 2. runPluginTask 把 signal 交给任务，并在 abort 时立刻结算
+  
   const controller = new AbortController();
   let seen = null;
   const pending = runPluginTask(signal => {
@@ -37,7 +37,7 @@ async function main() {
   );
   assert(seen === controller.signal, '任务必须收到同一个 signal');
 
-  // 3. 已经 aborted 的信号：进任务前就拒绝
+  
   const dead = new AbortController();
   dead.abort();
   await runPluginTask(() => 'never', { label: '已取消', signal: dead.signal, timeoutMs: 5000 })
@@ -46,7 +46,7 @@ async function main() {
       err => assert(isAbortError(err), '已中止信号应直接拒绝'),
     );
 
-  // 4. 取消不写插件诊断：停用不该在设置页留下一条假故障
+  
   const reports = [];
   const boundary = createPluginFaultBoundary({ reportError: (id, scope, err) => reports.push({ id, scope, err }) });
   const stop = new AbortController();
@@ -58,7 +58,7 @@ async function main() {
   await scoped.catch(err => assert(isAbortError(err), '边界也要返回 AbortError'));
   assert(reports.length === 0, '取消被当成故障写进了诊断：' + JSON.stringify(reports.map(r => String(r.err))));
 
-  // 5. 超时仍然算故障，不能因为加了 signal 就漏报
+  
   const timeoutErr = await runPluginTask(() => new Promise(() => {}), { label: '超时', timeoutMs: 30 })
     .then(() => null, err => err);
   assert(timeoutErr && !isAbortError(timeoutErr) && /超时/.test(timeoutErr.message),

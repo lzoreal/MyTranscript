@@ -61,7 +61,6 @@ def player_page():
             '<link rel="stylesheet" href="player.css">',
             "<style>\n" + css_path.read_text(encoding="utf-8") + "</style>",
         )
-    # 正文现在归骨架管（src/skeletons/ → site/skeletons-defaults.js），断言要的是运行时的样子。
     skel_path = SITE / "skeletons-defaults.js"
     if skel_path.is_file():
         text = skel_path.read_text(encoding="utf-8")
@@ -800,7 +799,6 @@ class PlayerTranscriptToolbarTests(unittest.TestCase):
         self.assertIn("windowSize = 7", page)
         self.assertIn("wp-word", page)
         self.assertIn("wallpaperWordPaint", page)
-        # 壁纸模式逐词上色：窗口不在前台（decor-idle）时跳过，看不见就别画。
         self.assertIn("if (state.wallpaper && !idleDecor) wallpaperWordPaint(t);", page)
         self.assertIn("if (state.wallpaper) wallpaperRefresh();", page)
         self.assertIn("if (state.wallpaper) { setWallpaper(false); return; }", page)
@@ -938,7 +936,6 @@ class PlayerThemeContrastTests(unittest.TestCase):
         if name == "brass":
             match = re.search(r":root\{\s*color-scheme:dark;(.*?)\n\}", page, re.S)
         else:
-            # 锚到行首：`.swatch[data-theme="x"]{…}` 这类一行规则不能当成调色板
             match = re.search(r'(?m)^\[data-theme="' + name + r'"\]\{(.*?)\n\}', page, re.S)
         self.assertIsNotNone(match, name)
         return dict(re.findall(r"--([A-Za-z0-9-]+):([^;]+);", match.group(1)))
@@ -1039,7 +1036,6 @@ assert.strictEqual(feedCacheFresh(null, now), false);
 class PlayerAccessibilityTests(unittest.TestCase):
     def test_overlays_keyboard_and_labels_are_accessibly_wired(self):
         page = player_page()
-        # 字幕视图已搬到 subtitles 插件，无障碍标记分散在宿主和插件两处。
         page += (BUILTIN / "subtitles" / "view.js").read_text(encoding="utf-8")
         for needle in ['<dialog class="modal"', 'showModal()', 'aria-modal="true"',
                        'aria-labelledby="drawerTitle"', 'role="region" aria-label="阅读区"',
@@ -1047,11 +1043,9 @@ class PlayerAccessibilityTests(unittest.TestCase):
                        "el.setAttribute('role', 'link')",
                        'aria-valuetext', 'aria-label="搜索我的播客和单集"',
                        'input:focus-visible',
-                       # 底栏收敛：速度/高亮/睡眠/剧集都已一级化，面板不再重复这些控件
                        'id="dockSheet"', 'aria-label="播放工具"',
                        'aria-controls="dockSheet"', 'id="dockRateBtn"', 'aria-label="播放速度"']:
             self.assertIn(needle, page)
-        # 旧的底栏速度下拉菜单已经搬进面板，不能再回到「bar 内 popover」
         self.assertNotIn('id="speedMenu"', page)
 
 
@@ -1084,7 +1078,7 @@ globalThis.fetch = (url, options) => new Promise((resolve, reject) => {
 
     def test_json_reads_time_out(self):
         page = player_page()
-        source = self.HARNESS.replace("__SLICE__", page[page.index("function getJson"):page.index("// 英文 VTT 已不发布")])
+        source = self.HARNESS.replace("__SLICE__", page[page.index("function getJson"):page.index("function vttFromSidecar")])
         proc = run_node(self, "get_json_timeout.js", source)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
@@ -1337,7 +1331,7 @@ assert.strictEqual(pick('up', 2), null, '顶行再往上没有整块在前方的
         主线程停约 78ms，就是“正在播放那块封面闪一下”的来源。
         """
         src = (ROOT / "src" / "player-js" / "07-routes-pages.js").read_text(encoding="utf-8")
-        body = src[src.index("function syncPlayingTiles"):src.index("/* 字幕数据是异步到的")]
+        body = src[src.index("function syncPlayingTiles"):src.index("let tileLyricWarm")]
         self.assertIn("if (!changed && !on && !card.classList.contains('has-tile-lyric') &&", body)
         self.assertIn("!card.querySelector('.tile-full, .tile-live-lyric, .pod-art.has-ep-art')) return;", body)
         self.assertLess(body.index("!changed && !on"), body.index("const apply = () => {"),
@@ -1352,7 +1346,6 @@ assert.strictEqual(pick('up', 2), null, '顶行再往上没有整块在前方的
         self.assertIn("coverageHTML(show)", card)
         self.assertIn("pod-latest", card)
         self.assertIn("showCategoryText(show)", card)
-        # 已订阅的内置节目要进节目页管理，不再让「已订阅」按钮一键执行退订。
         self.assertIn('data-open-podcast="', card)
         self.assertIn("管理中", card)
         self.assertIn('data-sub-toggle="', card)
@@ -1366,7 +1359,6 @@ assert.strictEqual(pick('up', 2), null, '顶行再往上没有整块在前方的
 class PlayerDownloadTranscriptTests(unittest.TestCase):
     def test_download_asks_before_transcribing(self):
         page = player_page()
-        # 转写不再跟着订阅静默排队；下载完成后用 confirm 让用户当场决定。
         self.assertIn("要用本机模型「", page)
         self.assertIn("transcribeDownloadedEpisode", page)
         self.assertIn("localTranscript", page)
@@ -1523,7 +1515,6 @@ assert.strictEqual(skipWanted('filler', 0.85), true);
                        "offlineSkipLoad", "offlineSkipSave",
                        "只对「离线音频 + 本机文字稿」的单集生效"):
             self.assertIn(needle, html)
-        # 上限保护：单段 120 秒、单集 40%、手动 seek 进区间不跳。
         self.assertIn("Math.min(hit.end, now + 120)", html)
         self.assertIn("dur * 0.4", html)
         self.assertIn("now - r.start > 0.5", html)
@@ -1536,7 +1527,6 @@ assert.strictEqual(skipWanted('filler', 0.85), true);
         html = player_page()
         for page in ("page-stats", "page-local", "page-video"):
             self.assertIn(f'id="{page}"', html)
-        # 年度回顾已并入统计页，不再单独占一个导航页。
         for part in ("echoYear", "echoCards", "echoBody"):
             self.assertIn(f'id="{part}"', html)
         for needle in ("setSkipAds", "detectAdRanges", "renderStats", "renderEcho", "renderLocal",
@@ -1568,12 +1558,10 @@ class PlayerStudyShortcutTests(unittest.TestCase):
     def test_toggle_respects_module_switch(self):
         body = self.html.split("function toggleStudySheet()", 1)[1].split("\n}", 1)[0]
         self.assertIn("moduleOn('study')", body)
-        # 关掉学习插件就当快捷键不存在：不再弹「模块已关闭」这类插件字样。
         self.assertIn("!moduleOn('study')) return", body)
         self.assertNotIn("showToast", body)
 
     def test_dock_hint_mentions_shortcut(self):
-        # 插件关掉时对应提示由 .subs-off-hide / .study-off-hide 收起，标签本身仍要在。
         hint = re.search(r'id="dockHint">(.*?)</p>', self.html, re.S).group(1)
         self.assertIn("S AI 学英语", hint)
         self.assertIn('class="study-off-hide"', hint)
@@ -1599,8 +1587,6 @@ class PlayerStudyShortcutTests(unittest.TestCase):
         localStorage 并挂 <style id="ctStyle">，不碰任何模块私有变量）与骨架引导
         （2026-11-23 起把 base 骨架贴进 #shellMount，也必须在 player.js 之前、且只碰 wndow.MYT_SKELETONS）；
         其余是 skeletons-defaults.js / themes-defaults.js（纯数据）与 player.js（module）。"""
-        # 数脚本要数「发到浏览器的页面」本身：player_page() 会把模块分片内联成一个额外 <script>，
-        # 那是测试装置的产物，不是页面的形状。
         raw = (SITE / "player.html").read_text(encoding="utf-8")
         scripts = re.findall(r"<script[^>]*>", raw)
         inline = [s for s in scripts if "src=" not in s]
@@ -1611,7 +1597,6 @@ class PlayerStudyShortcutTests(unittest.TestCase):
         self.assertEqual([s for s in scripts if 'type="module"' in s], [s for s in scripts if "player.js" in s])
         self.assertIn('src="themes-defaults.js"', raw)
         self.assertIn('src="skeletons-defaults.js"', raw)
-        # 骨架引导只能紧跟在 skeletons-defaults.js 之后（player.js 之前），不能插进别的脚本中间。
         self.assertIn('src="skeletons-defaults.js"></script>\n<script>\n/* 骨架引导', raw,
                       "骨架引导脚本必须紧跟 skeletons-defaults.js，且排在 player.js 之前")
         self.assertIn("window.__xai", self.html)
@@ -1688,7 +1673,6 @@ class PlayerSeamTests(unittest.TestCase):
             self.assertIn(f"function {name}(", transport, f"14-transport 缺少 {name}")
         self.assertIn("registerLayer('14-transport'", transport)
         self.assertIn("import './14-transport.js';", self.entry)
-        # 插件接口与 UI 播放键都不能再自己直接操作 audio
         self.assertNotIn("audio.play().catch", plugin)
         self.assertNotIn("audio.paused ? audio.play", plugin)
         self.assertEqual(plugin.count("audio.playbackRate"), 1, "插件侧只该保留状态快照读取")
@@ -1718,7 +1702,6 @@ class PlayerSeamTests(unittest.TestCase):
 
     def test_onboarding_coverage_and_intensive(self):
         """首启三步、搜索覆盖率、精听四步三个入口都要有真实挂载点。"""
-        # 首页与阅读页的结构现在归骨架（src/skeletons/base.html）管，断言要看内联后的运行时形态。
         html = player_page()
         pages = (self.parts / "07-routes-pages.js").read_text(encoding="utf-8")
         integration = (self.parts / "09-player-integration.js").read_text(encoding="utf-8")
@@ -1727,7 +1710,6 @@ class PlayerSeamTests(unittest.TestCase):
         self.assertIn('id="idxCoverage"', html)
         self.assertIn('id="intensiveBar"', html)
         self.assertIn("renderHomeOnboard(subs, entries)", pages)
-        # 首页由 home 插件渲染时也必须补上引导，不能只走 renderHome 分支。
         self.assertIn("renderHomeOnboard();", pages)
         self.assertIn("myt-onboard-done", pages)
         self.assertIn("订阅并加载 feed 后显示覆盖率", self.transport)
@@ -1735,31 +1717,24 @@ class PlayerSeamTests(unittest.TestCase):
         self.assertIn("repeatCurrentCue(3)", integration)
         self.assertIn("myt:cues-ready", integration)
         self.assertIn("body.intensive-blind #transcript .cue", css)
-        # 精听条必须落在 58px 阅读顶栏下面；复述输入随步骤隐藏，不能一直占位。
         self.assertIn("body.player-open .intensive{margin-top:58px}", css)
         self.assertIn("body.intensive-on .transcript", css)
         self.assertIn(".intensive-note[hidden]{display:none}", css)
         self.assertIn("document.body.classList.add('intensive-on')", integration)
-        # 精听栏可以收起；收起后整条消失，不占顶部横条，只在顶栏留一个“精听”入口。
         self.assertIn('id="intensiveCollapse"', html)
         self.assertIn('id="intensiveShowBtn"', html)
         self.assertIn("INTENSIVE_COLLAPSE_KEY", integration)
         self.assertIn("body.intensive-collapsed #intensiveBar{display:none}", css)
         self.assertIn("collapsed ? '0px' : bar.offsetHeight", integration)
-        # 窄窗两侧栏是覆盖式抽屉，不能同时打开把正文全盖住。
         self.assertIn("setRailOpen(name, wide &&", integration)
         self.assertIn("window.innerWidth <= 860", integration)
-        # 大屏默认把版心放宽，避免两侧大片空白；用户手调宽度后不再自适应。
         self.assertIn("function readerWidth()", self.view)
         self.assertIn("Math.min(1100, adaptive)", self.view)
         self.assertIn("@media(min-width:1500px)", css)
-        # 进度条视觉仍细，但点击/拖动热区必须够大。
         self.assertIn(".track{position:relative;height:36px", css)
         self.assertIn(".track input{position:absolute;inset:0;width:100%;height:100%", css)
-        # 窄窗迷你播放器/字幕条要有实底，主内容底部留白足够。
         self.assertIn("background:var(--bg)!important", css)
         self.assertIn("padding-bottom:190px!important", css)
-        # 播放页保留选字；其它页面整页拖动窗口，点击仍要能用。
         self.assertIn("document.body.classList.contains('player-open')", self.sw)
         self.assertIn("win.startDragging()", self.sw)
         self.assertIn("Math.hypot(dx, dy) < 8", self.sw)

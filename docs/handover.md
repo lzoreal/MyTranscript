@@ -1525,6 +1525,21 @@ model / endpoint 存在 study 引擎设置里，宿主读 `studyEngine().setting
   改任何一套都要把 `themes/<slug>.json` 的 `css` 字段和 `site/themes-defaults.js` 一起重新生成
   （测试逐字比对 site 版与 themes 版，并锁定 6 个 slug 的顺序）。
 
+- 随包卡升级判据（2026-11-28）：`build_theme_packs.py` 给每套包算一个内容指纹 `rev`
+  （`sha1(css)[:10]`），随包卡把 `rev` 一并存进 `presets[]`（`normalizeCustomTheme` 透传，
+  用户自建卡这一项为空）。`seedDefaultThemePacks` 的刷新分支改成
+  **「`css !== preset.css` 或 `rev !== preset.rev`」**：只比 CSS 文本时漏过一次——
+  清单已是新版、机器上仍是旧副本，两级比对理论上都该成立却没换，界面看起来像“改了主题没生效”。
+  `rev` 与文本无关，漏判不会再从这一个点重演。
+  实测（重启后首次启动）：卡与清单同时是 `99137` 字节 / `b09bc5df95`，`#ctStyle` 同步到 `99137`，
+  无需手工写回 localStorage。
+
+- 播放器脚本构建门禁（2026-11-28）：`scripts/build_player_js.py` 在写 `site/player/` 之前，
+  把每个分片落成临时 `.mjs` 用 `node --check` 过一遍解析器；出现 `SyntaxError` 就拒绝写入并返回 1
+  （stderr 里带 `分片语法不过，未写入产物`）。起因是一次按行删代码把函数收尾的 `}` 一起吞了，
+  单测只比文本全绿，页面一加载就模块解析失败、整片初始化中止（表现为 `body` 类为空、只剩静态骨架）。
+  必须用 `.mjs`：`.js` 会被 node 按 CommonJS 解析，`export` 本身先报错，掩盖真正的缺大括号。
+
 ## 桌面壳：插件接口与字幕插件（2026-11-20）
 
 插件运行时与现有页面并行；用户手册见 [plugins.md](plugins.md)。当前实现是“默认无插件、用户手动导入”，并已切到宿主 v2 的声明式契约：见 [host-v2.md](host-v2.md)，决策记录在 [docs/adr](adr/)。
@@ -3121,3 +3136,90 @@ body:not(.player-open) .details, .drawer, .scrim { display:none!important }
 `audio.currentTime=126`，hash 仍是 `#/home`；清空 `localStorage` 再开，则底栏 `hidden`、
 标题回到"未在播放"，没有多余请求。测试：
 `tests/test_player.py::StartupResumeTests::test_boot_restores_last_progress_in_paused_state`。
+
+
+## 悬浮底栏的收起/展开：裁切收窄（2026-11-28）
+
+问题：底栏在 300px 胶囊与 700px 横条之间切换时，宽度直接换值没有过渡——不是漏写 transition，
+而是**宽度逐帧插值本身不可用**：每帧要重排 700px 宽玻璃条、并让 18px 的 backdrop-filter 重栅格化，
+实测首两帧 44ms/61ms 空转、第三帧从 300 猛跳 612、之后 100ms 只挪 16px（卡两下、猛一跳、再拖尾）。
+FLIP 合成缩放也试过：能跑通（反转帧 scaleX(0.4286) + 子元素反向补偿），但两次长任务 69ms + 170ms，
+比硬切更差，已完整撤销。
+
+现在的做法（`themes/folia-poster.css` 第 13 节 + `site/player.css` 4126 起的三条）：
+
+- **外壳恒宽**：`body:not(.player-open) .dock` 的宽度在任何状态都写 `min(700px, calc(100vw - 140px))`，
+  收起态也一样。宽度不进任何 transition，切换时零重排。
+- **可见区靠裁切**：收起态 `clip-path: inset(0 calc((100% - 300px) / 2) round 29px)` 把可见区收成中间 300px，
+  展开态回到 `inset(0 0 0 round 26px)`。裁像素不改变背板模糊的采样范围——700px 胶囊实测全帧 5.5ms、零长任务
+  （旧宽度方案是 44/61ms 空转）；收起方向也是 5.5/11ms 交替、无长任务。
+  注意：`clip-path` 的百分比按**外壳宽度**算，外壳若留在 300px，`calc((100% - 300px)/2)` 恒为 0，等于没裁——
+  这是第一版实测踩到的坑。
+- **内容居中组**：外壳 700 而只露中间 300 时，收起态 `.dockrow` 要收成 `width: 300px; align-self: center`，
+  否则右侧播放键会被裁掉；底部 2px 进度发丝同步改成 `left/right: calc(50% - 132px)`。
+- **过渡挂底座**：主题里写 `transition` 会被 `html[data-theme] body .dock{…!important}` 整块压掉，
+  `clip-path` 必须加进**那条**列表才生效（`site/player.css` 4126/4127）。
+- **非对称时长**：进入 340ms、退出 240ms（差约 29%），
+  由 `body:not(.player-open) .dock:not(:hover):not(:focus-within){transition-duration:240ms!important}` 单独指定。
+  早先试过 240/170，实测体感偏快（700px 跨度 + 半个屏的位移），340 更接近抽屉类面板的从容度。
+- **外投影被裁**：clip 会把盒外 box-shadow 一起剪掉，所以两侧统一改用内描边（`inset 0 0 0 1px` + 顶部高光），
+  外投影只留给不裁的播放页。
+- **控件显隐可打断**：收起态控件不再用 `dock-ctl-in` keyframes（每次 `display:none → 显示` 都从零重播，
+  快速划过会一遍遍闪），改成 `transition: opacity/translate/display … allow-discrete` + `@starting-style` 补入场起点，
+  阶梯改用 `transition-delay`（`--ctl-delay`：`.pmeta` 0 / `.skipbtn` 18ms / `.dockquick` 36ms / `.docktools` 54ms，每条过渡 120ms）。
+  实测：hover 70ms 时 `pmeta` opacity 0.846（从 0 起跳，说明 @starting-style 生效）；
+  移出 45ms 时 display 仍是 flex、opacity 0.359（allow-discrete 让出场先淡出再消失，不再一帧没）；
+  完全收起后 display:none、opacity 0。帧成本仍是 5.5/11ms 交替、零长任务。
+
+观感取舍：过渡期间内容布局是**瞬变到最终排布**，玻璃像窗帘从中间向两侧拉开，不是内容跟着宽度伸展。
+若要做后者，需给 `.dockrow` 单独加宽度过渡（它不含背板模糊，成本远低于整条玻璃），但会有文字 reflow，尚未采用。
+
+## UI 冒烟检查：`scripts/check_ui.mjs`（2026-11-28）
+
+为什么不做 Playwright 那套：本项目是 Tauri 的 `http://tauri.localhost` origin，外置 Chromium 打开
+`file://` 或临时 http 服务的页面，测不到真正要防的那几类回归——`body` 类名整片丢
+（`09-player-integration.js` 少一个大括号就把整片初始化废掉，页面还能画出来）、
+主题包 `rev` 不刷新、`localStorage` 里的旧副本被当成新副本。这些只有真 exe 才有。
+
+做法：`$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9333'` 起实例，
+直连 CDP，**reload 一次**，在加载窗口内收异常，再等首页稳定后采集。
+
+- 断言 17 项：控制台无 `Uncaught` / 页面未抛异常、`body` 类名齐全（`deco custom-theme-on study-off
+  subs-plugin-on on-home intensive-on`）、`myt-theme-packs-seeded`、当前主题卡 `ct-pack-*` 的 `rev`
+  与 `themes-defaults.js` 一致、`--accent/--bg` 非空、底栏收起/展开几何（700×49 / cover 36 圆 /
+  play 36 / row 272 / clip 半径 25）、过渡时长 340ms 展开 240ms 收起。
+- **截图不做像素比对**：整页 diff ratio 实测 0.9777，首页瓦片懒加载让每张图都不同，纯噪声
+  （`png_diff.py` 已删）。
+- 改成**布局指纹**（`getBoundingClientRect` 的宽高 + clip-path + border-radius + padding +
+  transition-duration + `--accent/--bg`），四舍五入到 0.01、比对阈值 0.5px，存
+  `.tmp-ui-audit/ui-check/layout.json`（已在 `.gitignore` 的 `.tmp-*` 里）。
+- 三种入口：默认只跑断言报红绿；`--diff` 额外比指纹（不一致逐条打印 `dock.h: 52 → 49.33` 并退出 1）；
+  `--update-baseline` 覆写基线。`--port=` 换端口。
+- **target 选择有个坑**：`/json/list` 里可能还挂着上一次的空白 target，
+  连上它会 `SecurityError: Failed to read the 'localStorage' property`。
+  必须同时（a）URL 必须匹配 `tauri.localhost/player.html`、（b）连上后 eval `location.origin`
+  校验是 `http://tauri.localhost`，不对就换 target 重连（最多 4 次）。改完连跑三次全绿。
+- 跑完会 `Stop-Process` 杀掉调试实例、再起一个正常实例，不留 9333 端口。
+
+基线只覆盖**当前主题**（`ct-pack-folia-poster`）。三套主题的几何差异放在断言里（只锁底栏这组），
+不放进指纹，否则换主题就会假失败。
+
+## 源码注释已全部移除（2026-11-28）
+
+按用户要求删掉了手写源码里的注释：`scripts/`、`tests/`、`src/player-js/`、`themes/`、
+`site/player.css`、`apps/windows/src-tauri/src/`、`apps/windows/builtin-plugins/` 共 108 个文件、
+2,327 行，`site/player/**` 与 `themes/*.json` 由脚本重建后同步。
+
+保留的三类不算注释：
+- shebang（`#!/usr/bin/env python3`）与功能性指令（`# noqa`、`# type: ignore`、`eslint-disable`、`sourceMappingURL`）；
+- Python docstring（是 STRING token，`help()` 仍可读）；
+- 测试里内嵌 JS 片段中的注释（在 Python 三引号字符串里，属字符串内容）。
+
+后果与注意事项：
+- **本文档里的“第 13 节 / 13.1 节”指删注释之前的 `themes/folia-poster.css`**，现在文件里没有节号锚点，
+  按内容关键字搜（`clip-path`、`--ctl-delay`、`dockrow`）定位。
+- 三处测试原本拿注释文本当切片锚点，已改成代码锚点（`function vttFromSidecar`、`let tileLyricWarm`、
+  `function renderPluginMenu`），并把“不替换 plugin.requires”那条断言改成 `assertNotIn("plugin.requires =")`。
+- 内置插件 `home` 因内容变了需要重签：`python scripts/sign_plugin.py apps/windows/builtin-plugins/home`。
+  以后任何改插件内容的动作都要重签，否则 `test_sign_plugin` 会红。
+- 删注释前的完整快照：`.tmp-comments-backup-20261128-0549.zip`（git 忽略）。

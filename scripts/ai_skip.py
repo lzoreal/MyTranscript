@@ -66,7 +66,6 @@ PROMO_RE = re.compile(
     r"our tour|tickets|newsletter|follow us|follow the show|cross[- ]?promo|"
     r"订阅|打分|评分|留下评论|打赏|周边|巡演|购票|关注我们|邮件列表)", re.I
 )
-# 广告壳：动态插播的广告在转写里没有文字，但主持人会念一句进出场，配对后按时间跳。
 SHELL_OPEN = re.compile(
     r"(and now,? ?(a word from our sponsor|our sponsor|commercials?|a break)|"
     r"we(?:'ll| will) be right back|after the break|广告之后|稍后回来|一段广告)", re.I
@@ -75,11 +74,9 @@ SHELL_CLOSE = re.compile(
     r"(end of commercials?|back to the show|back to the podcast|and we'?re back|"
     r"回到节目|广告结束|欢迎回来)", re.I
 )
-# 标签与 label 自相矛盾时以 label 为准：「插播广告」被标成 filler 会让级别 1 漏跳。
 AD_LABEL = re.compile(r"(广告|赞助|commercial|sponsor)", re.I)
 
 
-# ---------------------------------------------------------------- 读取与切块
 def fetch(url: str) -> str:
     import requests
 
@@ -124,7 +121,6 @@ def build_chunks(segments: list[dict], max_chars: int = DEFAULT_CHUNK_CHARS) -> 
     return chunks
 
 
-# ---------------------------------------------------------------- 模型
 def parse_json_object(text: str) -> dict:
     text = (text or "").strip()
     if text.startswith("```"):
@@ -210,7 +206,6 @@ def collect_tags(parts: list[dict], cue_count: int) -> dict[int, dict]:
     return seen
 
 
-# ---------------------------------------------------------------- 基线（不调模型）
 def heuristic_tags(segments: list[dict]) -> dict[int, dict]:
     tags: dict[int, dict] = {}
     for i, seg in enumerate(segments):
@@ -222,7 +217,6 @@ def heuristic_tags(segments: list[dict]) -> dict[int, dict]:
     return tags
 
 
-# ---------------------------------------------------------------- 派生
 def shell_ranges(segments: list[dict]) -> list[dict]:
     """广告壳配对：开场句 → 最近的收尾句，中间即使没有文字也按时间整段跳过。"""
     out: list[dict] = []
@@ -258,7 +252,6 @@ def merge_ranges(ranges: list[dict]) -> list[dict]:
         last = out[-1] if out else None
         if last and r["start"] <= last["end"] + 1:
             last["end"] = max(last["end"], r["end"])
-            # 广告壳优先级最高：模型把「We'll be right back」标成 filler 时不能把 ad 降级。
             if r.get("rule") == "shell" and last.get("rule") != "shell":
                 last.update({k: r[k] for k in ("tag", "conf", "label", "id", "rule") if k in r})
             elif last.get("rule") != "shell" and r["conf"] > last["conf"]:
@@ -353,7 +346,6 @@ def summarize(payload: dict, name: str) -> None:
         print(f"    {clock(r['start'])}-{clock(r['end'])} {r['tag']} {r.get('label', '')} conf={r['conf']}")
 
 
-# ---------------------------------------------------------------- 主流程
 def target_path(src: str, out_dir: str | None) -> Path:
     if src.startswith(("http://", "https://")):
         name = src.rsplit("/", 1)[-1]

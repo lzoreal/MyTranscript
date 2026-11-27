@@ -1,18 +1,3 @@
-//! 宿主侧旁路转写：不解画面、只解音轨，PCM 直接喂本机 sherpa。
-//!
-//! 为什么另起一条：网页里的 `<video>` 声音在 WebView2 的媒体栈里，想拿 PCM 只能
-//! 走 `captureStream`/`MediaElementSource`，还要看自动播放策略和倍速的脸色。
-//! 这条把解码整个搬到宿主：symphonia 逐帧解 aac 得到 16k 单声道，时间戳来自容器
-//! 而不是播放器时钟——播放卡不卡、几倍速都跟识别无关，还能跑在播放前面。
-//!
-//! 边下边解：libsyn 这些 mp4 是 faststart（moov 在文件头，实测偏移 28），所以
-//! 不用等整段下完。下载器按 8MB 续传追加，解码器用 [`GrowingFile`] 读——读到
-//! 当前末尾但下载还没完，就等一会儿再读，对 symphonia 来说只是「慢一点的磁盘」。
-//!
-//! 线程模型：
-//! - 下载在 `tauri::async_runtime` 里跑（reqwest 异步）；
-//! - 解码在独立 `std::thread`（symphonia + sherpa 都是同步阻塞 CPU 活）；
-//! - 进度/结果放 `JOBS`，前端 0.9 秒轮询一次增量。
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -34,12 +19,9 @@ use tauri::{AppHandle, Runtime};
 
 use crate::asr::Asr;
 
-/// 一次下载的分块；和代理的切片上限一致，远端不用被我们反复小请求。
 const SLICE: u64 = 8 * 1024 * 1024;
-/// 喂给 sherpa 的批量：1 秒。再小会白耗解码开销，再大字幕就一坨一坨冒。
 const CHUNK: usize = 16000;
 const TARGET_RATE: f64 = 16000.0;
-/// 等下载的耐心上限：超了就按「文件已到头」处理，宁可少最后几秒也不要卡死。
 const WAIT_LIMIT: Duration = Duration::from_secs(180);
 
 struct Job {
@@ -79,8 +61,6 @@ fn lock_job(job: &Arc<Mutex<Job>>) -> std::sync::MutexGuard<'_, Job> {
     job.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// 旁路转写排查日志：写到 `<LOCALAPPDATA>\com.myt.transcript.desktop\videoasr.log`。
-/// 默认只在 `MYT_ASR_DEBUG` 下写，免得平时刷盘。
 fn dlog(msg: &str) {
     if std::env::var("MYT_ASR_DEBUG").is_err() {
         return;
@@ -170,7 +150,6 @@ fn finish(job: &Arc<Mutex<Job>>, cancel: &Arc<AtomicBool>, result: Result<(), St
     }
 }
 
-/// 打开本地缓存文件，先把代理已经下过的前缀复制过来，免得重复走网络。
 async fn prepare_file<R: Runtime>(
     app: &AppHandle<R>,
     url: &str,
@@ -198,8 +177,6 @@ async fn prepare_file<R: Runtime>(
     }
     let have = fs::metadata(&ours).map(|m| m.len()).unwrap_or(0);
     lock_job(job).downloaded = have;
-    // 解封装时 symphonia 会去读文件尾（实测 seek 到 total-64KB），顺带把末尾先抢下来，
-    // 这样解码不用等整段下完就能开始。
     let tail = fetch_tail(url, total, cancel).await;
     dlog(&format!(
         "prepare: file={} have={} total={} tail={}",
@@ -214,7 +191,6 @@ async fn prepare_file<R: Runtime>(
     Ok((ours, tail))
 }
 
-/// 抢最后 8MB（含 mp4 尾部的索引/收尾块）。拿不到就算了，退回整段下完再解。
 async fn fetch_tail(url: &str, total: u64, cancel: &Arc<AtomicBool>) -> Option<(u64, Vec<u8>)> {
     if total == 0 {
         return None;
@@ -247,7 +223,6 @@ fn copy_prefix(src: &Path, dest: &Path, len: u64) -> std::io::Result<()> {
     Ok(())
 }
 
-/// 顺序续传：从当前长度追加到 `total`。解码线程同时在读这个文件。
 async fn download(
     url: &str,
     path: &Path,
@@ -280,8 +255,6 @@ async fn download(
     Ok(())
 }
 
-/// 边下边解的「会长大的文件」：读到还没下到的位置就等 30ms 再读；
-/// 末尾那块单独缓存在 `tail` 里（解封装会去读文件尾，等它下到那儿太久）。
 struct GrowingFile {
     file: File,
     pos: u64,
@@ -354,8 +327,6 @@ impl Read for GrowingFile {
 
 impl Seek for GrowingFile {
     fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-        // 只挪逻辑位置，真正的「等数据」交给 read：seek 一旦阻塞，
-        // 调用方就会在探测阶段被卡住（原来就是这么卡住的）。
         let base = self.total.unwrap_or(u64::MAX);
         let target = match pos {
             SeekFrom::Start(n) => n,
@@ -375,13 +346,10 @@ impl MediaSource for GrowingFile {
         true
     }
     fn byte_len(&self) -> Option<u64> {
-        // symphonia 把「没有长度」当成不可 seek 的流，probe 会直接报
-        // `seek error: stream is not seekable`。远端总长是稳定的，直接告诉它。
         self.total
     }
 }
 
-/// 线性插值降到 16k。跨包保留缓冲，避免每个 packet 边界都插一次值。
 struct Downsampler {
     step: f64,
     pos: f64,
@@ -437,7 +405,6 @@ fn decode_file(
     done: Arc<AtomicBool>,
     tail: Option<(u64, Vec<u8>)>,
 ) {
-    // 先等一点点数据落盘，避免 probe 立刻撞到空文件。
     let total = {
         let t = lock_job(&job).total;
         if t > 0 { Some(t) } else { None }
@@ -483,7 +450,6 @@ fn decode_file(
         dlog(&format!("decode error: {e}"));
         let mut j = lock_job(&job);
         if !j.error.is_empty() {
-            // 下载侧已经报过错了，别覆盖
         } else {
             j.stage = "error".into();
             j.error = e;
@@ -495,8 +461,6 @@ fn decode_into(asr: &Asr, file: GrowingFile, job: &Arc<Mutex<Job>>, cancel: &Arc
     dlog("probe start");
     let mut format = open_format(file)?;
     dlog("probe ok");
-    // 哪条轨「真的能解」比参数齐不齐更靠谱：mp4 的 aac 轨常常不填 sample_rate/channels，
-    // 而视频轨虽然有 codec 号但没有解码器。挨个试着建解码器，第一个成功的才是音轨。
     let mut decoder = None;
     let mut track_id = 0u32;
     let mut rate = 44100.0f64;
@@ -546,7 +510,6 @@ fn decode_into(asr: &Asr, file: GrowingFile, job: &Arc<Mutex<Job>>, cancel: &Arc
         }
         let decoded = match decoder.decode(&packet) {
             Ok(d) => d,
-            // 坏帧跳过：长视频里偶发丢帧不该让整集转写失败。
             Err(SymError::DecodeError(_)) => continue,
             Err(e) => return Err(format!("解码失败：{e}")),
         };
@@ -569,8 +532,6 @@ fn decode_into(asr: &Asr, file: GrowingFile, job: &Arc<Mutex<Job>>, cancel: &Arc
             fed += CHUNK;
             let json = asr.result().unwrap_or_else(|_| "{}".to_string());
             let (raw, text) = parse_tokens(&json);
-            // sherpa 的 timestamps 是「当前这段」的相对时间；模型自己断段后要从 0 重新算。
-            // 一旦发现首词时间回退，就把上一段的绝对结果固化，新段重新定基。
             if let Some((first, _)) = raw.first() {
                 let first = *first;
                 let fed_sec = fed as f64 / TARGET_RATE;
@@ -602,7 +563,6 @@ fn decode_into(asr: &Asr, file: GrowingFile, job: &Arc<Mutex<Job>>, cancel: &Arc
         }
     }
 
-    // 尾巴：把剩下的样本和攒着的特征帧解完，避免最后几秒丢字。
     if !converted.is_empty() {
         asr.feed(&converted, TARGET_RATE as i32);
         fed += converted.len();
@@ -686,7 +646,6 @@ pub fn video_asr_cancel(sid: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// 会话结束后清掉会话（字幕按产品口径不落盘；缓存文件留着给下次续传）。
 #[tauri::command]
 pub fn video_asr_close(sid: u32) -> Result<(), String> {
     let job = jobs()
@@ -718,7 +677,6 @@ mod tests {
         let mut out = Vec::new();
         let input = [0.4f32, 0.6, 0.4, 0.6, 0.4, 0.6, 0.4, 0.6];
         d.push(&input, 2, &mut out);
-        // 线性插值要「下一个样本」，所以最后 1 帧留到下一包再出。
         assert_eq!(out.len(), 3);
         assert!((out[0] - 0.5).abs() < 1e-6);
     }

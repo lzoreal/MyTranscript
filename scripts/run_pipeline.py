@@ -27,7 +27,6 @@ def pipeline_env(env) -> dict:
         "only_slug": (env.get("ONLY_SLUG", "") or "").strip() or None,
         "data_dir": Path(env.get("DATA_DIR", "data") or "data"),
         "feeds_file": Path(env.get("FEEDS_FILE", "feeds.json") or "feeds.json"),
-        # 分片计划只在同一次 run 内复用；本地手跑没有这个变量，行为不变。
         "run_id": (env.get("GITHUB_RUN_ID", "") or "").strip(),
     }
 
@@ -41,7 +40,6 @@ def run(shows, *, deps_factory, data_dir, max_minutes, reserve_minutes=0,
     for show in shows:
         deps = deps_factory(show)
         for episode in show["episodes"]:
-            # 单集耗时不可中断，留不够一集就别开新的，否则这一块会越过截止线。
             if clock() + reserve_minutes * 60 >= deadline:
                 print("剩余时间不足一集，先提交这一块")
                 return stats
@@ -61,8 +59,6 @@ def publish_key_health(env) -> None:
     directory = os.getenv("GEMINI_HEALTH_DIR", "").strip()
     if not directory:
         return
-    # 额度按 (key, model) 计：只在某个模型上耗尽的 key，换个模型还能用，
-    # 所以只排除"轮换表上每个模型都判死"的那些。
     per_model = [
         pkeyhealth.dead_ids(Path(directory), model=model)
         for model in pkeys.gemini_models()
@@ -121,7 +117,6 @@ def final_code(stats: dict, paused: bool = False) -> int:
     """分块循环的退出码：3 只表示"本片没有新活了"，skipped 不算活。"""
     if paused:
         return 2
-    # 只剩 skipped 说明候选集已全部做完：必须收工，否则分块循环会空转烧预算。
     return 3 if not stats.get("done") and not stats.get("failed") else 0
 
 
@@ -131,7 +126,6 @@ def main() -> int:
     shows = pconfig.select_shows(
         pconfig.load_feeds(env["feeds_file"]), only_slug=env["only_slug"]
     )
-    # plan job 已把本轮全局切片写进 data/.plans；没有就现场按同样规则切。
     shard_plan = None
     if env["shards"] > 1 and env["run_id"]:
         shard_plan = pstore.read_shard_plan(

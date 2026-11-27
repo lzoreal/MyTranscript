@@ -16,14 +16,10 @@ from unittest.mock import patch
 from lxml import etree
 
 
-# faster-whisper and google-genai are heavy/optional at test time; the module
-# only needs their names at import.
 faster_whisper = types.ModuleType("faster_whisper")
 faster_whisper.WhisperModel = object
 sys.modules.setdefault("faster_whisper", faster_whisper)
 
-# 别的测试文件可能已经装了更简的 google 桩（setdefault 不覆盖），
-# 这里取回真正生效的模块再补属性，否则整包跑时翻译用例会缺 GenerateContentConfig。
 google = sys.modules.setdefault("google", types.ModuleType("google"))
 genai = sys.modules.setdefault("google.genai", types.ModuleType("google.genai"))
 genai_types = sys.modules.setdefault(
@@ -348,8 +344,6 @@ class ForceRetranscribeTests(unittest.TestCase):
         self.assertEqual(transcriber.sidecar_status(sidecar), (True, 1))
 
     def test_quota_pause_propagates_without_writing_a_sidecar(self):
-        # 配额暂停不是这一集的失败：写了 complete:false 就会把它算进
-        # BACKFILL_MAX_ATTEMPTS，两轮之后这集永久退出回填候选。
         target = self.transcript_dir / "Ep.vtt"
         transcriber.write_bilingual_vtt(
             [{"start": 0.0, "end": 1.0, "en": "Old", "zh": "旧"}], target
@@ -380,8 +374,6 @@ class ForceRetranscribeTests(unittest.TestCase):
         )
 
     def test_dead_keys_abort_without_recording_an_attempt(self):
-        # 鉴权全失效是配置故障，不是这一集的失败：记 attempts 会把这集
-        # 挤出回填候选，修好 key 之后也再也补不回来。
         target = self.transcript_dir / "Ep.vtt"
         transcriber.write_bilingual_vtt(
             [{"start": 0.0, "end": 1.0, "en": "Old", "zh": "旧"}], target
@@ -466,7 +458,6 @@ class ForceRetranscribeTests(unittest.TestCase):
         self.assertEqual(transcriber.sidecar_status(sidecar), (False, 2))
 
     def test_force_failure_after_vtt_write_restores_old_vtt(self):
-        # 新 VTT 已经 replace 成功、写 sidecar 才失败：老字节必须被恢复。
         existing = self.transcript_dir / "Ep.vtt"
         transcriber.write_bilingual_vtt(
             [{"start": 0.0, "end": 1.0, "en": "Old", "zh": "旧"}], existing
@@ -490,8 +481,6 @@ class ForceRetranscribeTests(unittest.TestCase):
         self.assertEqual(transcriber.sidecar_status(sidecar), (False, 1))
 
     def test_failed_force_keeps_complete_sidecar(self):
-        # 已完成的 sidecar 是既有成果：失败的 force 尝试不得把它降级成
-        # complete:false、也不能把 attempts 顶到上限。
         existing = self.transcript_dir / "Ep.vtt"
         transcriber.write_bilingual_vtt(
             [{"start": 0.0, "end": 1.0, "en": "Old", "zh": "旧"}], existing
@@ -536,8 +525,6 @@ class ForceRetranscribeTests(unittest.TestCase):
             transcriber.process_episode(self.entry, "g1", "https://cdn.test/a.mp3", {})
 
     def test_force_with_explicit_output_path_uses_that_stem(self):
-        # 109/119 的既有 hwmym 文件名与标题推导名不一致：force 重转必须写到
-        # 调用方给的路径，否则会多出一份文件、旧文件永远没有 sidecar。
         target = self.transcript_dir / "Original Name.vtt"
         transcriber.write_bilingual_vtt(
             [{"start": 0.0, "end": 1.0, "en": "Old", "zh": "旧"}], target
@@ -562,8 +549,6 @@ class ForceRetranscribeTests(unittest.TestCase):
         )
 
     def test_explicit_output_path_skips_title_collision_suffix(self):
-        # 标题推导名正好是被 guid-1 占用的名字：不给 output_path 时必然加 sha1
-        # 后缀（本次先证明碰撞是活的），给了 output_path 才证明碰撞分支被跳过。
         self.entry.title = "Original Name"
         target = self.transcript_dir / "Original Name.vtt"
         owner = {"pod/transcripts/Original Name.vtt": "guid-1"}
@@ -588,8 +573,6 @@ class ForceRetranscribeTests(unittest.TestCase):
             "output_path 已由调用方指定，不能再加同标题后缀",
         )
 
-        # 同一份 owner 表、同一个调用者，不给 output_path 时必须走后缀分支，
-        # 否则上面的断言即使删掉 output_path 支持也照样通过。
         with patch.object(transcriber, "download_audio", return_value={}), patch.object(
             transcriber, "whisper_transcribe", return_value=(self.cues, 42.0)
         ), patch.object(transcriber, "translate_cues_with_gemini", return_value=self.cues):
@@ -605,7 +588,6 @@ class ForceRetranscribeTests(unittest.TestCase):
 
 class RootIndexTests(unittest.TestCase):
     def test_root_index_opens_the_app_shell(self):
-        # 根路径现在直接进入应用外壳；逐节目清单仍由 podcasts.html 提供。
         with tempfile.TemporaryDirectory() as temp_dir:
             site_dir = Path(temp_dir) / "site"
             (site_dir / "99%-invisible").mkdir(parents=True)
@@ -678,7 +660,6 @@ class _AuthError(Exception):
 
 class GeminiRotationTranslateTests(unittest.TestCase):
     def setUp(self):
-        # 冷却等待在真实环境是 90 秒；测试里归零，断言只看"等过"。
         self._cooldown = patch.object(transcriber, "GEMINI_QUOTA_COOLDOWN", 0.0)
         self._cooldown.start()
         self.addCleanup(self._cooldown.stop)
@@ -725,8 +706,6 @@ class GeminiRotationTranslateTests(unittest.TestCase):
         self.assertEqual(ring.cooldowns, transcriber.GEMINI_QUOTA_COOLDOWNS)
 
     def test_transient_429_on_every_key_cools_down_then_retries(self):
-        # 线上事故：10 个 job 同时跑，4 把 key 在一分钟内全被 429 判死，
-        # 整片直接暂停。限流会自己恢复，等一轮就该继续。
         calls = []
 
         class Client:
@@ -762,7 +741,6 @@ class GeminiRotationTranslateTests(unittest.TestCase):
         self.assertTrue(transcriber.is_auth_error(_AuthError("x")))
 
     def test_invalid_key_400_is_an_auth_error(self):
-        # google-genai 的 ClientError 真实形状：HTTP 400 + INVALID_ARGUMENT。
         class _InvalidKey(Exception):
             code = 400
 
@@ -846,8 +824,6 @@ class GeminiRotationTranslateTests(unittest.TestCase):
         self.assertNotIn("AIzaSySECRET", output)
 
     def test_all_keys_rejected_by_auth_raises_gemini_auth_failed(self):
-        # 无效/吊销的 key 不能表现成「配额用完」：回填会当干净暂停、退出 0，
-        # 每个分片先下载+转录 1~2 小时才发现 key 是死的。
         class Client:
             @property
             def models(self):
@@ -880,7 +856,6 @@ class GeminiRotationTranslateTests(unittest.TestCase):
                 )
 
     def test_quota_then_auth_still_counts_as_quota_exhaustion(self):
-        # 先耗尽的 key 明天会恢复，不能因为后面一把 key 无效就把整个 job 判死。
         class Client:
             def __init__(self, api_key):
                 self.api_key = api_key
@@ -902,8 +877,6 @@ class GeminiRotationTranslateTests(unittest.TestCase):
                 )
 
     def test_quota_switches_model_before_giving_up(self):
-        # 一个模型的日额度用完不等于本轮结束：请求要按轮换表打到下一个模型上，
-        # 只有所有模型都耗尽才抛 QuotaExhausted 让分片暂停。
         calls = []
 
         class Client:
@@ -940,7 +913,6 @@ class GeminiRotationTranslateTests(unittest.TestCase):
         )
 
     def test_quota_error_asks_for_more_models_than_the_ring_would_reach(self):
-        # 两个模型都耗尽才停：单模型时 2 把 key 只要 2 次请求，双模型要 4 次。
         seen = []
 
         class Client:
@@ -968,7 +940,6 @@ class GeminiRotationTranslateTests(unittest.TestCase):
         self.assertEqual(set(seen), {"m-a", "m-b"})
 
     def test_health_records_the_model_that_just_failed(self):
-        # 健康度按 (key, model) 判死：3.5 耗尽不该让 3.1 也跳过这把 key。
         with tempfile.TemporaryDirectory() as temp_dir:
             health = Path(temp_dir) / "shard-7.json"
 
@@ -1030,7 +1001,6 @@ class LogScrubbingTests(unittest.TestCase):
         self.assertIn("***", output)
 
     def test_log_exception_with_a_key_in_the_traceback_is_scrubbed(self):
-        # log.exception 的行内消息只是一半：traceback 里的 str(exc) 同样带 key。
         logger = logging.getLogger("transcribe-scrub-exc-test")
         logger.propagate = False
         logger.addFilter(transcriber.SecretScrubbingFilter(["AIzaSyLEAK-9999"]))
@@ -1097,7 +1067,6 @@ class FakeGemini:
         source = _decode_trailing_object(contents)
         self.requests.append(sorted(source, key=int))
         drop = self.drops.pop(0) if self.drops else set()
-        # 故意倒序返回，配对不能依赖返回顺序。
         result = {
             key: f"译{key}::{source[key]}"
             for key in reversed(sorted(source, key=int))
@@ -1108,7 +1077,6 @@ class FakeGemini:
 
 class TranslationPairingTests(unittest.TestCase):
     def setUp(self):
-        # 真实 hwmym 字幕里 "Yeah." 这类短句会重复十几遍，最容易触发模型合并。
         self.cues = [
             {"start": 0.0, "end": 1.0, "en": "Yeah."},
             {"start": 1.0, "end": 2.0, "en": "So for our second season we united forces."},
@@ -1124,7 +1092,6 @@ class TranslationPairingTests(unittest.TestCase):
         real_ring = transcriber.GeminiKeyRing
 
         def make_ring(keys, factory=None, start=0, models=None, dead=None):
-            # 只替换底层 client；轮换逻辑仍走真实的 GeminiKeyRing。
             return real_ring(["test-key"], factory=lambda api_key: fake, models=models, dead=dead)
 
         with patch.object(transcriber, "GeminiKeyRing", make_ring), patch.object(
@@ -1149,8 +1116,6 @@ class TranslationPairingTests(unittest.TestCase):
             self.assertEqual(cue["zh"], f"译{index}::{cue['en']}")
 
     def test_domain_only_cue_is_copied_verbatim(self):
-        # 真实事故：整集 2979 条字幕，卡在 "howwemadeyourmother.com" 这一条上，
-        # 模型原样返回，被当成"疑似未翻译"重试到整集失败。
         cues = [
             {"start": 0.0, "end": 1.0, "en": "howwemadeyourmother.com"},
             {"start": 1.0, "end": 2.0, "en": "Yeah."},
@@ -1161,28 +1126,22 @@ class TranslationPairingTests(unittest.TestCase):
         self.assertEqual(cues[1]["zh"], "译0::Yeah.")
 
     def test_multi_label_hostname_is_treated_as_untranslatable(self):
-        # 真实事故（Hidden Brain "Unleashing Your Creativity"）：apple.co.hiddenbrain.
-        # 末尾不是常见 TLD，靠老规则认不出来，模型原样返回后单条重试到整集失败。
         self.assertTrue(transcriber.is_untranslatable("apple.co.hiddenbrain."))
         self.assertTrue(transcriber.is_untranslatable("apple.co.hiddenbrain"))
         self.assertFalse(transcriber.is_untranslatable("U.S."))
         self.assertFalse(transcriber.is_untranslatable("Hello there."))
 
     def test_domain_with_a_few_words_is_copied_verbatim(self):
-        # 真实事故（smartless 补译）：'Cost Plus Drugs.com,' 与 'hiddenbrain at npr.org'
-        # 整条都是品牌/联系方式，模型只会原样返回，单条重试会拖垮整批。
         self.assertTrue(transcriber.is_untranslatable("Cost Plus Drugs.com,"))
         self.assertTrue(transcriber.is_untranslatable("hiddenbrain at npr.org"))
         self.assertFalse(transcriber.is_untranslatable("I bought it at the store."))
 
     def test_spelled_out_letters_are_treated_as_untranslatable(self):
-        # 真实事故（99% Invisible 补译）：模型对拼读串只能原样返回，单条重试到整档失败。
         spelled = "E-S-L-C-A-V-A-D-A-O-6-E-G-N-U-5-F-Z-B-D-4-O-F-L-C-T-A-P-E-O-2-5-E-V-O-T-Z-2."
         self.assertTrue(transcriber.is_untranslatable(spelled))
         self.assertFalse(transcriber.is_untranslatable("state-of-the-art"))
 
     def test_persistent_single_cue_failure_keeps_the_source(self):
-        # 翻不出来的单条保留英文，不影响整批——补译阶段会再试。
         _, result = self.run_translation([{"0"}] * 100, cues=[self.cues[0]])
         self.assertEqual(result[0]["zh"], "Yeah.")
 
@@ -1204,7 +1163,7 @@ class RetranslateEnglishZhTests(unittest.TestCase):
             result = {}
             for key, value in source.items():
                 if value == self.echo and (self.always or not self.echoed):
-                    result[key] = value          # 把英文原文当成译文
+                    result[key] = value
                     self.echoed = True
                 else:
                     result[key] = f"译文{key}"
@@ -1233,7 +1192,6 @@ class RetranslateEnglishZhTests(unittest.TestCase):
         self.assertFalse(transcriber.needs_translation(cue))
 
     def test_single_token_entities_are_accepted_without_chinese(self):
-        # 实测残留：拼读缩写、品牌、域名、编号，模型给不出中文，也没有中文可给。
         for en in ("Skype.", "O-A.", "Instagram.", "Creedthoughts.gov.", "B9.", "80%?"):
             self.assertFalse(transcriber.needs_translation({"en": en, "zh": en}),
                              en)
@@ -1286,7 +1244,6 @@ class FragmentMergeTests(unittest.TestCase):
         self.assertEqual(len(transcriber.merge_fragment_cues(cues)), 2)
 
     def test_uppercase_continuation_starts_a_new_sentence(self):
-        # 前一句漏了句号，但下一句大写开头：大概率是新句子，不能粘。
         cues = [self.cue("And that's", 0.0, 1.0), self.cue("Sort of his plan.", 1.0, 2.0)]
         self.assertEqual(len(transcriber.merge_fragment_cues(cues)), 2)
 
@@ -1312,7 +1269,6 @@ class FragmentMergeTests(unittest.TestCase):
         self.assertEqual(merged[0]["en"], "he was trying to help, but they all focus on attributes.")
 
     def test_capitalised_function_word_joins_when_there_is_no_pause(self):
-        # whisper 经常把后半句首词大写；间隔很小 + 虚词开头，仍然是同一句。
         cues = [
             self.cue("he kept walking", 0.0, 1.0, [("he", 0.0, 0.2), ("walking", 0.8, 1.0)]),
             self.cue("And then he stopped.", 1.2, 2.4, [("And", 1.2, 1.3), ("stopped.", 2.0, 2.4)]),
@@ -1409,7 +1365,6 @@ class BatchSizingTests(unittest.TestCase):
             self.assertLessEqual(sum(len(cue["en"]) for cue in batch), 16000)
 
     def test_schema_covers_a_full_batch(self):
-        # 结构化输出原来只覆盖 60 条以内，放大批次后大块批次会退化成只靠提示词。
         seen = {}
 
         class Client:
@@ -1432,7 +1387,6 @@ class BatchSizingTests(unittest.TestCase):
 
 class SharedKeyHealthTests(unittest.TestCase):
     def test_other_shards_dead_keys_are_skipped_and_start_is_offset(self):
-        # 10 个分片同时轮换会把同一把 key 打爆；跳过别人判死的 key，并从不同位置起跑。
         used = []
 
         class Client:
@@ -1569,7 +1523,6 @@ class WordTimingTests(unittest.TestCase):
         self.assertFalse(any("words" in cue for cue in cues))
 
     def test_token_count_mismatch_still_assigns_words(self):
-        # Whisper 的词切分和文本 token 数可能对不上；按比例分词，保住词级时间。
         seg = self.segment(
             0.0, 2.0, "We don't stop.", [("We", 0.0, 0.3), ("stop.", 1.0, 1.4)]
         )
@@ -1580,7 +1533,6 @@ class WordTimingTests(unittest.TestCase):
         self.assertAlmostEqual(cues[0]["end"], 1.4)
 
     def test_hyphenated_compound_merges_into_one_word(self):
-        # Whisper 会把 Whim-Yim 切成 'Whim' + '-Yim.'；合并后词数才对得上文本。
         seg = self.segment(
             0.0,
             2.0,
@@ -1622,7 +1574,6 @@ class WordTimingTests(unittest.TestCase):
         )
 
     def test_unmatched_counts_share_words_proportionally(self):
-        # 词数对不上且没有可合并的续接词时，按 cue 文本长度比例分词，保证不丢词。
         words = [("Hello", 0.0, 0.3), ("big", 0.6, 0.9), ("world", 1.2, 1.6)]
         seg = self.segment(0.0, 2.0, "Hello big world.", words)
         cues = transcriber.resegment_whisper_segments([seg], max_chars=10)
@@ -1781,7 +1732,6 @@ class BackfillSelectionTests(unittest.TestCase):
         )
 
     def test_shard_does_not_depend_on_process_hash_seed(self):
-        # 分片必须跨进程稳定，因此不能用内置 hash()（每个进程加盐）。
         expected = int(
             hashlib.sha1("guid-1".encode("utf-8")).hexdigest(), 16
         ) % 20
@@ -1857,8 +1807,6 @@ class BackfillSelectionTests(unittest.TestCase):
         self.assertEqual(got, [])
 
     def test_cap_exhausted_episode_is_named_in_a_warning(self):
-        # 达到重试上限的集会被安静地排除在候选之外；日志必须点名（标题 + 2/2），
-        # 否则「这集为什么一直没补上」永远查不到。
         with tempfile.TemporaryDirectory() as temp_dir:
             site_dir = Path(temp_dir) / "site"
             vtt = site_dir / "pod" / "transcripts" / "Gone.vtt"
@@ -1931,9 +1879,6 @@ class BackfillSelectionTests(unittest.TestCase):
         )
 
     def test_candidates_dedupe_by_vtt_path_keeping_first_entry(self):
-        # migrate_legacy_records 可能让两个 identity 共用同一条 path；两个候选会
-        # 按 identity 落到不同分片，却并发写同一份 sidecar。因此每条 path 只留
-        # 第一个（feed 顺序）候选。
         first = SimpleNamespace(
             id="g1", title="Ep", published="",
             enclosures=[{"href": "https://cdn.test/a.mp3", "type": "audio/mpeg"}],
@@ -2046,7 +1991,6 @@ class RunBackfillTests(unittest.TestCase):
         self.assertEqual(len(calls), 1, "鉴权失败必须立刻冒泡，不能继续下一集")
 
     def test_failure_line_does_not_promise_retry_for_a_capped_episode(self):
-        # 这一集这次失败后 attempts 已经到 2/2：再写「下轮重试」就是骗人。
         with tempfile.TemporaryDirectory() as temp_dir:
             timings = Path(temp_dir)
             transcriber.write_sidecar_failure(
@@ -2085,8 +2029,6 @@ class RunBackfillTests(unittest.TestCase):
         self.assertFalse(stats["quota"])
 
     def test_default_process_writes_to_the_candidate_path(self):
-        # 既有 VTT 文件名与标题推导名大多不一致：force 重转必须落在候选给的
-        # 路径上，否则会多写一份新文件、旧文件永远没有 sidecar。
         item = self.items(1)[0]
         item["vtt_path"] = Path("site") / "pod" / "transcripts" / "Old Name.vtt"
         seen = {}
@@ -2111,7 +2053,6 @@ class RunBackfillTests(unittest.TestCase):
         self.assertEqual(seen["title"], "Ep 0")
 
     def test_path_drift_raises_instead_of_reporting_success(self):
-        # 产出写到别处却报成功，比这一集失败更糟：必须抛错让 run_backfill 记 failed。
         item = self.items(1)[0]
         item["vtt_path"] = Path("site") / "pod" / "transcripts" / "Old Name.vtt"
 
@@ -2209,8 +2150,6 @@ class BackfillEnvTests(unittest.TestCase):
         self.assertIn("4", str(caught.exception))
 
     def test_partial_config_without_shard_raises_naming_missing_variable(self):
-        # 只设分片数/预算却漏了分片号，等于「以为在回填、实际跑正常模式」，
-        # 多分片并行时会一起写 state/feed/index。必须直接报错。
         for partial in ({"BACKFILL_SHARDS": "20"}, {"BACKFILL_MAX_MINUTES": "90"}):
             with self.subTest(partial=partial), self.backfill_env(**partial):
                 with self.assertRaises(ValueError) as caught:
@@ -2232,14 +2171,12 @@ class BackfillEnvTests(unittest.TestCase):
                     self.assertIn("BACKFILL_SHARD", str(caught.exception))
 
     def test_blank_sibling_values_are_still_normal_mode(self):
-        # CI 把未启用的变量注入成空串时仍算「没设」，不能误判成回填模式。
         with self.backfill_env(
             BACKFILL_SHARD="", BACKFILL_SHARDS=" ", BACKFILL_MAX_MINUTES=""
         ):
             self.assertIsNone(transcriber.backfill_env())
 
     def test_non_finite_budget_raises(self):
-        # nan/inf 会让 deadline 失效，等于静默取消预算。
         for minutes in ("nan", "inf", "-inf", "Infinity"):
             with self.subTest(minutes=minutes), self.backfill_env(
                 BACKFILL_SHARD="0", BACKFILL_MAX_MINUTES=minutes
@@ -2339,7 +2276,6 @@ class MainBackfillReadOnlyTests(unittest.TestCase):
         self.assertEqual(seen["candidates"][0]["identity"], "a")
 
     def test_main_backfill_passes_full_entry_list_past_max_episodes(self):
-        # MAX_EPISODES=1 只该截断正常模式；回填必须看到全部条目，否则漏集。
         entries = [
             SimpleNamespace(
                 id=f"guid-{i}",
@@ -2357,7 +2293,6 @@ class MainBackfillReadOnlyTests(unittest.TestCase):
         self.assertEqual(seen["entries"], entries)
 
     def test_main_backfill_returns_nonzero_when_every_key_is_rejected(self):
-        # 死 key 不是配额暂停：分片必须红着退出，否则 20 个 job 全绿而一集没补。
         entries = [
             SimpleNamespace(
                 id="guid-0",
@@ -2430,7 +2365,6 @@ class ProxySourceTests(unittest.TestCase):
         return proxies, calls
 
     def test_justfreeproxies_pages_are_all_collected_and_schemes_mapped(self):
-        # 站点 JSON 一页 100 条、共 3 页；只取第一页会丢掉三分之二的池子。
         payloads = {
             1: {
                 "total_pages": 2,
@@ -2570,7 +2504,6 @@ class ProxySourceTests(unittest.TestCase):
         )
 
     def test_sources_keep_measured_quality_order(self):
-        # PS → JFP → FPW 按实测可用率排；前 200 个名额不能先被 FreeProxyWorld 占掉。
         class Response:
             def __init__(self, payload=None, text=""):
                 self._payload = payload
@@ -2644,7 +2577,6 @@ class ProxySourceTests(unittest.TestCase):
         )
 
     def test_tls_proxies_skip_certificate_verification_only(self):
-        # databay 的代理 TLS 是自签的；只对 https:// 代理关校验，普通 http 代理照常校验。
         seen = []
 
         class Response:
@@ -2699,7 +2631,6 @@ class DegenerateCueTests(unittest.TestCase):
                     def __init__(self, s, e, text, words):
                         self.start, self.end, self.text, self.words = s, e, text, words
 
-                # 第一次：一词一条（碎片化）；第二次：正常句子。
                 if kwargs["condition_on_previous_text"]:
                     segs = [Seg(i, i + 0.2, "and", [Word("and", i, i + 0.2)]) for i in range(200)]
                 else:

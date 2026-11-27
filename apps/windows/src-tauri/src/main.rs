@@ -20,21 +20,13 @@ use std::time::Duration;
 pub(crate) struct AppState {
     engines: Mutex<HashMap<u32, asr::Asr>>,
     next_id: Mutex<u32>,
-    /// 正在下载的模型 id；页面点「取消」时塞进来，下载循环每个分块检查一次。
     asr_cancel: Mutex<HashSet<String>>,
-    /// 全局字幕会话；None 表示没在听。
     pub(crate) captions: Mutex<Option<captions::Session>>,
-    /// 字幕窗是否可拖动（false = 鼠标穿透）。
     captions_drag: Mutex<bool>,
-    /// 字幕条背景不透明度（0.3–1.0）。
     captions_alpha: Mutex<f64>,
-    /// 查词模式：字幕条接收鼠标点击，单词可点。
     captions_lookup: Mutex<bool>,
-    /// 中文字幕：英文句子稳定后加一行译文。
     captions_zh: Mutex<bool>,
-    /// 成句模式：只显示已断句的整句，避免半句逐字蹦。
     captions_commit: Mutex<bool>,
-    /// 最近一次查词结果，词卡窗口起来后自取。
     word_last: Mutex<Option<serde_json::Value>>,
 }
 
@@ -56,12 +48,6 @@ pub(crate) fn dbg_log(line: &str) {
     }
 }
 
-/// 识别模型清单。文件只内置「下载地址 + 规范化文件名」，
-/// 模型本体不放仓库、不上我们的服务器（体积大、也没必要）。
-///
-/// 客户端必须全局复用：以前每次调用都 new 一个 Client，连接池随之重建，每个 Range
-/// 请求都要重做一遍 TLS 握手。实测同一集「只读音轨」时中位延迟 2.55 s（几乎不可用），
-/// 换成复用连接后掉到 0.23 s —— 3.3× 实时和 0.7× 实时的差别就在这里。
 fn http() -> &'static reqwest::Client {
     static HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     HTTP.get_or_init(|| {
@@ -72,8 +58,6 @@ fn http() -> &'static reqwest::Client {
     })
 }
 
-/// 整集下载用的客户端。90 秒总额是给小文件（章节 JSON、词典）的预算，
-/// 几十 MB 的音频在慢网下会下载到一半就被这个总额度掐断。
 fn http_long() -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(20))
@@ -82,8 +66,6 @@ fn http_long() -> reqwest::Client {
         .unwrap_or_else(|_| reqwest::Client::new())
 }
 
-/// 取远端字节（Range 可选）。走主进程，所以没有浏览器的 CORS 限制——
-/// 这正是播放页在壳里能读 stitcher/simplecast 那些不给 CORS 头的音频的原因。
 #[tauri::command]
 async fn read_range(
     url: String,
@@ -103,7 +85,6 @@ async fn read_range(
     Ok(tauri::ipc::Response::new(bytes.to_vec()))
 }
 
-/// 取远端文本（章节 JSON、词典释义这类小文件）。同样走主进程，绕开浏览器 CORS。
 #[tauri::command]
 async fn http_text(url: String) -> Result<String, String> {
     let res = http()
@@ -121,14 +102,11 @@ async fn http_text(url: String) -> Result<String, String> {
     res.text().await.map_err(|e| format!("读取响应失败：{e}"))
 }
 
-/// 迷你窗页面自己报一句“我起来了”，用来分清「没加载」还是「加载了没渲染」。
 #[tauri::command]
 fn dbg_note(msg: String) {
     dbg_log(&format!("boot {msg}"));
 }
 
-/// 本地音频整集预转写：立即返回，进度走 `myt://localasr` 事件。
-/// `model` 为空时用实时字幕的默认模型；指定了就用指定模型（设置页里选的那档）。
 #[tauri::command]
 fn local_transcribe_start(
     app: tauri::AppHandle,
@@ -148,7 +126,6 @@ fn local_transcribe_status() -> serde_json::Value {
     localasr::status()
 }
 
-/// 单句精听：同步等结果，前端那一下会转圈几秒。
 #[tauri::command]
 async fn local_clip_transcribe(
     path: String,
@@ -184,7 +161,6 @@ fn local_transcript_load(path: String) -> Result<String, String> {
     localasr::load(&path)
 }
 
-/// 托盘左键：可见且在前台就收起，否则亮出来并聚焦。
 fn toggle_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let visible = w.is_visible().unwrap_or(false);
@@ -198,11 +174,6 @@ fn toggle_main(app: &tauri::AppHandle) {
     }
 }
 
-/// 迷你窗：独立置顶小窗，常驻在桌面角落；主窗收进托盘时它还在，音频照走。
-/// 它自己不播音频，只把按钮 emit 给主窗，主窗再把状态 emit 回来——
-/// 音频实例只允许有一个（两个 WebView 各播一遍就成双声道了）。
-/// 注意：Windows 上 `build()` 在同步命令或事件回调（都跑在主线程）里会死锁，
-/// 所以这里只留一份「真正的实现」，对外一律从异步命令或独立线程调用。
 fn open_mini_from(app: &tauri::AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("mini") {
         let _ = w.show();
@@ -219,7 +190,6 @@ fn open_mini_from(app: &tauri::AppHandle) -> Result<(), String> {
         .minimizable(false)
         .skip_taskbar(true)
         .shadow(true)
-        // 先不显示，等页面画出来再亮，避免闪一块白板；底色也先铺成深色。
         .visible(false)
         .background_color(tauri::utils::config::Color(22, 24, 29, 255))
         .on_page_load(|_webview, payload| {
@@ -229,7 +199,6 @@ fn open_mini_from(app: &tauri::AppHandle) -> Result<(), String> {
                 payload.url()
             ));
         })
-        // 主窗收进托盘后 JS 定时器不能被节流，否则实时识别和进度上报会停摆。
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         .build()
         .map_err(|e| format!("迷你窗打开失败：{e}"))?;
@@ -242,7 +211,6 @@ fn open_mini_from(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// 前端调用：从 WebView 点 ⧉ 走这里。必须是 async 命令，否则在 Windows 上建窗会卡死主线程。
 #[tauri::command]
 async fn open_mini(app: tauri::AppHandle) -> Result<(), String> {
     open_mini_from(&app)
@@ -255,7 +223,6 @@ async fn close_mini(app: tauri::AppHandle) {
     }
 }
 
-/// 迷你窗按字幕区有无调整高度：宽度保持调用前的逻辑宽度，只改高度。
 #[tauri::command]
 async fn mini_fit(window: tauri::WebviewWindow, height: f64) -> Result<(), String> {
     let h = height.clamp(120.0, 360.0);
@@ -267,8 +234,6 @@ async fn mini_fit(window: tauri::WebviewWindow, height: f64) -> Result<(), Strin
         .map_err(|e| e.to_string())
 }
 
-/// 全局字幕窗：透明、置顶、不占任务栏、默认点击穿透。
-/// 和迷你窗一样，Windows 上必须在非主线程建窗，否则会死锁。
 fn open_captions_from(app: &tauri::AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("captions") {
         let _ = w.show();
@@ -319,13 +284,10 @@ fn open_captions_from(app: &tauri::AppHandle) -> Result<(), String> {
     .build()
     .map_err(|e| format!("字幕窗打开失败：{e}"))?;
 
-    // 高 DPI 下 builder 的 inner_size 会被 WebView 按 1.5 倍渲染又按 1 倍裁切，
-    // 这里直接把窗口锁成物理像素，保证 CSS 视口和窗口同尺寸。
     let win_w = 900i32;
     let win_h = 132i32;
     let _ = w.set_size(tauri::PhysicalSize::new(win_w as u32, win_h as u32));
 
-    // 屏幕底部居中，离任务栏留一点距离。用真实外框尺寸，避免 DPI 缩放后算偏。
     if let Ok(Some(mon)) = w.current_monitor() {
         let size = mon.size();
         let pos = mon.position();
@@ -337,7 +299,6 @@ fn open_captions_from(app: &tauri::AppHandle) -> Result<(), String> {
         let y = pos.y + size.height as i32 - phys.height as i32 - (90.0 * scale) as i32;
         let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
     }
-    // 默认不挡鼠标；拖动或查词态才接收点击。
     let _ = w.set_ignore_cursor_events(!(drag || lookup));
     let _ = w.show();
     Ok(())
@@ -351,8 +312,6 @@ fn captions_model_dir() -> Result<String, String> {
     Ok(dir.to_string_lossy().to_string())
 }
 
-/// 开/关全局字幕。**只能在非主线程调用**（托盘回调、热键线程、async 命令）。
-/// 选择应用的小窗：列出正在出声的进程，点哪个就只抓哪个。
 fn open_picker_from(app: &tauri::AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("picker") {
         let _ = w.show();
@@ -413,8 +372,6 @@ fn toggle_captions(app: &tauri::AppHandle) {
     }
 }
 
-/// 只抓「点菜单时前台窗口所属进程」的声音；其余应用的声音一律不进字幕。
-/// 托盘菜单会把焦点拿走，所以这个入口更多是给命令和热键联调用。
 fn toggle_process_captions(app: &tauri::AppHandle) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetWindowThreadProcessId,
@@ -472,7 +429,6 @@ async fn captions_start(app: tauri::AppHandle) -> Result<(), String> {
     start_captions_session(&app, None)
 }
 
-/// 只抓指定进程树的声音。pid 传 0 时自动取当前前台窗口。
 #[tauri::command]
 async fn captions_start_process(app: tauri::AppHandle, pid: Option<u32>) -> Result<(), String> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -576,7 +532,6 @@ fn captions_word_current(app: tauri::AppHandle) -> Option<serde_json::Value> {
         .clone()
 }
 
-/// 在线查词：只发单词本身到 dictionaryapi.dev，返回音标 + 最多两组释义。
 #[tauri::command]
 async fn captions_lookup_word(app: tauri::AppHandle, word: String) -> Result<(), String> {
     let clean: String = word
@@ -816,7 +771,6 @@ async fn captions_set_commit(app: tauri::AppHandle, on: bool) {
     set_caption_commit(&app, on);
 }
 
-/// 中文字幕：只把“已经稳定的一句英文”发出去，不缓存、不落盘。
 #[tauri::command]
 async fn captions_translate(text: String) -> Result<String, String> {
     let q = text.trim();
@@ -893,7 +847,6 @@ async fn captions_set_opacity(app: tauri::AppHandle, alpha: f64) {
     apply_caption_ui(&app);
 }
 
-/// 前端调用：翻译一段文本，引擎与密钥由前端传入；请求在壳里发，绕开 CORS。
 #[tauri::command]
 async fn tr_translate(req: translate::TrRequest) -> Result<Vec<String>, String> {
     translate::translate(req).await
@@ -909,8 +862,6 @@ async fn llm_models(config: translate::TrConfig) -> Result<Vec<translate::LlmMod
     translate::llm_models(config).await
 }
 
-/// 托盘图标：左键显示/隐藏主窗，右键给一组最小菜单。
-/// 菜单里的播放控制统一 emit 给前端执行，壳层不另存一份播放状态。
 #[cfg(target_os = "windows")]
 fn spawn_media_keys(app: tauri::AppHandle) {
     std::thread::spawn(move || unsafe {
@@ -922,7 +873,6 @@ fn spawn_media_keys(app: tauri::AppHandle) {
             (1, 0xB3, MOD_NOREPEAT, "playpause"),
             (2, 0xB0, MOD_NOREPEAT, "next"),
             (3, 0xB1, MOD_NOREPEAT, "prev"),
-            // Ctrl+Alt+L：全局字幕显隐（开关）
             (4, 0x4C, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, "captions"),
         ];
         let mut registered = 0;
@@ -1076,7 +1026,6 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
             "toggle" => toggle_main(app),
             "quit" => app.exit(0),
             "mini" => {
-                // 菜单回调在主线程，建窗必须挪到独立线程，否则 Windows 上会死锁。
                 let app2 = app.clone();
                 std::thread::spawn(move || {
                     if open_mini_from(&app2).is_err() {
@@ -1201,13 +1150,10 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        // 视频同源代理：`http://mytmedia.localhost/?u=<远端地址>`，Range 透传 + 落盘缓存。
-        // 有了它，页面里的 <video> 与 Play 页同源，AudioWorklet 才能取到真实 PCM。
         .register_asynchronous_uri_scheme_protocol("mytmedia", |ctx, req, responder| {
             media_proxy::handle(ctx, req, responder)
         })
         .setup(|app| {
-            // 术语纠正表：模型词表里没有的专名会被识别成同音词，这里做识别后替换。
             if let Ok(dir) = app.path().app_data_dir() {
                 let _ = std::fs::create_dir_all(&dir);
                 let terms = dir.join("terms.txt");
@@ -1220,7 +1166,6 @@ fn main() {
                 }
                 std::env::set_var("MYT_TERMS", &terms);
             }
-            // 离线标点模型：放在 ProgramData（ASCII 路径），有就启用，没有就退回停顿断句。
             let punct = std::path::PathBuf::from(
                 std::env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".into()),
             )
@@ -1228,13 +1173,11 @@ fn main() {
             if punct.join("model.int8.onnx").exists() || punct.join("model.onnx").exists() {
                 std::env::set_var("MYT_PUNCT", &punct);
             }
-            // 本机默认不带插件：插件目录保持原样，由用户在设置里手动导入。
             if let Err(e) = build_tray(app.handle()) {
                 eprintln!("托盘创建失败：{e}");
             }
             #[cfg(target_os = "windows")]
             spawn_media_keys(app.handle().clone());
-            // 联调开关：MYT_MINI_AUTO=1 时开局自动弹迷你窗（配合 MYT_DEBUG 抓日志）。
             if std::env::var("MYT_MINI_AUTO").is_ok() {
                 let app2 = app.handle().clone();
                 std::thread::spawn(move || {
@@ -1242,7 +1185,6 @@ fn main() {
                     let _ = open_mini_from(&app2);
                 });
             }
-            // 联调开关：MYT_CAPTIONS_AUTO=1 时开局自动开全局字幕（配合 MYT_DEBUG 抓日志）。
             if std::env::var("MYT_CAPTIONS_AUTO").is_ok() {
                 let app2 = app.handle().clone();
                 std::thread::spawn(move || {
@@ -1250,7 +1192,6 @@ fn main() {
                     toggle_captions(&app2);
                 });
             }
-            // 联调开关：MYT_EVAL 里放一段 JS，主窗起来 2.5s 后执行（不用手点就能进播放页）。
             if let Ok(js) = std::env::var("MYT_EVAL") {
                 if let Some(w) = app.get_webview_window("main") {
                     std::thread::spawn(move || {

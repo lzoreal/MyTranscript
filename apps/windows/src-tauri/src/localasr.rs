@@ -1,8 +1,3 @@
-//! 本地音频整集预转写：symphonia 解码 → sherpa 流式识别 → 词级 JSON。
-//!
-//! 产物写在音频旁边：`<音频文件名>.transcript.json`，格式与站点导出的
-//! `segments[].start/end/text/words` 一致，播放页可以直接当文字稿读。
-//! 一次只跑一个任务；进度通过 `myt://localasr` 事件推给页面。
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -85,7 +80,6 @@ pub fn doc_path(audio: &str) -> PathBuf {
     PathBuf::from(format!("{audio}.transcript.json"))
 }
 
-/// 启动整集转写；立即返回，进度与结果走事件。
 pub fn start(app: AppHandle, audio_path: String, model_dir: String) -> Result<(), String> {
     {
         let guard = state().lock().unwrap_or_else(|e| e.into_inner());
@@ -172,7 +166,6 @@ pub fn load(audio_path: &str) -> Result<String, String> {
 
 fn run(app: &AppHandle, audio_path: &str, model_dir: &str) -> Result<(Value, f64), String> {
     set(app, |s| s.phase = "load".into());
-    // 整集转写是离线批处理，能吃满核心；字幕实时那条链路仍然只给 2 线程。
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
@@ -249,8 +242,6 @@ fn run(app: &AppHandle, audio_path: &str, model_dir: &str) -> Result<(Value, f64
         let feed_rate = if src_rate > 0 { src_rate as i32 } else { spec.rate as i32 };
         pending.extend_from_slice(&mono);
         decoded_frames += frames;
-        // 攒到半秒就喂一次，并立刻把能解的帧解干净：整段一次性灌进去会让
-        // sherpa 的特征队列爆掉，最后只吐出开头几秒。
         let chunk = (feed_rate.max(8000) as usize / 2).max(4000);
         if pending.len() >= chunk {
             asr.feed(&pending, feed_rate);
@@ -381,7 +372,6 @@ fn fix_word_case(text: &str) -> String {
     } else {
         text.to_string()
     };
-    // 英文里的 I 永远大写：ASR 常吐 I'M / I'VE，统一小写后会变成句中的 i'm。
     let bare = out.trim_matches(['"', '\'', '(', '[']).to_string();
     if bare == "i" || bare.starts_with("i'") {
         if let Some(at) = out.find('i') {
@@ -445,13 +435,11 @@ fn repair_punctuation(tokens: &mut [String]) {
             tokens[i].push(',');
         } else if i + 1 < tokens.len() && ends_sentence(&tokens[i]) {
             let next = base_word(&tokens[i + 1]);
-            // 及物动词后面直接跟冠词，多半是「fund. A big trip」这种误断。
             if is_connector_start(&next) || (is_article(&next) && is_transitive_verb(&base)) {
                 strip_tail(&mut tokens[i], &['.', '!', '?']);
                 tokens[i].push(',');
             }
         }
-        // 冠词后面跟逗号也是碎片："A, big trip"。
         if is_article(&base) {
             strip_tail(&mut tokens[i], &[',', ';', ':']);
         }
@@ -474,7 +462,6 @@ fn polish_tokens(tokens: &mut [String]) {
         }
         *token = fix_word_case(token);
         *token = if capitalize { upper_first_alpha(token) } else { lower_first_alpha(token) };
-        // 句首大写会把 I'M 变 I'm，句中又会把 I'm 变 i'm；最后再兜一次 I 的规则。
         *token = fix_word_case(token);
         capitalize = ends_sentence(token);
     }
@@ -504,7 +491,6 @@ fn build_doc(raw: &str, punct: Option<&Punct>) -> Result<Value, String> {
         let boundary = piece.starts_with('▁') || piece.starts_with(' ') || piece.starts_with('|');
         let text = piece.trim_start_matches(['▁', ' ', '|']).to_string();
         if text.is_empty() {
-            // 模型会单独吐出 " " 这类空白 token，它只表示下一个词要另起。
             if boundary {
                 pending_boundary = true;
             }
@@ -526,8 +512,6 @@ fn build_doc(raw: &str, punct: Option<&Punct>) -> Result<Value, String> {
     if words.is_empty() {
         return Err("这一集没有识别出可用文字".into());
     }
-    // ASR 输出基本是大写；转成正常大小写，句首再大写。
-    // 注意缩写里有撇号（IT'S / DON'T），只看字母是否全大写，别被标点骗过去。
     for w in &mut words {
         w.text = fix_word_case(&w.text);
     }
@@ -555,7 +539,6 @@ fn build_doc(raw: &str, punct: Option<&Punct>) -> Result<Value, String> {
         if let Some(p) = punct {
             let marked_text = normalize_punct_text(&p.add(&raw_text));
             let parts: Vec<String> = marked_text.split_whitespace().map(str::to_string).collect();
-            // 标点模型只插符号；词数对不上说明它改写了文本，宁可退回落稿也不要错位。
             if parts.len() == tokens.len() {
                 tokens = parts;
             }
@@ -563,7 +546,6 @@ fn build_doc(raw: &str, punct: Option<&Punct>) -> Result<Value, String> {
         for token in tokens.iter_mut() {
             *token = fix_word_case(token);
         }
-        // 先不修补，等所有粗块拼起来再统一修，才能看到跨块的下一词。
         for (k, token) in tokens.into_iter().enumerate() {
             marked.push((token, from + k));
         }
@@ -580,7 +562,6 @@ fn build_doc(raw: &str, punct: Option<&Punct>) -> Result<Value, String> {
         let count = j - seg_start;
         let sentence_end = ends_sentence(&tokens[j - 1]);
         let clause_end = tokens[j - 1].ends_with([',', ';', ':']);
-        // 跨粗块的强停顿：除非上一词是逗号（句子还没说完），否则在这里断开。
         let gap = if j < tokens.len() {
             words[marked[j].1].start - cur_word.end
         } else {
@@ -595,8 +576,6 @@ fn build_doc(raw: &str, punct: Option<&Punct>) -> Result<Value, String> {
         if !cut {
             continue;
         }
-        // 硬切后只剩一两个词会变成「Ledger.」这种孤零零的尾段；如果下一句马上结束，
-        // 就把它并进本段，宁可多零点几秒也不要留一个单词的碎段。
         if hard && !sentence_end && j < tokens.len() {
             let look = (j + 3).min(tokens.len());
             if tokens[j..look].iter().any(|t| ends_sentence(t)) {
@@ -612,9 +591,6 @@ fn build_doc(raw: &str, punct: Option<&Punct>) -> Result<Value, String> {
                 continue;
             }
             if let Some(last) = piece.last_mut() {
-                // 模型没给句末标点时：自然停顿补句号，硬切补省略号表示被截断。
-                // 但最后一个词本来就带逗号/分号时，逗号已经说明「句子还没说完」，
-                // 再补一个省略号会变成「nightmare,…」这种噪声（实测 606 段里 195 段）。
                 if sentence_end || j == tokens.len() || gap > 0.85 {
                     last.push('.');
                 } else if !last.trim_end_matches(['"', '\'']).ends_with([',', ';', ':']) {
@@ -658,8 +634,6 @@ fn build_doc(raw: &str, punct: Option<&Punct>) -> Result<Value, String> {
 }
 
 
-/// 单句精听：只解码 [start_s, end_s] 这段，用指定模型重跑一遍。
-/// 播放页在"听不清"的时候调用，返回带绝对时间的段落，便于直接贴在原句下面。
 pub fn transcribe_clip(
     audio_path: &str,
     start_s: f64,
@@ -680,8 +654,6 @@ pub fn transcribe_clip(
         .map(|n| n.get())
         .unwrap_or(4)
         .min(4) as i32;
-    // 每次精听都新建引擎：复用 stream 会把上一句的尾巴带进下一句（实测过，
-    // 第二次结果开头会多出上一段的话）。多花 2–3 秒加载，换来干净结果。
     let asr = Asr::new(model_dir, threads)?;
 
     let mut format = open_format(audio_path)?;
@@ -694,8 +666,6 @@ pub fn transcribe_clip(
     let start_frame = (start_s * rate as f64).round() as u64;
     let end_frame = (end_s * rate as f64).round() as u64;
 
-    // 先退 0.6 秒再解码：mp3/aac 在关键帧前需要预热，否则开头会吞字。
-    // 定位不准也没关系，下面按时间戳把多余部分切掉。
     let roof = (start_s - 0.6).max(0.0);
     let _ = format.seek(
         symphonia::core::formats::SeekMode::Accurate,

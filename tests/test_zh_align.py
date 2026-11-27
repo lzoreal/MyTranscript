@@ -13,8 +13,6 @@ class SegmentTests(unittest.TestCase):
         zh._NLP = None
 
     def test_segment_zh_uses_the_loaded_model_and_drops_spaces(self):
-        # 线上事故：pipeline_deps 调用 zh_align.segment_zh，但函数根本不存在，
-        # 每集翻译完就 AttributeError，121 集全失败。
         class Token:
             def __init__(self, text, space=False):
                 self.text, self.is_space = text, space

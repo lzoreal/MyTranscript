@@ -117,7 +117,6 @@ def reasons_for(token: str, count: int, glossary: set[str], proper: set[str], sa
     if token[0].islower() and not internal_cap:
         return reasons
     if not internal_cap and all(s.get("initial") for s in samples):
-        # 只出现在句首的 Capitalized 词多半只是句首大写，不是专名。
         return reasons
     if internal_cap:
         reasons.append("大小写异常（不像正常专名）")
@@ -267,7 +266,6 @@ def analyze(slug: str, catalog: dict, show: dict, limit: int, llm_top: int) -> s
             }
         )
 
-    # 同一集里两个只差一两个字母的专名，多半是同一个名字被听成了两种拼法。
     for i, a in enumerate(candidates):
         for b in candidates[i + 1 :]:
             if a["count"] > 6 or b["count"] > 6:

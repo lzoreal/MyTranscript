@@ -11,10 +11,8 @@ import { currentPlaylist, nextTarget, stepEpisode, syncBookmarkBtn, syncMini, to
 import { registerLayer } from './00-layers.js';
 import { motionCancel, motionEnter, motionLeave } from './11-motion.js';
 import { pause as transportPause, play as transportPlay, rate as transportRate, toggle as transportToggle } from './14-transport.js';
-/* layer: bridge —— MediaSession、托盘、迷你窗、IIFE 收尾
-   本片只做该层的事，跨层调用走 kernel / host() / setState。 */
-/* 桌面壳桥：系统媒体控件（MediaSession）、托盘菜单、独立迷你窗。
-   网页版没有 __TAURI__，整段不执行；播放状态仍然只有 audio 一份，这里只做转发。 */
+
+
 (function desktopBridge() {
   const T = tauriHost();
   if (!T || !T.event) return;
@@ -25,8 +23,8 @@ import { pause as transportPause, play as transportPlay, rate as transportRate, 
     paint(true);
   };
 
-  // 1) 系统媒体控件：Windows 媒体浮层、键盘媒体键、耳机键。
-  //    先走 WebView 的 MediaSession（零成本）；实测按键不响应再换 Rust 侧 SMTC。
+  
+  
   const ms = 'mediaSession' in navigator ? navigator.mediaSession : null;
   let msKey = '';
   if (ms) {
@@ -71,7 +69,7 @@ import { pause as transportPause, play as transportPlay, rate as transportRate, 
     } catch (e) {}
   }
 
-  // 2) 迷你窗：状态往那边推，按钮命令从那边收回。
+  
   let miniCueIdx = -1, miniCueEp = '';
   function pushMini() {
     if (!state.current) {
@@ -79,7 +77,7 @@ import { pause as transportPause, play as transportPlay, rate as transportRate, 
       try { T.event.emit('myt://mini-state', { empty: true }); } catch (e) {}
       return;
     }
-    // 句间停顿里保持上一句，换集则从头开始，别把上一集的字幕带过去。
+    
     if (miniCueEp !== state.current.id) { miniCueEp = state.current.id; miniCueIdx = -1; }
     let cap = '', capZh = '', capLive = false;
     if (LIVE.on) {
@@ -97,7 +95,7 @@ import { pause as transportPause, play as transportPlay, rate as transportRate, 
     const list = currentPlaylist();
     const index = list.findIndex((item) => item.id === state.current.id);
     const img = state.current.img || state.show?.artwork || '';
-    // 迷你窗跟着主窗主题走：把当前这套令牌原样推过去，那边只赋值。
+    
     let theme = null;
     try {
       const cs = getComputedStyle(document.documentElement);
@@ -141,7 +139,7 @@ import { pause as transportPause, play as transportPlay, rate as transportRate, 
     }
   });
 
-  // 3) 托盘菜单：播放控制统一交给前端执行，壳层不另存一份状态。
+  
   T.event.listen('myt://tray', (ev) => {
     const cmd = String(ev.payload || '');
     if (cmd === 'play') { transportToggle(); }
@@ -149,7 +147,7 @@ import { pause as transportPause, play as transportPlay, rate as transportRate, 
     else if (cmd === 'next') stepEpisode(1);
     else if (cmd === 'mini') { if (T.core && T.core.invoke) T.core.invoke('open_mini'); }
   });
-  // 键盘媒体键（桌面壳注册全局热键后转发）
+  
   T.event.listen('myt://media', (ev) => {
     const cmd = String(ev.payload || '');
     if (cmd === 'playpause') { transportToggle(); }
@@ -193,13 +191,13 @@ function applyAppearance(value, toast) {
   app.appearance = value;
   try { localStorage.setItem('myt-appearance', value); } catch (e) {}
   document.body.classList.toggle('car-mode', value === 'car');
-  // 驾驶界面把正文整块藏掉，散落的浮层没有意义；和阅读沉浸叠加会得到一块空屏。
+  
   if (value === 'car') { closeOverlays(false); if (state.immersive) setImmersive(false); }
-  // 离开驾驶界面后，正文高亮在隐藏期间没更新过，按「重新定位一遍」的方式复活。
+  
   if (wasCar && value !== 'car') {
     setState('activeCue', -1); setState('wordIdx', -1);
-    // 只把 lastIdx 置脏不够：活着的句子挂着 .active、词还停在隐藏前的颜色，
-    // 而 paint 在 activeCue=-1 时不会去清理上一句，于是新旧两句会同时亮着。
+    
+    
     state.nodes.forEach(n => {
       n.el.classList.remove('active');
       n.words.forEach(w => { w.classList.remove('active', 'past'); w.classList.add('pending'); });
@@ -224,7 +222,7 @@ function setContinueMode(value) {
   if (!LISTEN_CONTINUE[value] || app.cont === value) return;
   app.cont = value;
   try { localStorage.setItem('myt-continue', value); } catch (e) {}
-  // 「自动连续播放」开关只是这一项的快捷开关，状态必须跟着走，别留两个真值来源。
+  
   prefs.autoNext = value !== 'single';
   savePrefs();
   syncAutoNextSwitch();
@@ -235,7 +233,7 @@ function syncAutoNextSwitch() {
   const auto = $('setAutoNext');
   if (auto) auto.setAttribute('aria-checked', String(app.cont !== 'single'));
 }
-/* 队列接缝：下一集怎么选可以被插件替换（比如换随机/按标签排序策略）。 */
+
 defineCoreProvider('queue', { next: radioOnly => defaultPlayNextAuto(radioOnly) });
 function playNextAuto(radioOnly) { return coreProvider('queue').next(radioOnly); }
 async function defaultPlayNextAuto(radioOnly) {
@@ -259,7 +257,7 @@ async function defaultPlayNextAuto(radioOnly) {
   showToast(radioOnly ? '这档节目没有下一集了。' : '队列和节目都没有下一集了。');
 }
 
-/* ---------- add feed ---------- */
+
 function openModal(html) {
   const modal = $('modal'), card = $('modalCard');
   card.innerHTML = html;
@@ -273,15 +271,15 @@ function openModal(html) {
     modal.setAttribute('aria-label', '对话框');
   }
   if (!modal.open) modal.showModal();
-  // 打开后焦点落在对话框本身（带 aria-labelledby），而不是右上角那个 28×28 的关闭按钮；
-  // 否则一进来最重的视觉元素就是 ✕ 的焦点环。
+  
+  
   try { card.setAttribute('tabindex', '-1'); card.focus({ preventScroll: true }); } catch (e) {}
   motionCancel(modal);
 }
 function closeModal() {
   const modal = $('modal');
   if (!modal || !modal.open) return Promise.resolve();
-  /* 原生 dialog 关闭会立刻离开顶层，先播完淡出再 close；重开时 token 失效，不再关闭。 */
+  
   const token = (modal.__motionToken = (modal.__motionToken || 0) + 1);
   modal.classList.add('anim-leaving');
   return new Promise(resolve => {
@@ -459,7 +457,7 @@ async function lazyLoadExternal() {
   if (pending.length) renderAfterStateChange();
 }
 
-/* ---------- 订阅自动化：定时刷新 / 新集收件箱 / 自动下载 / 自动清理 ---------- */
+
 const autoDelay = ms => new Promise(resolve => setTimeout(resolve, ms));
 function desktopNotify(title, body) {
   try {
@@ -599,9 +597,9 @@ async function autoCleanup() {
   }
 }
 
-/* ---------- shell bindings ---------- */
+
 function savePrefs() { writeJSON(PREFS_KEY, prefs); }
-/* 播放接缝：插件可以覆盖 play()（比如换播放器内核），不覆盖时就是原行为。 */
+
 defineCoreProvider('playback', { play: (key, epId, time) => defaultPlayEpisode(key, epId, time) });
 function playEpisode(key, epId, time) {
   const target = playTarget(key, epId);
@@ -616,8 +614,8 @@ function defaultPlayEpisode(key, epId, time) {
   if (!key || !epId) { app.autoplay = false; notifyPlayTargetFailure({ reason: 'no-id' }); return false; }
   app.autoplay = true;
   if (Number(time) > 0) { app.pendingSeek = Number(time); app.pendingSeekEp = epId; }
-  // 没有字幕插件时保持最原生的列表/单集页：点播放只在原地开始音频，
-  // 由迷你播放器接管控制，不强制跳进全屏播放页。
+  
+  
   if (!subtitlePluginOn()) {
     const show = showByKey(key);
     if (!show) { app.autoplay = false; notifyPlayTargetFailure(playTarget(key, epId)); return false; }
@@ -646,8 +644,7 @@ function defaultPlayEpisode(key, epId, time) {
   return true;
 }
 function closeThemePop() { const pop = $('themePop'); if (pop) motionLeave(pop); }
-/* 这些动作都要求 key+ep 真实存在。统一在事件入口校验一次，
-   否则历史/队列/收藏里的孤儿记录会静默失败，用户只看到“点了没反应”。 */
+
 const PLAY_TARGET_ACTIONS = new Set([
   'playEpisode', 'resume', 'queueEpisode', 'listEpisode', 'openEpisode',
   'aiEpisode', 'copyLink', 'offlineEpisode', 'localAsr',
@@ -889,7 +886,7 @@ function bindShell() {
       if (show && ep) {
         const key = offlineKeyFor(show, ep);
         const rec = app.offline.get(key);
-        // 已完整下载再点才是删除；只有音频时点击是补下文字稿。
+        
         if (rec && (rec.hasTranscript || !isJsonTranscript(ep.transcript))) removeOffline(key);
         else downloadEpisode(show, ep);
       } else showToast('找不到这一集。', 'warn');
@@ -1111,7 +1108,7 @@ function bindShell() {
   renderSidebarSettings();
   $('setSpeed').onchange = event => { applyRate(event.target.value); };
   $('setAutoNext').onclick = () => {
-  // 开关 = 「续播」是否为「播完即停」：关 → 播完即停，开 → 连续播放（电台档保持原样不动作）
+  
   setContinueMode(app.cont === 'single' ? 'continuous' : 'single');
 };
   $('setRemember').onclick = () => { prefs.remember = prefs.remember === false; savePrefs(); $('setRemember').setAttribute('aria-checked', String(prefs.remember !== false)); };
@@ -1124,9 +1121,9 @@ function bindShell() {
   $('setLiveMse').onclick = () => {
     prefs.liveMse = !prefs.liveMse;
     savePrefs();
-    writeJSON('myt-liveMseOn', true);   // 用户自己选过，就不再被默认值迁移覆盖
+    writeJSON('myt-liveMseOn', true);   
     $('setLiveMse').setAttribute('aria-checked', String(!!prefs.liveMse));
-    if (LIVE.on && !prefs.liveMse) liveMseStop();   // 中途关掉就把播放还给原生元素
+    if (LIVE.on && !prefs.liveMse) liveMseStop();   
     showToast(prefs.liveMse
       ? '单流播放已打开：下次开启实时识别时，同一份音频同时用于播放与识别。'
       : '单流播放已关闭，播放退回浏览器原生方式。', 5000);
@@ -1428,7 +1425,7 @@ function bindShell() {
     renderNotes(); showToast('笔记已保存。');
   };
 
-  /* base / a 骨架的左上角写的是「主页」，就必须回首页；b / c 写「返回/回到列表」才回上一页。 */
+  
   $('readerBack').onclick = () => {
     const back = $('readerBack');
     const saysHome = /主页/.test(back ? back.textContent : '');
@@ -1445,8 +1442,7 @@ function bindShell() {
     try { host.core.invoke('open_mini'); } catch (e) { showToast('悬浮窗打开失败：' + (e && e.message ? e.message : e), 5000); }
   };
   if (!(tauriHost() && tauriHost().core)) $('floatBtn').hidden = true;
-  /* 本集章节读的是字幕页里正在播的这一集，首页上点它只会弹一个空面板；
-     和详情/单集列表/排版一样，先切到这一集的播放页。 */
+  
   $('chapterBtn').onclick = e => {
     e.stopPropagation();
     if (!ensurePlayerPage()) return;
@@ -1462,7 +1458,7 @@ function bindShell() {
   $('miniCover').onclick = () => navigate('player', [state.show?.slug || '', state.current?.id || '']);
   $('miniExpand').onclick = () => toggleMiniCaption();
 
-  // 面板/浮层的「点空白关掉」
+  
   document.addEventListener('click', e => {
     const sheet = $('chapterSheet');
     if (sheet && sheet.classList.contains('on') && !e.target.closest('#chapterSheet,#chapterBtn')) toggleChapterSheet(false);
@@ -1470,7 +1466,7 @@ function bindShell() {
     if (wp && wp.classList.contains('on') && !e.target.closest('#wordPanel,.word')) closeWordPanel();
   }, true);
 
-  // 离线下载进度（壳里由 offline_save 推 myt://offline）
+  
   if (tauriHost() && tauriHost().event) {
     tauriHost().event.listen('myt://offline', e => {
       const p = (e && e.payload) || {};
@@ -1494,7 +1490,7 @@ function bindShell() {
         if (app.route.page === 'downloads') renderDownloads();
       }
     }).catch(() => {});
-    // 识别模型的下载/导入/删除进度（壳里推 myt://asr-model）
+    
     tauriHost().event.listen('myt://asr-model', e => {
       const p = (e && e.payload) || {};
       const statusEl = $('asrModelStatus');
@@ -1599,15 +1595,7 @@ function bindShell() {
   syncThemeSwatches();
 }
 
-/* ============================================================
-   扩展模块（2026-11 功能批次）
-   1) 磁盘缓存：整集分析优先读预生成结果（data 分支 <stem>.ai.json）
-   2) 点词即查：本集例句 / AI 查词 / 入生词本 / 朗读
-   3) 听力练习：多空填空 / 盲听听写 / 慢速朗读
-   4) 前情卡：按整集摘要生成人物、线索、呼应
-   5) 学习计划：今日计划 + Anki 导出
-   6) 跨集主题时间线：按关键字串起已缓存单集的主题
-   ============================================================ */
+
 function initXai() {
   'use strict';
 
@@ -1628,7 +1616,7 @@ function initXai() {
     return !!(c && c.data && typeof c.data === 'object');
   }
 
-  /* ---------- 1. 磁盘缓存 ---------- */
+  
   function aiUrls() {
     var out = [];
     var t = String((state.current && state.current.transcript && state.current.transcript.url) || '');
@@ -1729,8 +1717,8 @@ function initXai() {
       row.innerHTML = '<span class="study-badge" id="xaiCacheBadge"></span>';
       body.insertBefore(row, body.firstChild);
       xaiRefreshBadge();
-      // 没生成过整集摘要时 studyEpisodeHTML 不会被调用，前情/时间线就会消失。
-      // 这里补挂一次，保证首次使用也能看到这两块。
+      
+      
       if (!document.getElementById('xaiRecapBox')) {
         var extra = document.createElement('div');
         extra.id = 'xaiExtraWrap';
@@ -1745,7 +1733,7 @@ function initXai() {
     bindEpisodeExtras();
   });
 
-  /* ---------- 2. 点词即查 ---------- */
+  
   var wordAiStore = store('myt-word-ai');
 
   function wordCues(word, limit) {
@@ -1866,7 +1854,7 @@ function initXai() {
     });
   }
 
-  /* ---------- 3. 听力练习 ---------- */
+  
   var STOP = ('a an the and or but if of to in on at for with from by is am are was were be been being it its this that ' +
     'these those i you he she we they me him her us them my your his our their not no do did does have has had so as ' +
     'just like well yeah okay oh').split(' ');
@@ -2029,7 +2017,7 @@ function initXai() {
     }
   });
 
-  /* ---------- 4. 前情卡 ---------- */
+  
   var recapStore = store('myt-ai-recap');
   var recapBusy = false;
 
@@ -2112,7 +2100,7 @@ function initXai() {
     bindEpisodeExtras();
   }
 
-  /* ---------- 5. 跨集主题时间线 ---------- */
+  
   var tlResult = [];
 
   function showEpisodes() {
@@ -2175,7 +2163,7 @@ function initXai() {
     });
   }
 
-  /* ---------- 6. 整集页扩展区块 ---------- */
+  
   registerStudyUiHook('episodeHtml', function (base, data) {
     if (!data) return base;
     return base +
@@ -2215,7 +2203,7 @@ function initXai() {
     if (tlResult.length) bindTimeline(tlResult);
   }
 
-  /* ---------- 7. 学习计划与 Anki ---------- */
+  
   function planStats() {
     var st = studyStats();
     var newWords = studyVocab.filter(function (v) { return v.status !== 'known' && v.status !== 'ignored' && !Number(v.reps); });
@@ -2302,7 +2290,7 @@ function initXai() {
     });
   }
 
-  /* ---------- 对外挂接 ---------- */
+  
   window.__xai = {
     version: XAI_VERSION, prompt: XAI_PROMPT,
     aiUrls: aiUrls, loadDisk: loadDisk, hasCache: hasCache,
@@ -2310,7 +2298,7 @@ function initXai() {
     openDrill: openDrill, timelineSearch: timelineSearch, planStats: planStats
   };
 }
-/* 左右两栏底边对齐浮动 dock 顶边：dock 高度随内容变化，用实测值而不是固定值 */
+
 function syncRailBottom() {
   var root = document.documentElement, dock = document.querySelector('.dock');
   if (!dock) return;

@@ -1,5 +1,4 @@
-/* 学英语的界面实现（阶段二）：面板、复习、词卡、整集总结、AI 设置。
-   通过 createStudyUi(api, host) 注入宿主原语，stop/软重载由宿主注销。 */
+
 function createStudyUi(api, host) {
   const $ = id => document.getElementById(id);
   const studyEngine = () => api.study.engine();
@@ -38,7 +37,7 @@ function createStudyUi(api, host) {
     studyVocabContext = null;
     studyVocabContextMode = null;
   }
-/* ================== AI 学英语 ================== */
+
 const STUDY_KEY = 'myt-study', STUDY_CACHE_KEY = 'myt-study-cache', STUDY_VOCAB_KEY = 'myt-study-vocab', STUDY_STATUS_KEY = 'myt-study-status';
 const STUDY_SUMMARY_CHUNKS = 3;
 const STUDY_DEFAULTS = { provider: 'openai', endpoint: 'https://api.openai.com/v1', key: '', model: 'gpt-4o-mini', target: 'zh-CN' };
@@ -310,8 +309,7 @@ function studyExportCsv() {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   host.ui.toast('已导出生词本 CSV。', 2400);
 }
-/* 阶段三：AI 请求、provider 解析和播放循环都归插件 runtime.js；
-   宿主只保留同签名包装，供渲染与桌面补丁调用。 */
+
 function studyLangName() { const r = studyRuntime(); return r ? r.langName() : 'Simplified Chinese'; }
 function studyHash(text) { const r = studyRuntime(); return r ? r.hash(text) : String(text || '').length.toString(36); }
 function studyProviderMeta() {
@@ -494,7 +492,7 @@ function studyHideTermTip() {
   const tip = $('studyTermTip');
   if (tip) {
     tip.classList.remove('on');
-    /* 带 anim-pop 的宿主由 opacity/visibility 退场，立即 hidden 会掐掉中间态。 */
+    
     if (!tip.classList.contains('anim-pop')) tip.hidden = true;
   }
   document.querySelectorAll('.study-term.on,.word.vocab-mark.on').forEach(el => el.classList.remove('on'));
@@ -743,7 +741,7 @@ function openStudySheet(view) {
   sheet.classList.add('on');
   $('studyBtn')?.classList.add('on');
   setStudyView(view || studyView || 'card');
-  // 打开后把焦点放进当前页签，键盘用户（含 S 快捷键）可以直接用 → 切页签。
+  
   const onTab = sheet.querySelector('[data-study-view][aria-checked="true"]');
   if (onTab && typeof onTab.focus === 'function') onTab.focus({ preventScroll: true });
 }
@@ -754,7 +752,7 @@ function closeStudySheet() {
   const sheet = $('studySheet');
   if (!sheet) return;
   sheet.classList.remove('on');
-  /* 带 anim-sheet 的宿主用 opacity/translate 退场，立即 hidden 会掐掉中间态。 */
+  
   if (!sheet.classList.contains('anim-sheet')) sheet.hidden = true;
   $('studyBtn')?.classList.remove('on');
 }
@@ -1151,7 +1149,7 @@ async function studyAnalyzeEpisode() {
   const merged = { summary: [], topics: [], ads: [], keyPoints: [], vocabulary: [], phrases: [], hardSentences: [], questions: [], chunks: totalChunks };
   let resume = 0;
   if (studyCache[epKey] && studyCache[epKey].data && studyCache[epKey].data.version === 4) {
-    // 已完整的结果：用户点「重新总结」就是从零开始。
+    
     delete studyCache[partialKey];
   } else {
     const saved = studyCache[partialKey];
@@ -1307,7 +1305,7 @@ function studyEpisodeText(data) {
   }
   return lines.join('\n').trim();
 }
-/* ---- 单集问答：只喂文字稿，引用用行号回查 ASR 时间 ---- */
+
 const STUDY_ASK_KEY = 'myt-study-ask';
 const STUDY_ASK_MAX_MESSAGES = 16;
 let studyAskStore = (() => {
@@ -1338,7 +1336,7 @@ function saveStudyAsk() {
     localStorage.setItem(STUDY_ASK_KEY, JSON.stringify(studyAskStore));
   } catch (e) {}
 }
-/* 整集太长时按关键词挑最相关的段落，避免把几万字全塞进请求 */
+
 function studyAskContext(question) {
   const cues = host.player.state.cues || [];
   const lineOf = (cue, index) => '#' + index + ' [' + studyCueStamp(cue) + '] ' + String(cue.text || '');
@@ -1391,7 +1389,7 @@ function studyAskTimeCue(text) {
   });
   return bestDiff <= 3 ? best : -1;
 }
-/* 只接受真实存在的行号；模型编的、越界的、重复的全部丢掉 */
+
 function studyAskCites(raw) {
   const cues = host.player.state.cues || [];
   const out = [];
@@ -1530,7 +1528,7 @@ async function studyAsk(question) {
     if (studyView === 'ask') studyRenderAsk();
   }
 }
-/* ---- 自动章节：模型只给行号，时间由 ASR cue 决定 ---- */
+
 function studyChapterEntry() {
   const epId = host.player.state.current ? host.player.state.current.id : '';
   const entry = epId ? studyCache['ch:' + epId] : null;
@@ -1611,7 +1609,7 @@ async function studyAnalyzeChapters() {
     host.ui.toast('章节生成失败：' + String(err && err.message ? err.message : err), 7000);
   }
 }
-/* ---- 金句卡片：挑句子用行号，卡片在本地画，不依赖模型出图 ---- */
+
 function studyQuoteEntry() {
   const epId = host.player.state.current ? host.player.state.current.id : '';
   const entry = epId ? studyCache['q:' + epId] : null;
@@ -2009,7 +2007,7 @@ function bindTranslateUI() {
   if (on) uiListen(on, 'click', () => {
     host.translate.TR.on = !host.translate.TR.on;
     host.translate.save();
-    // 开自动翻译时如果正文只显示英文，顺手切到双语，否则译完也看不见。
+    
     if (host.translate.TR.on && host.translate.reader.lang === 'en') {
       host.translate.reader.lang = 'both';
       host.translate.applyReader();
@@ -2063,7 +2061,7 @@ function bindStudyUI() {
   document.querySelectorAll('[data-study-view]').forEach(btn => {
     uiListen(btn, 'click', () => setStudyView(btn.dataset.studyView));
   });
-  // 页签按 ARIA tabs 的惯例支持左右方向键与 Home/End，省得一个个 Tab 过去。
+  
   const studyTabBar = $('studySheet')?.querySelector('.study-tabs');
   if (studyTabBar) {
     uiListen(studyTabBar, 'keydown', ev => {

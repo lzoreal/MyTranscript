@@ -1,0 +1,325 @@
+#!/usr/bin/env node
+
+
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(HERE, '..');
+const SHOT_DIR = join(ROOT, '.tmp-ui-audit', 'ui-check');
+const LAYOUT = join(SHOT_DIR, 'layout.json');
+const CURRENT = join(SHOT_DIR, 'current.png');
+const EXE = process.env.MYT_EXE || 'C:\\Users\\游梦\\AppData\\Local\\MyTranscript\\app\\mytranscript-desktop.exe';
+
+const argv = process.argv.slice(2);
+const opt = {
+  launch: argv.includes('--launch'),
+  diff: argv.includes('--diff'),
+  updateBaseline: argv.includes('--update-baseline'),
+  port: Number((argv.find(a => a.startsWith('--port=')) || '').split('=')[1]) || 9333,
+};
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const results = [];
+const check = (name, ok, detail = '') => {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? '[ok]  ' : '[FAIL]'} ${name}${detail ? '  — ' + detail : ''}`);
+};
+const info = msg => console.log('[info] ' + msg);
+
+
+function killApp() {
+  spawnSync('taskkill', ['/F', '/IM', 'mytranscript-desktop.exe'], { stdio: 'ignore' });
+}
+function startApp(withDebug) {
+  const env = { ...process.env };
+  if (withDebug) env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--remote-debugging-port=${opt.port}`;
+  else delete env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
+  const child = spawn(EXE, [], { env, detached: true, stdio: 'ignore' });
+  child.unref();
+}
+async function waitForPort(timeoutMs = 25000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    try {
+      const list = await (await fetch(`http://127.0.0.1:${opt.port}/json/list`)).json();
+      
+      
+      const page = list.find(t => t.type === 'page' && /tauri\.localhost\/player\.html/.test(t.url));
+      if (page) return page;
+    } catch (e) {  }
+    await sleep(400);
+  }
+  return null;
+}
+
+
+async function connectPage() {
+  for (let i = 0; i < 4; i++) {
+    const page = await waitForPort(i === 0 ? 25000 : 5000);
+    if (!page) throw new Error('等不到 tauri 页面 target');
+    const cdp = new Cdp(page.webSocketDebuggerUrl);
+    await cdp.open();
+    let origin = '';
+    try { origin = await cdp.eval('location.origin'); } catch (e) { origin = ''; }
+    if (origin && origin.startsWith('http://tauri.localhost')) return cdp;
+    cdp.close();
+    info(`target 不对（origin=${origin || '未知'}），1.2 秒后重选`);
+    await sleep(1200);
+  }
+  throw new Error('找不到能读 localStorage 的 tauri 页面');
+}
+
+
+class Cdp {
+  constructor(url) {
+    this.ws = new WebSocket(url);
+    this.id = 0;
+    this.pending = new Map();
+    this.exceptions = [];
+    this.consoleErrors = [];
+    this.longTasks = [];
+  }
+  async open() {
+    await new Promise((res, rej) => {
+      this.ws.addEventListener('open', res, { once: true });
+      this.ws.addEventListener('error', () => rej(new Error('ws 连接失败')), { once: true });
+    });
+    this.ws.addEventListener('message', ev => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && this.pending.has(msg.id)) {
+        this.pending.get(msg.id)(msg);
+        this.pending.delete(msg.id);
+        return;
+      }
+      if (msg.method === 'Runtime.exceptionThrown') {
+        const d = msg.params?.exceptionDetails || {};
+        this.exceptions.push((d.exception?.description || d.text || 'exception').split('\n')[0].slice(0, 240));
+      }
+      if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+        this.consoleErrors.push((msg.params.args || []).map(a => a.value ?? a.description ?? a.type).join(' ').slice(0, 240));
+      }
+    });
+  }
+  send(method, params = {}) {
+    const id = ++this.id;
+    this.ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((res, rej) => {
+      this.pending.set(id, m => (m.error ? rej(new Error(method + ' → ' + JSON.stringify(m.error))) : res(m.result)));
+      setTimeout(() => rej(new Error('timeout: ' + method)), 20000);
+    });
+  }
+  async eval(expr) {
+    const r = await this.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+    if (r.exceptionDetails) throw new Error('页面内报错：' + (r.exceptionDetails.text || '') + ' ' + (r.exceptionDetails.exception?.description || ''));
+    return r.result?.value;
+  }
+  close() { try { this.ws.close(); } catch (e) {} }
+}
+
+
+async function main() {
+  mkdirSync(SHOT_DIR, { recursive: true });
+  if (opt.launch) {
+    info('先关掉在跑的实例，带调试端口重启');
+    killApp();
+    await sleep(1200);
+    startApp(true);
+  }
+  const cdp = await connectPage();
+  await cdp.send('Runtime.enable');
+  await cdp.send('Page.enable');
+
+  info('reload 一次，把加载期异常也收进这次检查');
+  await cdp.send('Page.reload', { ignoreCache: false });
+  await sleep(2600);
+  
+  await cdp.eval(`new Promise(res => {
+    const t0 = performance.now();
+    const tick = () => {
+      const c = document.querySelector('#cover');
+      if ((c && c.complete && c.naturalWidth > 0) || performance.now() - t0 > 6000) return res(true);
+      requestAnimationFrame(tick);
+    };
+    tick();
+  })`);
+
+  
+  await cdp.eval(`(() => {
+    window.__uiLong = [];
+    if (!window.__uiLongOn) {
+      window.__uiLongOn = true;
+      try {
+        new PerformanceObserver(l => l.getEntries().forEach(e => window.__uiLong.push(Math.round(e.duration)))).observe({ entryTypes: ['longtask'] });
+      } catch (e) {}
+    }
+    return true;
+  })()`);
+
+  
+  check('加载期无未捕获异常', cdp.exceptions.length === 0, cdp.exceptions.slice(0, 3).join(' | '));
+  check('加载期无 console.error', cdp.consoleErrors.length === 0, cdp.consoleErrors.slice(0, 3).join(' | '));
+
+  const base = await cdp.eval(`(() => {
+    const cl = document.body.className;
+    const cfg = JSON.parse(localStorage.getItem('myt-theme-custom') || 'null');
+    const presets = (cfg && cfg.presets) || [];
+    const packs = window.MYT_THEME_DEFAULTS || [];
+    const theme = document.documentElement.dataset.theme || '';
+    const card = presets.find(p => p.id === theme);
+    const pack = packs.find(p => 'ct-pack-' + p.slug === theme);
+    const ct = document.getElementById('ctStyle');
+    return {
+      ready: document.readyState, bodyClass: cl, theme,
+      presetCount: presets.length,
+      allBuiltin: presets.every(p => p.builtin),
+      cardLen: card ? card.css.length : -1,
+      cardRev: card ? card.rev : '',
+      packLen: pack ? pack.css.length : -1,
+      packRev: pack ? pack.rev : '',
+      ctLen: (ct && ct.textContent || '').length,
+      hasFolia: presets.some(p => p.id === 'ct-pack-folia-poster'),
+      viewport: [innerWidth, innerHeight],
+    };
+  })()`);
+
+  check('document readyState=complete', base.ready === 'complete', base.ready);
+  check('body 挂上主题类', base.bodyClass.includes('custom-theme-on') && base.bodyClass.includes('on-home'),
+    base.bodyClass || '(空)');
+  check('随包卡 6 张且均为 builtin', base.hasFolia && base.presetCount >= 6 && base.allBuiltin,
+    `count=${base.presetCount} allBuiltin=${base.allBuiltin}`);
+  check('当前卡 CSS 与清单同版本', base.cardLen === base.packLen && base.cardRev === base.packRev && base.cardLen > 0,
+    `card ${base.cardLen}/${base.cardRev} vs pack ${base.packLen}/${base.packRev}`);
+  check('#ctStyle 注入的就是当前卡', base.ctLen === base.cardLen, `ctStyle=${base.ctLen} card=${base.cardLen}`);
+
+  
+  if (base.theme !== 'ct-pack-folia-poster') {
+    info(`当前主题 ${base.theme}，跳过 folia 的底栏几何断言`);
+  } else {
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 6, y: 6, buttons: 0 });
+    await sleep(520);
+    const collapsed = await cdp.eval(`(() => {
+      const d = document.querySelector('.dock'); if (!d) return null;
+      const cs = getComputedStyle(d); const r = d.getBoundingClientRect();
+      const cv = d.querySelector('.cover'); const pb = d.querySelector('.playbtn'); const row = d.querySelector('.dockrow');
+      const box = el => el ? Math.round(el.getBoundingClientRect().width) : -1;
+      return { w: Math.round(r.width), h: Math.round(r.height), clip: cs.clipPath, dur: cs.transitionDuration,
+        cover: box(cv), play: box(pb), row: box(row), coverRatio: cv ? Math.round(cv.getBoundingClientRect().width / cv.getBoundingClientRect().height * 100) : -1,
+        hasCoverData: cv ? (cv.naturalWidth || 0) : -1 };
+    })()`);
+    if (!collapsed) {
+      check('找到悬浮底栏', false, '.dock 不存在');
+    } else {
+      const wantW = Math.min(700, base.viewport[0] - 140);
+      check('收起态外壳恒宽', collapsed.w === wantW, `w=${collapsed.w} 期望 ${wantW}`);
+      check('收起态裁成 300 胶囊', collapsed.clip.includes('round 25px'), collapsed.clip);
+      check('收起态高度是药丸', collapsed.h >= 44 && collapsed.h <= 56, `h=${collapsed.h}`);
+      check('封面与播放键同直径', collapsed.cover === 36 && collapsed.play === 36, `cover=${collapsed.cover} play=${collapsed.play}`);
+      check('封面是圆形', collapsed.coverRatio === 100, `w/h=${collapsed.coverRatio}%`);
+      check('封面图已解码', collapsed.hasCoverData > 0, `naturalWidth=${collapsed.hasCoverData}`);
+      check('收起态过渡 240ms', collapsed.dur.startsWith('0.24'), collapsed.dur);
+
+      
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: Math.round(base.viewport[0] / 2), y: Math.round(base.viewport[1] - 40), buttons: 0,
+      });
+      await sleep(430);
+      const opened = await cdp.eval(`(() => {
+        const d = document.querySelector('.dock'); const cs = getComputedStyle(d);
+        return { clip: cs.clipPath, dur: cs.transitionDuration };
+      })()`);
+      check('展开态可见区铺满', /inset\(0px round 26px\)/.test(opened.clip), opened.clip);
+      check('展开态过渡 340ms', opened.dur.startsWith('0.34'), opened.dur);
+
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 6, y: 6, buttons: 0 });
+      await sleep(520);
+
+      const longs = await cdp.eval('(window.__uiLong || []).slice()');
+      check('展/收过程无 long task (>50ms)', longs.length === 0, floats(longs));
+    }
+  }
+
+  
+  const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(CURRENT, Buffer.from(shot.data, 'base64'));
+  info('截图已存 ' + CURRENT);
+
+  
+  const layout = await collectLayout(cdp);
+  if (opt.updateBaseline) {
+    writeFileSync(LAYOUT, JSON.stringify(layout, null, 2));
+    info('已写入布局基线 ' + LAYOUT);
+  } else if (opt.diff) {
+    if (!existsSync(LAYOUT)) {
+      info('没有布局基线，先跑一次 --update-baseline');
+    } else {
+      const baseLayout = JSON.parse(readFileSync(LAYOUT, 'utf8'));
+      const deltas = [];
+      diffValues(baseLayout, layout, '', deltas);
+      check('布局指纹与基线一致', deltas.length === 0,
+        deltas.slice(0, 8).map(d => `${d.path}: ${d.from} → ${d.to}`).join(' | '));
+    }
+  }
+
+  cdp.close();
+  const failed = results.filter(r => !r.ok);
+  info(`汇总：${results.length - failed.length} 通过 / ${failed.length} 失败`);
+  return failed.length ? 1 : 0;
+}
+
+
+async function collectLayout(cdp) {
+  return cdp.eval(`(() => {
+    const px = v => Math.round(v * 100) / 100;
+    const box = el => { if (!el) return null; const r = el.getBoundingClientRect();
+      return { w: px(r.width), h: px(r.height) }; };
+    const d = document.querySelector('.dock');
+    if (!d) return { theme: document.documentElement.dataset.theme || '', dock: null };
+    const cs = getComputedStyle(d);
+    const cv = d.querySelector('.cover'), pb = d.querySelector('.playbtn'), row = d.querySelector('.dockrow');
+    const root = getComputedStyle(document.documentElement);
+    return {
+      theme: document.documentElement.dataset.theme || '',
+      dock: { ...box(d), clip: cs.clipPath, radius: cs.borderRadius,
+        pad: [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].join(' '),
+        dur: cs.transitionDuration },
+      cover: cv ? { ...box(cv), radius: getComputedStyle(cv).borderRadius } : null,
+      play: pb ? { ...box(pb), radius: getComputedStyle(pb).borderRadius } : null,
+      row: row ? box(row) : null,
+      accent: root.getPropertyValue('--accent').trim(),
+      bg: root.getPropertyValue('--bg').trim(),
+    };
+  })()`);
+}
+
+function diffValues(a, b, path, out) {
+  if (a === b) return;
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+    for (const k of keys) diffValues(a[k], b[k], path ? path + '.' + k : k, out);
+    return;
+  }
+  if (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 0.5) return;
+  out.push({ path, from: JSON.stringify(a), to: JSON.stringify(b) });
+}
+
+function floats(v) { return Array.isArray(v) ? '[' + v.join(', ') + ']' : String(v); }
+
+main()
+  .then(code => {
+    if (opt.launch) {
+      info('还原：关掉调试实例，按平常方式重启');
+      killApp();
+      setTimeout(() => { startApp(false); process.exit(code); }, 900);
+      return;
+    }
+    process.exit(code);
+  })
+  .catch(err => {
+    console.error('[FAIL] 检查流程中断：' + (err && err.message ? err.message : err));
+    if (opt.launch) { killApp(); setTimeout(() => startApp(false), 900); }
+    process.exit(1);
+  });

@@ -1,8 +1,3 @@
-//! sherpa-onnx 流式识别器的薄封装。
-//!
-//! 这里不引 bindgen（本机没有 libclang），而是按 k2-fsa/sherpa-onnx 的 c-api.h
-//! 手写 FFI：结构体字段顺序与头文件一致，函数签名也一一对应。
-//! 模型是 streaming zipformer（en-20M），结果里带逐 token 的时间戳。
 
 use std::ffi::{c_char, c_int, CStr, CString};
 
@@ -126,8 +121,6 @@ extern "C" {
     fn SherpaOnnxOnlineStreamReset(r: *const Recognizer, s: *const Stream);
 }
 
-/// 模型目录里的 `model.json` 决定用哪套文件、哪种结构。
-/// 老版本只有固定的 epoch 文件名，没有 model.json，按 transducer 兜底。
 pub struct ModelSpec {
     pub kind: String,
     pub encoder: String,
@@ -177,7 +170,6 @@ pub struct Asr {
     st: *const Stream,
 }
 
-// sherpa 的 recognizer/stream 内部自带锁，这里只是把裸指针交给别的线程用。
 unsafe impl Send for Asr {}
 
 impl Asr {
@@ -207,8 +199,6 @@ impl Asr {
         cfg.model_config.tokens = path("tokens.txt");
         cfg.model_config.num_threads = threads.max(1);
         cfg.model_config.provider = CString::new("cpu").unwrap().into_raw();
-        // 端点检测关掉：播客里几乎一直在说话，端点在连续语音里会连续为真，
-        // 断句交给页面按「一行最长 12 秒 / 40 词」自己切。
         cfg.enable_endpoint = 0;
         cfg.decoding_method = CString::new("greedy_search").unwrap().into_raw();
         cfg.rule1_min_trailing_silence = 2.4;
@@ -228,7 +218,6 @@ impl Asr {
         }
     }
 
-    /// 喂一段 16 kHz 单声道浮点采样（[-1,1]）。
     pub fn feed(&self, samples: &[f32], sample_rate: i32) {
         if samples.is_empty() {
             return;
@@ -243,7 +232,6 @@ impl Asr {
         }
     }
 
-    /// 把攒够的特征帧解完，返回当前结果 JSON（`{text,tokens,timestamps}`）。
     pub fn result(&self) -> Result<String, String> {
         unsafe {
             let mut loops = 0;
@@ -265,14 +253,10 @@ impl Asr {
         unsafe { SherpaOnnxOnlineStreamReset(self.rec, self.st) }
     }
 
-    /// 还有没有攒着没解的特征帧。
     pub fn ready(&self) -> bool {
         unsafe { SherpaOnnxIsOnlineStreamReady(self.rec, self.st) == 1 }
     }
 
-    /// 一直解到没有可解的帧为止；返回最后一次结果 JSON。
-    /// 整集转写必须用这个，不然一次 `result()` 只解 32 帧，
-    /// 长音频会越积越多，最后只出开头几秒。
     pub fn drain(&self) -> Result<String, String> {
         let mut last;
         loop {

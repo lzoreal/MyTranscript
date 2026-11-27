@@ -5,9 +5,7 @@ import { SIDEBAR_META, applySidebarCustomization, normalizeSidebarPrefs, refresh
 
 import { lazyFn, registerLayer } from './00-layers.js';
 const savePrefs = lazyFn('10-desktop-bridge-tail', 'savePrefs');
-/* layer: view —— AI 学英语的宿主薄包装
-   阶段二后，学习面板/复习/词卡/整集总结/AI 设置的实现都在内置 study 插件的 ui.js；
-   本片只保留宿主包装、数据引用与桌面补丁需要的纯函数。跨层调用仍走 kernel / host()。 */
+
 const STUDY_KEY = 'myt-study', STUDY_CACHE_KEY = 'myt-study-cache', STUDY_VOCAB_KEY = 'myt-study-vocab', STUDY_STATUS_KEY = 'myt-study-status';
 let STUDY = { provider: 'openai', endpoint: 'https://api.openai.com/v1', key: '', model: 'gpt-4o-mini', target: 'zh-CN' };
 let studyCache = {}, studyVocab = [], studyStatus = {};
@@ -27,7 +25,7 @@ function applyStudyEngine(engine) {
   try { studyUpdateDueBadge(); } catch (e) {}
   try { studyApplyWordMarks(); } catch (e) {}
 }
-function applyStudyRuntime() { /* runtime 由插件注册，宿主无需镜像状态 */ }
+function applyStudyRuntime() {  }
 function studyUiCall(name, ...args) {
   const ui = typeof studyUi === 'function' ? studyUi() : null;
   if (!ui || typeof ui[name] !== 'function') return undefined;
@@ -54,7 +52,7 @@ function saveStudyStatus() {
   try { localStorage.setItem(STUDY_STATUS_KEY, JSON.stringify(studyStatus)); } catch (e) {}
 }
 
-/* 桌面补丁（10）与 04 仍按旧名字调用；全部转发到插件的 ui.js。 */
+
 function applyStudyProvider(id, fillDefaults) { return studyUiCall('applyStudyProvider', id, fillDefaults); }
 function bindStudyUI() { return studyUiCall('bindStudyUI'); }
 function bindWordStatusButtons(word) { return studyUiCall('bindWordStatusButtons', word); }
@@ -107,7 +105,7 @@ function studyTestConnection() { return studyUiCall('studyTestConnection'); }
 function studyModelStatus(text, color) { return studyUiCall('studyModelStatus', text, color); }
 function studyClearModels() { return studyUiCall('studyClearModels'); }
 
-/* 纯函数与运行时包装：保留在宿主，供 10 与外部直接调用。 */
+
 function studyClockSeconds(value) {
   if (typeof value === 'number' && Number.isFinite(value)) return Math.max(0, value);
   const s = String(value || '').trim().replace(/[\[\]]/g, '');
@@ -143,7 +141,7 @@ function studyPlayItem(item) { const r = studyRuntime(); if (r) r.playItem(item)
 function studyAudioTick() { const r = studyRuntime(); if (r) r.audioTick(); }
 
 function syncThemeSwatches() {
-  /* 当前主题只有一个真源：data-theme 就是内置档 id 或包卡 id，不再有 data-theme-id 这层。 */
+  
   const current = document.documentElement.dataset.theme || '';
   themeBtns().forEach(button => button.setAttribute('aria-checked', String(button.dataset.theme === current)));
 }
@@ -202,9 +200,7 @@ function resetSidebarSettings() {
 }
 function openSettingsPane(pane, options = {}) {
   if (!options.force) {
-    /* 只有「依赖字幕」的三栏在没有字幕时没内容可看，退到插件页。
-       AI 接口（study 分栏）不退：它存的是服务商 / 地址 / Key / 模型，
-       学英语插件关着时，本集问答、广告区间、摘录仍然读这一份配置。 */
+    
     if (!subtitlePluginOn() && ['reader', 'study', 'models'].includes(pane)) pane = 'plugins';
   }
   document.querySelectorAll('#settingsMenu button').forEach(button => button.classList.toggle('active', button.dataset.pane === pane));

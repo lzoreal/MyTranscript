@@ -11,7 +11,6 @@ import json
 import time
 from pathlib import Path
 
-# 鉴权失败不会自愈，隔天再试；配额（含每分钟限流）会自己恢复，半小时后再试。
 AUTH_TTL = 24 * 3600
 QUOTA_TTL = 30 * 60
 

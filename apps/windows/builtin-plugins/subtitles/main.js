@@ -1,6 +1,6 @@
-// 字幕插件：播放器里的文字稿、实时识别、迷你字幕、壁纸字幕、学习与精听都
-// 由这一个人插件统一接管。停用后主程序只保留音频与播放控制。
-// 解析/对齐内核在同目录的 kernel.js，由宿主按 plugin.json 的 scripts 先拼进来。
+
+
+
 MyTPlugins.define('subtitles', {
   contributions: {
     'capability:subtitles': {
