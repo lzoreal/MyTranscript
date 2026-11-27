@@ -613,9 +613,11 @@ fn build_doc(raw: &str, punct: Option<&Punct>) -> Result<Value, String> {
             }
             if let Some(last) = piece.last_mut() {
                 // 模型没给句末标点时：自然停顿补句号，硬切补省略号表示被截断。
+                // 但最后一个词本来就带逗号/分号时，逗号已经说明「句子还没说完」，
+                // 再补一个省略号会变成「nightmare,…」这种噪声（实测 606 段里 195 段）。
                 if sentence_end || j == tokens.len() || gap > 0.85 {
                     last.push('.');
-                } else {
+                } else if !last.trim_end_matches(['"', '\'']).ends_with([',', ';', ':']) {
                     last.push('…');
                 }
             }

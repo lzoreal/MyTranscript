@@ -1,7 +1,7 @@
 import { $, audio, prefs, state } from './00-runtime.js';
 import { esc, fmt, invalidateWordPanelKey, reader, seekTo, showToast, splitLabel, wallpaperRefresh } from './01-theme-reader-shell.js';
 import { selectEpisode } from './03-native-asr-service-worker.js';
-import { coverSrc, smallArtwork, subtitlePluginOn } from './04-local-audio-plugin-host.js';
+import { coverAttrs, coverSrc, subtitlePluginOn } from './04-local-audio-plugin-host.js';
 import { BOOKMARK_KEY, NOTE_KEY, PAGE_NAMES, app, episodesOf, formatDate, isPlayed, writeJSON } from './05-transport-transcript-nav.js';
 import { coverGrad, initialsOf } from './06-catalog-feeds-search.js';
 import { registerLayer } from './00-layers.js';
@@ -47,7 +47,7 @@ document.addEventListener('myt:reader-overlay-open', () => {
 
 function railCoverHTML(ep, show) {
   const art = ep?.img || show?.artwork || '';
-  const img = art ? '<img src="' + esc(coverSrc(art, 200)) + '" data-raw="' + esc(smallArtwork(art) || art) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="__coverErr(this)">' : '';
+  const img = art ? '<img src="' + esc(coverSrc(art, 200)) + '"' + coverAttrs(art, 200) + ' alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="__coverErr(this)">' : '';
   return '<div class="rail-art" style="' + coverGrad(show?.key || show?.slug || ep?.title || 'podcast') + '"><span>' +
     esc(initialsOf(show?.name || show?.slug || 'Podcast')) + '</span>' + img + '</div>';
 }
@@ -539,7 +539,8 @@ function syncMini() {
   const coverKey = (state.show?.slug || '') + '|' + img;
   if (coverKey !== miniCoverKey) {
     miniCoverKey = coverKey;
-    $('miniCover').innerHTML = (img ? '<img src="' + esc(coverSrc(img)) + '" data-raw="' + esc(smallArtwork(img) || img) + '" alt="" referrerpolicy="no-referrer" onerror="__coverErr(this)">' : '') +
+    /* 46px 的槽位按 128 取（够 2x 屏），别让代理省下来的又被原图解码吃回去 */
+    $('miniCover').innerHTML = (img ? '<img src="' + esc(coverSrc(img, 128)) + '"' + coverAttrs(img, 128) + ' alt="" decoding="async" referrerpolicy="no-referrer" onerror="__coverErr(this)">' : '') +
       '<span>' + esc(initialsOf(state.show?.name || '')) + '</span>';
   }
   const duration = audio.duration || 0;

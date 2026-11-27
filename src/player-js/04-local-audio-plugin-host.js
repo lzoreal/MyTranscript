@@ -346,11 +346,37 @@ function coverSrc(url, px) {
   } catch (e) {}
   return base;
 }
-/* 代理这次没拿到（首次落盘失败之类）：先回落到直连原图，再失败才让占位顶上。
-   绝不第一次 erro 就把 img 摘掉——海报墙会 cloneNode 复制这张卡，空白会跟着扩散。 */
-function coverOnError(img) {  if (!img) return;
+/* 那张 <img> 上给「延迟加载 / 失败回退 / 卸图重挂」用的属性：
+   data-art   —— 真正要加载的地址（带代理的 w=）；墙把远端封面卸掉后按它原样补回；
+   data-px    —— 这块槽位最多显示多宽，0 表示原图位（全屏封面舞台）；
+   data-small —— 直连地址本来就是小图（smallArtwork 命中），代理失手时还能退。 */
+function coverAttrs(url, px) {
+  if (!url) return '';
+  const small = smallArtwork(url);
+  return ' data-art="' + esc(coverSrc(url, px)) + '" data-px="' + (px || 0) +
+    '" data-small="' + (small ? '1' : '0') + '" data-raw="' + esc(small || url) + '"';
+}
+/* 回退只允许退到「小图」或「看得见的大图」：原图动辄 3000×3000，解一张 34 MB。
+   46/96/128/200px 的槽位退回原图纯属白占图片缓存，宁可显示占位字母底；
+   墙面 640px、播放瓦片这类大图缺封面比多解码更糟，照旧可退；
+   px=0 是全屏封面舞台，本来就要原图。 */
+function coverFallbackAllowed(img) {
+  if (!img || !img.dataset) return false;
+  const px = Number(img.dataset.px) || 0;
+  return !px || px >= 400 || img.dataset.small === '1';
+}
+/* 代理这次没拿到（首次落盘失败之类）：小图位先试直连小图，再失败就让字母底顶上
+   ——占位 span 一直在 img 底下，摘掉 img 不会留空白。小图位没有小图可退时
+   绝不退原图：一张 3000px 封面比整块瓦片的像素还多，宁可显示占位。 */
+function coverOnError(img) {
+  if (!img) return;
   const raw = img.dataset ? img.dataset.raw : '';
-  if (raw && img.getAttribute('src') !== raw) { img.setAttribute('src', raw); return; }
+  const src = img.getAttribute ? img.getAttribute('src') || '' : '';
+  if (raw && src !== raw && coverFallbackAllowed(img)) {
+    img.setAttribute('src', raw);
+    if (img.dataset) img.dataset.art = raw;
+    return;
+  }
   if (typeof img.remove === 'function') img.remove();
 }
 if (typeof window !== 'undefined') window.__coverErr = coverOnError;
@@ -376,9 +402,13 @@ function backfillWallArt() {
     img.loading = 'lazy';
     img.decoding = 'async';
     img.referrerPolicy = 'no-referrer';
-    img.dataset.raw = smallArtwork(url) || url;
+    const small = smallArtwork(url);
+    img.dataset.raw = small || url;
+    img.dataset.px = '640';
+    img.dataset.small = small ? '1' : '0';
+    img.dataset.art = coverSrc(url, 640);
     img.onerror = () => coverOnError(img);
-    img.setAttribute('src', coverSrc(url, 640));
+    img.setAttribute('src', img.dataset.art);
     art.appendChild(img);
     // 瓦片的「原始封面快照」是早于目录到达时抓的：不一起刷新，
     // paintTileArt 收回播放态时会把刚补上的图还原没。
@@ -420,12 +450,19 @@ function epRow(e) {
   const artFallback = () => { const ph = document.createElement('div'); ph.className = 'epArt noart'; art.replaceWith(ph); };
   if (e.img) {
     art.hidden = false;
-    art.dataset.raw = smallArtwork(e.img) || e.img;
+    const small = smallArtwork(e.img);
+    art.dataset.raw = small || e.img;
+    art.dataset.px = String(EP_ART_WIDTH);
+    art.dataset.small = small ? '1' : '0';
+    art.dataset.art = coverSrc(e.img, EP_ART_WIDTH);
     art.onerror = () => {
-      if (art.dataset.raw && art.getAttribute('src') !== art.dataset.raw) { art.setAttribute('src', art.dataset.raw); return; }
+      if (art.dataset.raw && art.getAttribute('src') !== art.dataset.raw && coverFallbackAllowed(art)) {
+        art.setAttribute('src', art.dataset.raw);
+        return;
+      }
       artFallback();
     };
-    el.dataset.artSrc = coverSrc(e.img, EP_ART_WIDTH);
+    el.dataset.artSrc = art.dataset.art;
     if (epArtObserver) epArtObserver.observe(el);
     else art.setAttribute('src', el.dataset.artSrc);
   } else artFallback();
@@ -2337,7 +2374,7 @@ function refreshCatalogPages() {
   }
   if (['home', 'discover', 'library'].includes(route.page)) renderPage(route.page, route);
 }
-export { CATALOG_TIMEOUT, HOST_V2, HOST_V2_PAGES, PLUGIN_API_VERSION, PLUGIN_CLEANUP, PLUGIN_COMMANDS, PLUGIN_CONSENT_PREFIX, PLUGIN_GRANTS, PLUGIN_HASH_PREFIX, PLUGIN_HOOKS, PLUGIN_PAGES, PLUGIN_PERMISSIONS, PLUGIN_PERMISSION_ALL, PLUGIN_PERMS_KEY_PREFIX, PLUGIN_REGISTRY, PluginHost, SHELL_TIMEOUT, STUDY_ENGINE, STUDY_ENGINE_OWNER, STUDY_RUNTIME, STUDY_RUNTIME_OWNER, STUDY_UI, STUDY_UI_HOOKS, STUDY_UI_OWNER, abortPluginStart, addPluginListener, applyCspNonce, applyLocalDoc, applyStudyAvailability, applySubtitleAvailability, askPluginConsent, backfillWallArt, clearPluginConsent, clipListen, clipNow, clipPanelHost, clipRun, clipTargetInfo, coverOnError, coverSrc, cspNonceValue, cuesSnapshot, definitionStarted, destroyV2Page, disposeStudyUi, emitPlugin, ensurePluginApi, guardedEventsourceFor, guardedFetchFor, guardedSocketFor, guardedXhrFor, initPlayer, loadPlugins, loadShow, localAsrAvailable, openLocalTranscript, apiCompatible, pluginApiFor, pluginApiReady, pluginConsentChanged, pluginConsentState, pluginHostFacade, pluginHostFacadeCache, pluginManifestFor, pluginPermissionChanged, pluginPermissionLabels, pluginPermissionSignature, pluginPermissions, pluginPinnedHash, pluginPlayerState, pluginReportError, pluginRequire, pluginUrlIsLocal, refreshCatalogPages, refreshPluginSettings, registerPluginPage, registerStudyEngine, registerStudyRuntime, registerStudyUi, registerStudyUiHook, releasePluginCapabilities, reloadPlugins, renderList, renderPluginNav, renderPluginPage, renderV2Page, runPluginCleanup, runStudyUiHook, setPluginConsent, setPluginPermissionSignature, setPluginPinnedHash, smallArtwork, startLocalTranscribe, startV2Plugin, stopPlugin, studyEngine, studyHostBridge, studyPluginOn, studyRuntime, studyUi, subtitlePluginOn, syncStudySettingsVisibility, syncSubtitleSettingsVisibility, trackPlugin, v2UiKit };
-registerLayer('04-local-audio-plugin-host', { CATALOG_TIMEOUT, HOST_V2, HOST_V2_PAGES, PLUGIN_API_VERSION, PLUGIN_CLEANUP, PLUGIN_COMMANDS, PLUGIN_CONSENT_PREFIX, PLUGIN_GRANTS, PLUGIN_HASH_PREFIX, PLUGIN_HOOKS, PLUGIN_PAGES, PLUGIN_PERMISSIONS, PLUGIN_PERMISSION_ALL, PLUGIN_PERMS_KEY_PREFIX, PLUGIN_REGISTRY, PluginHost, SHELL_TIMEOUT, STUDY_ENGINE, STUDY_ENGINE_OWNER, STUDY_RUNTIME, STUDY_RUNTIME_OWNER, STUDY_UI, STUDY_UI_HOOKS, STUDY_UI_OWNER, abortPluginStart, addPluginListener, applyCspNonce, applyLocalDoc, applySettingsPanes, applySlotMounts, applyStudyAvailability, applySubtitleAvailability, askPluginConsent, backfillWallArt, clearPluginConsent, clipListen, clipNow, clipPanelHost, clipRun, clipTargetInfo, coverOnError, coverSrc, cspNonceValue, cuesSnapshot, definitionStarted, destroyV2Page, disposeStudyUi, emitPlugin, ensurePluginApi, guardedEventsourceFor, guardedFetchFor, guardedSocketFor, guardedXhrFor, initPlayer, loadPlugins, loadShow, localAsrAvailable, openLocalTranscript, apiCompatible, pluginApiFor, pluginApiReady, pluginConsentChanged, pluginConsentState, pluginHostFacade, pluginHostFacadeCache, pluginManifestFor, pluginPermissionChanged, pluginPermissionLabels, pluginPermissionSignature, pluginPermissions, pluginPinnedHash, pluginPlayerState, pluginReportError, pluginRequire, pluginUrlIsLocal, refreshCatalogPages, refreshPluginSettings, refreshSurfaces, registerPluginPage, registerStudyEngine, registerStudyRuntime, registerStudyUi, registerStudyUiHook, releasePluginCapabilities, releaseSurfaces, reloadPlugins, renderList, renderPluginNav, renderPluginPage, renderV2Page, runPluginCleanup, runStudyUiHook, setPluginConsent, setPluginPermissionSignature, setPluginPinnedHash, smallArtwork, startLocalTranscribe, startV2Plugin, stopPlugin, studyEngine, studyHostBridge, studyPluginOn, studyRuntime, studyUi, subtitlePluginOn, syncStudySettingsVisibility, syncSubtitleSettingsVisibility, trackPlugin, v2UiKit });
+export { CATALOG_TIMEOUT, HOST_V2, HOST_V2_PAGES, PLUGIN_API_VERSION, PLUGIN_CLEANUP, PLUGIN_COMMANDS, PLUGIN_CONSENT_PREFIX, PLUGIN_GRANTS, PLUGIN_HASH_PREFIX, PLUGIN_HOOKS, PLUGIN_PAGES, PLUGIN_PERMISSIONS, PLUGIN_PERMISSION_ALL, PLUGIN_PERMS_KEY_PREFIX, PLUGIN_REGISTRY, PluginHost, SHELL_TIMEOUT, STUDY_ENGINE, STUDY_ENGINE_OWNER, STUDY_RUNTIME, STUDY_RUNTIME_OWNER, STUDY_UI, STUDY_UI_HOOKS, STUDY_UI_OWNER, abortPluginStart, addPluginListener, applyCspNonce, applyLocalDoc, applyStudyAvailability, applySubtitleAvailability, askPluginConsent, backfillWallArt, clearPluginConsent, clipListen, clipNow, clipPanelHost, clipRun, clipTargetInfo, coverAttrs, coverFallbackAllowed, coverOnError, coverSrc, cspNonceValue, cuesSnapshot, definitionStarted, destroyV2Page, disposeStudyUi, emitPlugin, ensurePluginApi, guardedEventsourceFor, guardedFetchFor, guardedSocketFor, guardedXhrFor, initPlayer, loadPlugins, loadShow, localAsrAvailable, openLocalTranscript, apiCompatible, pluginApiFor, pluginApiReady, pluginConsentChanged, pluginConsentState, pluginHostFacade, pluginHostFacadeCache, pluginManifestFor, pluginPermissionChanged, pluginPermissionLabels, pluginPermissionSignature, pluginPermissions, pluginPinnedHash, pluginPlayerState, pluginReportError, pluginRequire, pluginUrlIsLocal, refreshCatalogPages, refreshPluginSettings, registerPluginPage, registerStudyEngine, registerStudyRuntime, registerStudyUi, registerStudyUiHook, releasePluginCapabilities, reloadPlugins, renderList, renderPluginNav, renderPluginPage, renderV2Page, runPluginCleanup, runStudyUiHook, setPluginConsent, setPluginPermissionSignature, setPluginPinnedHash, smallArtwork, startLocalTranscribe, startV2Plugin, stopPlugin, studyEngine, studyHostBridge, studyPluginOn, studyRuntime, studyUi, subtitlePluginOn, syncStudySettingsVisibility, syncSubtitleSettingsVisibility, trackPlugin, v2UiKit };
+registerLayer('04-local-audio-plugin-host', { CATALOG_TIMEOUT, HOST_V2, HOST_V2_PAGES, PLUGIN_API_VERSION, PLUGIN_CLEANUP, PLUGIN_COMMANDS, PLUGIN_CONSENT_PREFIX, PLUGIN_GRANTS, PLUGIN_HASH_PREFIX, PLUGIN_HOOKS, PLUGIN_PAGES, PLUGIN_PERMISSIONS, PLUGIN_PERMISSION_ALL, PLUGIN_PERMS_KEY_PREFIX, PLUGIN_REGISTRY, PluginHost, SHELL_TIMEOUT, STUDY_ENGINE, STUDY_ENGINE_OWNER, STUDY_RUNTIME, STUDY_RUNTIME_OWNER, STUDY_UI, STUDY_UI_HOOKS, STUDY_UI_OWNER, abortPluginStart, addPluginListener, applyCspNonce, applyLocalDoc, applySettingsPanes, applySlotMounts, applyStudyAvailability, applySubtitleAvailability, askPluginConsent, backfillWallArt, clearPluginConsent, clipListen, clipNow, clipPanelHost, clipRun, clipTargetInfo, coverAttrs, coverFallbackAllowed, coverOnError, coverSrc, cspNonceValue, cuesSnapshot, definitionStarted, destroyV2Page, disposeStudyUi, emitPlugin, ensurePluginApi, guardedEventsourceFor, guardedFetchFor, guardedSocketFor, guardedXhrFor, initPlayer, loadPlugins, loadShow, localAsrAvailable, openLocalTranscript, apiCompatible, pluginApiFor, pluginApiReady, pluginConsentChanged, pluginConsentState, pluginHostFacade, pluginHostFacadeCache, pluginManifestFor, pluginPermissionChanged, pluginPermissionLabels, pluginPermissionSignature, pluginPermissions, pluginPinnedHash, pluginPlayerState, pluginReportError, pluginRequire, pluginUrlIsLocal, refreshCatalogPages, refreshPluginSettings, refreshSurfaces, registerPluginPage, registerStudyEngine, registerStudyRuntime, registerStudyUi, registerStudyUiHook, releasePluginCapabilities, releaseSurfaces, reloadPlugins, renderList, renderPluginNav, renderPluginPage, renderV2Page, runPluginCleanup, runStudyUiHook, setPluginConsent, setPluginPermissionSignature, setPluginPinnedHash, smallArtwork, startLocalTranscribe, startV2Plugin, stopPlugin, studyEngine, studyHostBridge, studyPluginOn, studyRuntime, studyUi, subtitlePluginOn, syncStudySettingsVisibility, syncSubtitleSettingsVisibility, trackPlugin, v2UiKit });
 export { applySettingsPanes, applySlotMounts, refreshSurfaces, releaseSurfaces };
 export { PLUGIN_DIAGNOSTICS, applyPluginExtensions, pluginDiagnosticsText, renderPluginImporters, renderPluginMenu, renderPluginSearchSources, renderPluginThemes, runPluginContribution, studyAudioView, studyStateView, studyTranslateCacheView, studyTranslateView };

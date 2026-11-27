@@ -1,6 +1,6 @@
 import { $, ASR_MODEL_DEFAULT, LIVE_LEAD_DEFAULT, host, prefs, replacePrefs, setState, state } from './00-runtime.js';
 import { esc, fmt, getJson, loaderHTML, parseFeed, showToast } from './01-theme-reader-shell.js';
-import { CATALOG_TIMEOUT, coverSrc, smallArtwork, subtitlePluginOn } from './04-local-audio-plugin-host.js';
+import { CATALOG_TIMEOUT, coverAttrs, coverSrc, subtitlePluginOn } from './04-local-audio-plugin-host.js';
 import { AUTO_DEFAULTS, AUTO_KEY, BOOKMARK_KEY, FAV_KEY, INBOX_KEY, LOCAL_KEY, NOTE_KEY, PLAYED_KEY, PLAYLIST_KEY, PREFS_KEY, QUEUE_KEY, SEEN_KEY, SHOWPREFS_KEY, SUBS_KEY, absoluteFeed, absoluteUrl, app, applyVolume, cleanFeedTitle, findBuiltinByFeed, hash32, hostOf, navigate, normalizeFeedUrl, normalizeSidebarPrefs, plainText, readJSON, saveSubs, showByKey, syncDockSleep, writeJSON } from './05-transport-transcript-nav.js';
 
 import { lazyFn, registerLayer } from './00-layers.js';
@@ -450,7 +450,7 @@ function coverHTML(show, cls, px) {
   const name = show?.name || show?.slug || 'Podcast';
   const art = show?.artwork || '';
   const img = art
-    ? '<img src="' + esc(coverSrc(art, px)) + '" data-raw="' + esc(smallArtwork(art) || art) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="__coverErr(this)">'
+    ? '<img src="' + esc(coverSrc(art, px)) + '"' + coverAttrs(art, px) + ' alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="__coverErr(this)">'
     : '';
   return '<div class="' + (cls || 'pod-art') + '" style="' + coverGrad(show?.key || show?.slug || name) + '"><span>' +
     esc(initialsOf(name)) + '</span>' + img + '</div>';
@@ -458,7 +458,7 @@ function coverHTML(show, cls, px) {
 function episodeCover(ep, show, px = 96) {
   const art = ep?.img || show?.artwork || '';
   const img = art
-    ? '<img src="' + esc(coverSrc(art, px)) + '" data-raw="' + esc(smallArtwork(art) || art) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="__coverErr(this)">'
+    ? '<img src="' + esc(coverSrc(art, px)) + '"' + coverAttrs(art, px) + ' alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="__coverErr(this)">'
     : '';
   return '<div class="ep-art" style="' + coverGrad(show?.key || show?.slug || ep?.id) + '"><span>' +
     esc(initialsOf(show?.name || '')) + '</span>' + img + '</div>';

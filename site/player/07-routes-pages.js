@@ -2,7 +2,7 @@ import { $, ASR_MODEL_DEFAULT, audio, box, host, prefs, setState, state, tauriHo
 import { closeOverlays, closeTypeSheet, emptyLine, esc, fmt, isBracket, isJsonTranscript, loaderHTML, pluginPageKey, reader, seekTo, setImmersive, setWallpaper, showToast, splitLabel, statHTML, syncCustomThemeEditor } from './01-theme-reader-shell.js';
 import { syncLiveLeadSelect } from './02-live-caption-wasm.js';
 import { selectEpisode } from './03-native-asr-service-worker.js';
-import { PLUGIN_PAGES, applySlotMounts, backfillWallArt, coverSrc, destroyV2Page, emitPlugin, loadShow, pluginPlayerState, pluginReportError, refreshPluginSettings, renderPluginPage, renderV2Page, smallArtwork, subtitlePluginOn } from './04-local-audio-plugin-host.js';
+import { PLUGIN_PAGES, applySlotMounts, backfillWallArt, coverFallbackAllowed, coverSrc, destroyV2Page, emitPlugin, loadShow, pluginPlayerState, pluginReportError, refreshPluginSettings, renderPluginPage, renderV2Page, smallArtwork, subtitlePluginOn } from './04-local-audio-plugin-host.js';
 import { BACK_PAGES, LOCAL_KEY, PAGE_NAMES, QUEUE_KEY, THEME_NAMES, absoluteFeed, app, catalogLatest, epStatusBadges, episodeFilterMatch, episodesOf, firstShowKey, fmtBytes, fmtDuration, formatDate, hash32, hostOf, idxGetAll, inboxCount, isFavorite, isPlayed, isSubscribed, moduleOn, navigate, notifyPlayTargetFailure, offlineKeyFor, parseRoute, plainText, playTarget, playTargetLabel, readAllProgress, readJSON, refreshShows, renderAfterStateChange, refreshOffline, renderDownloads, renderOfflineList, renderPlaylists, returnToCue, routeHash, routeModuleAllows, showByKey, showPrefFor, syncDockBadge, syncDockSleep, syncIndexCount, syncRateSeg, writeJSON } from './05-transport-transcript-nav.js';
 import { coverHTML, ensureShowFeed, episodeCover, hasFreshFeed, memoryFeed, renderChartPanel, renderOnlineResults } from './06-catalog-feeds-search.js';
 import { motionFlip, motionReduced } from './11-motion.js';
@@ -1501,14 +1501,21 @@ function paintTileArt(card, on) {
       img.referrerPolicy = 'no-referrer';
       img.dataset.epArt = '1';
       img.onerror = () => {
-        if (img.dataset.raw && img.getAttribute('src') !== img.dataset.raw) { img.setAttribute('src', img.dataset.raw); return; }
+        if (img.dataset.raw && img.getAttribute('src') !== img.dataset.raw && coverFallbackAllowed(img)) {
+          img.setAttribute('src', img.dataset.raw);
+          return;
+        }
         img.remove();
       };
       art.insertBefore(img, art.firstChild);
     }
+    const small = smallArtwork(ep.img);
     img.dataset.raw = epRaw;
-    const src = coverSrc(ep.img, 640);
-    if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+    img.dataset.px = '640';
+    img.dataset.small = small ? '1' : '0';
+    img.dataset.art = coverSrc(ep.img, 640);
+    if (img.getAttribute('src') !== img.dataset.art) img.setAttribute('src', img.dataset.art);
+    delete img.dataset.lazyOff;
     art.classList.add('has-ep-art');
   } else if (card.dataset.baseArtHtml) {
     art.innerHTML = card.dataset.baseArtHtml;
