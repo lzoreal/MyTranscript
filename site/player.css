@@ -2300,6 +2300,9 @@ html.decor-idle .wp-shade::after{animation-play-state:paused}
 html{--lg-glass:1;transition:--lg-glass var(--motion-slow) ease}
 html.decor-idle{--lg-glass:0;transition:--lg-glass var(--motion-normal) ease}
 @media (prefers-reduced-motion: reduce){html,html.decor-idle{transition:none}}
+/* 降级只把半径乘到 0，可 blur(0px) 依然不是 none：浏览器照样给这些面板建离屏
+   合成层，二十多层的纹理在窗口失焦时白占显存。待机时整条摘掉才算真省。 */
+html.decor-idle *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 
 /* ===== 首启三步：先订阅、再播放、再打开文字稿 ===== */
 .home-onboard{margin:6px 0 18px;padding:16px 18px 14px;border:1px solid var(--line);border-radius:8px;background:linear-gradient(135deg,color-mix(in srgb,var(--panel) 92%,transparent),color-mix(in srgb,var(--accent) 8%,var(--panel)));position:relative}
@@ -4069,3 +4072,40 @@ html[data-theme="console"] .textbtn,
 html[data-theme="console"] .btn {
   font-size: 12px;
 }
+
+/* ===== G · 播控台窄窗（≤ 860）：桌面那版是「左监看屏 + 右固定 392px 播出单」的六行栅格，
+   窄窗里 392px 比整屏还宽，两列会叠在一起、文字互相压字。窄窗改成一条竖排，
+   顺序即阅读顺序：头条 → 最近更新 → 正在播 → 推荐 → 数字带。 ===== */
+@media (max-width: 860px) {
+  html[data-theme="console"] .ledger-home {
+    display: block;
+    grid-template-columns: none;
+    grid-template-rows: none;
+    min-width: 0;
+  }
+  html[data-theme="console"] .ledger-home > * {
+    grid-column: auto !important;
+    grid-row: auto !important;
+    max-width: 100%;
+  }
+  html[data-theme="console"] .ledger-mast { flex-wrap: wrap; height: auto; padding: 10px 16px; gap: 6px; }
+  html[data-theme="console"] .ledger-section { padding: 12px 16px 8px; }
+  html[data-theme="console"] #homeContinue { padding: 0 16px 14px; }
+  /* 头条里「画面 + 302px 文字块」在 338px 内容宽里同样放不下，改成上下两块。 */
+  html[data-theme="console"] #homeContinue .continue {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+  html[data-theme="console"] #homeContinue .continue .pod-art {
+    grid-column: 1; grid-row: 1; border-right: 0; border-bottom: 1px solid var(--line);
+  }
+  html[data-theme="console"] #homeContinue .continue-main {
+    grid-column: 1; grid-row: 2; border-left: 0; padding: 14px 16px 18px;
+  }
+  html[data-theme="console"] #homeContinue .continue-main span,
+  html[data-theme="console"] #homeContinue .continue-main .progress { padding-right: 0; margin-right: 0; }
+  html[data-theme="console"] #homeRecent .ep-row { padding: 10px 16px; }
+  html[data-theme="console"] #homeStats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+/* 简介「展开」按钮压在 12px 的 --dim 上只有 4.3:1，窄窗和桌面都不达标；提到 --muted（约 6.8:1）。 */
+html[data-theme="console"] .show-desc-toggle { color: var(--muted); }

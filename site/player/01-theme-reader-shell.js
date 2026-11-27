@@ -177,9 +177,14 @@ function closeTypeSheet(restore = true) {
   $('typeBtn').setAttribute('aria-expanded', 'false');
   if (restore && hadFocus) restoreOverlayFocus('typeSheet');
 }
+const ensurePlayerPage = lazyFn('05-transport-transcript-nav', 'ensurePlayerPage');
 $('typeBtn').onclick = e => {
   e.stopPropagation();
-  $('typeSheet').classList.contains('on') ? closeTypeSheet() : openTypeSheet();
+  if ($('typeSheet').classList.contains('on')) { closeTypeSheet(); return; }
+  /* .typesheet 在 `body:not(.player-open)` 时是 display:none：首页点它只会翻 class。
+     排版是字幕页上的东西，先切到这一集的播放页再开面板。 */
+  if (!ensurePlayerPage()) return;
+  openTypeSheet();
 };
 $('typeClose').onclick = closeTypeSheet;
 $('typeReset').onclick = () => {

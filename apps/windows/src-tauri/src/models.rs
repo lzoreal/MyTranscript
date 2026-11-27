@@ -141,17 +141,9 @@ pub fn installed(dir: &std::path::Path) -> bool {
     nonempty("encoder.onnx") && nonempty("decoder.onnx") && nonempty("tokens.txt")
 }
 
-/// 老版本的模型放在 `sherpa-en-20M`（文件名是 epoch 原名），新版统一进
-/// `models/<id>/` 并重命名成 encoder.decoder.joiner.onnx。这里做一次性搬迁，
-/// 让已经下过 41 MB 的用户不用再下一遍。
-pub fn migrate_legacy(app: &tauri::AppHandle) {
-    let Ok(root) = models_root() else { return };
-    let dir = root.join("en-mini");
-    let _ = std::fs::create_dir_all(&dir);
-    if installed(&dir) {
-        return;
-    }
-    let mut sources: Vec<std::path::PathBuf> = Vec::new();
+/// 老布局的两个候选位置：ProgramData 下的老目录，和旧的 app_data 目录。
+fn legacy_sources(app: &tauri::AppHandle) -> Vec<std::path::PathBuf> {
+    let mut sources = Vec::new();
     if let Ok(program_data) = std::env::var("ProgramData") {
         sources.push(
             std::path::PathBuf::from(program_data)
@@ -162,17 +154,42 @@ pub fn migrate_legacy(app: &tauri::AppHandle) {
     if let Ok(old) = app.path().app_data_dir() {
         sources.push(old.join("sherpa-en-20M"));
     }
-    for src in sources {
-        for (remote, local) in spec_by_id("en-mini").map(|s| s.files).unwrap_or(&[]) {
-            let dst = dir.join(local);
-            let from = src.join(remote);
-            if !dst.exists() && from.exists() {
-                let _ = std::fs::copy(&from, &dst);
+    sources
+}
+
+/// 搬迁只做一次：成功后写标记。没有这个标记，用户删掉 en-mini 后，
+/// 下一次 `asr_models` 会再跑一遍搬迁，把老目录的 41 MB 原样拷回来，
+/// 界面上就成了「删了又回来」（2026-11-27 实测：删完同一次刷新 model.json
+/// 就以新时间重建，onnx 因 fs::copy 保留老 mtime）。
+fn legacy_marker(root: &std::path::Path) -> std::path::PathBuf {
+    root.join(".legacy-en-mini-migrated")
+}
+
+/// 老版本的模型放在 `sherpa-en-20M`（文件名是 epoch 原名），新版统一进
+/// `models/<id>/` 并重命名成 encoder.decoder.joiner.onnx。这里做一次性搬迁，
+/// 让已经下过 41 MB 的用户不用再下一遍。
+pub fn migrate_legacy(app: &tauri::AppHandle) {
+    let Ok(root) = models_root() else { return };
+    let marker = legacy_marker(&root);
+    if marker.exists() {
+        return;
+    }
+    let dir = root.join("en-mini");
+    let _ = std::fs::create_dir_all(&dir);
+    if !installed(&dir) {
+        for src in legacy_sources(app) {
+            for (remote, local) in spec_by_id("en-mini").map(|s| s.files).unwrap_or(&[]) {
+                let dst = dir.join(local);
+                let from = src.join(remote);
+                if !dst.exists() && from.exists() {
+                    let _ = std::fs::copy(&from, &dst);
+                }
             }
         }
     }
     if installed(&dir) {
         let _ = write_model_json(&dir, "en-mini", "英文 · 迷你", "transducer");
+        let _ = std::fs::write(&marker, b"1");
     }
 }
 
@@ -493,7 +510,17 @@ pub fn asr_remove(app: tauri::AppHandle, model: String) -> Result<(), String> {
     if !dir.starts_with(&root) || !dir.is_dir() {
         return Err(format!("模型不存在：{model}"));
     }
+    if model == "en-mini" {
+        // 先钉住「搬迁已做过」，否则下一次列表刷新又会从老目录复活。
+        let _ = std::fs::write(legacy_marker(&root), b"1");
+    }
     std::fs::remove_dir_all(&dir).map_err(|e| format!("删除模型失败：{e}"))?;
+    if model == "en-mini" {
+        // 老目录是同一份 41 MB，删除就该一起清掉，免得磁盘上还留着。
+        for src in legacy_sources(&app) {
+            let _ = std::fs::remove_dir_all(src);
+        }
+    }
     let _ = app.emit(
         "myt://asr-model",
         serde_json::json!({ "id": model, "removed": true }),

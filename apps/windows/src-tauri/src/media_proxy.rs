@@ -149,8 +149,10 @@ async fn serve_image<R: Runtime>(
         None => return text(StatusCode::INTERNAL_SERVER_ERROR, "拿不到缓存目录"),
     };
     // 缩放结果要有自己的缓存键，否则第二次要原图时会拿到缩略版（全屏封面糊成一片）。
+    // `#pj` 标记只收 png/jpeg 的那套请求头：早期缓存里存的是 CDN 回的 webp 原图，
+    // 直接复用会让新缩略逻辑拿到解不开的字节。
     let key = match want_w {
-        Some(w) => cache_key(&format!("{target}#w={w}")),
+        Some(w) => cache_key(&format!("{target}#w={w}#pj")),
         None => cache_key(&target),
     };
     let path = dir.join(format!("{key}.bin"));
@@ -219,7 +221,9 @@ async fn fetch_image(url: &str) -> Result<(Vec<u8>, String), String> {
     let resp = client()
         .get(url)
         .header(USER_AGENT, IMG_UA)
-        .header(ACCEPT, "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5")
+        // 只接受 png/jpeg：CDN 见到 avif/webp 会优先回那种编码，而 `image` 解不了
+        // （shrink_image 于是返回 None、原图直发），w= 就形同虚设。
+        .header(ACCEPT, "image/png,image/jpeg,image/*;q=0.5,*/*;q=0.2")
         .timeout(Duration::from_secs(12))
         .send()
         .await

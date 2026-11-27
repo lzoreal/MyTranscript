@@ -385,37 +385,93 @@ function backfillWallArt() {
     card.dataset.baseArtHtml = art.innerHTML;
   });
 }
+/* 剧集行封面：建行时只登记 URL，等这行接近视口才写 src。
+   一档节目常有几百集，行一建就落原图 src 的话，滚动到哪就解码到哪；实测一张
+   3000×3000 的单集封面，落在 36px 的缩略位上要吃掉 34 MB 图片缓存。 */
+const EP_ART_WIDTH = 96;
+let epArtObserver = null;
+if (typeof window !== 'undefined' && typeof window.IntersectionObserver === 'function') {
+  epArtObserver = new window.IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      epArtObserver.unobserve(entry.target);
+      paintRowArt(entry.target);
+    }
+  }, { rootMargin: '320px 0px' });
+}
+function paintRowArt(row) {
+  const img = row.querySelector('.epArt');
+  const src = row.dataset.artSrc;
+  if (!img || !src || img.getAttribute('src')) return;
+  img.setAttribute('src', src);
+}
+/* 首屏只建这一批，其余分批补：七百多行一次性 append，首帧会卡成白板。 */
+const LIST_FIRST_ROWS = 120;
+const LIST_FILL_BATCH = 120;
+const listModel = { items: [], end: 0 };
+let listFillToken = 0;
+let listFillTimer = 0;
+
+function epRow(e) {
+  const el = document.createElement('div');
+  el.className = 'ep'; el.dataset.ep = e.id; el.tabIndex = 0;
+  el.innerHTML = '<img class="epArt" alt="" hidden loading="lazy" decoding="async" referrerpolicy="no-referrer"><div class="epText"><div class="num"></div><div class="t"></div><div class="d"></div></div><span class="eq"><i></i><i></i><i></i></span>';
+  const art = el.querySelector('.epArt');
+  const artFallback = () => { const ph = document.createElement('div'); ph.className = 'epArt noart'; art.replaceWith(ph); };
+  if (e.img) {
+    art.hidden = false;
+    art.dataset.raw = smallArtwork(e.img) || e.img;
+    art.onerror = () => {
+      if (art.dataset.raw && art.getAttribute('src') !== art.dataset.raw) { art.setAttribute('src', art.dataset.raw); return; }
+      artFallback();
+    };
+    el.dataset.artSrc = coverSrc(e.img, EP_ART_WIDTH);
+    if (epArtObserver) epArtObserver.observe(el);
+    else art.setAttribute('src', el.dataset.artSrc);
+  } else artFallback();
+  el.querySelector('.num').textContent = e.num ? '#' + e.num : '';
+  el.querySelector('.t').textContent = e.title || '(无标题)';
+  el.querySelector('.d').textContent = e.date ? new Date(e.date).toLocaleDateString('zh-CN') : '';
+  if (state.current?.id === e.id) el.classList.add('active');
+  el.addEventListener('click', () => selectEpisode(e));
+  el.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); selectEpisode(e); } });
+  return el;
+}
+
+function appendListRows(count) {
+  const items = listModel.items;
+  const from = listModel.end;
+  const to = Math.min(items.length, from + count);
+  if (to <= from) return;
+  const frag = document.createDocumentFragment();
+  for (let i = from; i < to; i++) frag.append(epRow(items[i]));
+  listBox.append(frag);
+  listModel.end = to;
+}
+
+/* 补齐剩下的行：分批让出主线程。换节目/改过滤会让 token 失效，旧任务自己退出。 */
+function fillListRest(token) {
+  listFillTimer = 0;
+  if (token !== listFillToken || listModel.end >= listModel.items.length) return;
+  appendListRows(LIST_FILL_BATCH);
+  listFillTimer = setTimeout(() => fillListRest(token), 8);
+}
+
 function renderList(filter = '') {
   /* 过滤/排序只做位置过渡；首次渲染与后台刷新不触发，因为没有可比对的旧位置。 */
   motionFlip(listBox, '.ep', () => {
+  clearTimeout(listFillTimer); listFillTimer = 0;
+  listFillToken += 1;
   const q = filter.trim().toLowerCase();
   const items = state.episodes.filter(e => !q || String(e.num).includes(q) || (e.title || '').toLowerCase().includes(q));
   listBox.replaceChildren();
+  listModel.items = items;
+  listModel.end = 0;
   $('epCount').textContent = items.length + ' / ' + state.episodes.length;
   if (!items.length) { listBox.innerHTML = '<div class="empty">没有匹配的剧集。</div>'; return; }
-  for (const e of items) {
-    const el = document.createElement('div');
-    el.className = 'ep'; el.dataset.ep = e.id; el.tabIndex = 0;
-    el.innerHTML = '<img class="epArt" alt="" hidden loading="lazy" decoding="async" referrerpolicy="no-referrer"><div class="epText"><div class="num"></div><div class="t"></div><div class="d"></div></div><span class="eq"><i></i><i></i><i></i></span>';
-    const art = el.querySelector('.epArt');
-    const artFallback = () => { const ph = document.createElement('div'); ph.className = 'epArt noart'; art.replaceWith(ph); };
-    if (e.img) {
-      art.hidden = false;
-      art.dataset.raw = smallArtwork(e.img) || e.img;
-      art.onerror = () => {
-        if (art.dataset.raw && art.getAttribute('src') !== art.dataset.raw) { art.setAttribute('src', art.dataset.raw); return; }
-        artFallback();
-      };
-      art.src = coverSrc(e.img);
-    } else artFallback();
-    el.querySelector('.num').textContent = e.num ? '#' + e.num : '';
-    el.querySelector('.t').textContent = e.title || '(无标题)';
-    el.querySelector('.d').textContent = e.date ? new Date(e.date).toLocaleDateString('zh-CN') : '';
-    if (state.current?.id === e.id) el.classList.add('active');
-    el.addEventListener('click', () => selectEpisode(e));
-    el.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); selectEpisode(e); } });
-    listBox.append(el);
-  }
+  appendListRows(LIST_FIRST_ROWS);
+  const token = listFillToken;
+  if (listModel.end < items.length) listFillTimer = setTimeout(() => fillListRest(token), 8);
   });
 }
 
@@ -2258,6 +2314,9 @@ async function initPlayer() {
   bindModuleSwitches();
   bindStudyUI();
   applyModules();
+  /* 首页就位、模块状态也定下来之后再认领上次进度：恢复只建 state.current，
+     不改路由、不出声。放在这里是为了不跟首屏渲染和模块装配抢先后。 */
+  document.dispatchEvent(new Event('myt:boot-home'));
   startAutoRefresh();
   // 目录体积较大，后台加载；外壳、路由和交互先可用。
   app.catalogPromise = loadCatalog().then(ready => {

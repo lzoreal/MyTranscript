@@ -511,16 +511,24 @@ function bindPlayingRowSync() {
 }
 /* 首页瓦片：正在播放的那个节目的瓦片亮起珊瑚描边（Folia 的“正在播放”标记）。
    二维墙里同一档节目每列各有一块，"正在播放"却只该有一块——以前是每列各标一块，
-   两列同框时就会看到两块一模一样的封面同时挂着字幕。现在全墙只挑一块：
-   优先保留已经露着大半的，其次挑离镜头中心最近的那块；墙一平移就跟着搬过去。 */
+   两列同框时就会看到两块一模一样的封面同时挂着字幕。现在全墙只挑一块，并且**挑完就不挪窝**：
+   标记跟人走成本太高（换位要重切两列各 11 席、实测 22 块换槽位 + 144 次内联槽位重写，
+   再整列 FLIP；和相机平移叠在一起，就是"一滚瓦片就重排"），
+   所以只在"换了节目 / 那块被墙收掉或重建 / 墙上一块都没标"时重新挑一块。 */
 function syncPlayingTiles() {
   const folia = document.documentElement.dataset.theme === FOLIA_THEME_ID;
   const key = (state.current && state.current.showKey) || '';
   const el = document.querySelector('audio');
   const live = el ? !el.paused : false;
   const cards = [...document.querySelectorAll('#homeRecommended .pod-card')];
-  let target = null;
-  if (folia && key) {
+  const marked = cards.filter(c => c.classList.contains('is-playing-tile'));
+  /* 墙还在滚时一律不动手：除了重排，这里还会顺手 FLIP / 补块，
+     任何一次都足以在滚动手感上留下一次"卡顿 + 换位置"。停手 180ms 后再由调用方复核。 */
+  if (folia && marked.length && document.documentElement.classList.contains('wall-scrolling')) return;
+  let target = folia && key ? (marked.find(c => tileSlugOf(c) === key) || null) : null;
+  if (folia && key && !target) {
+    /* 首次标记（刚开播 / 墙刚重建 / 标记那块被回收）：挑露得最多、离镜头中心最近的一块。
+       之后不再按视口重算——滚出去就让它滚出去，想跳回来点右下角「正在播放」。 */
     const sc = document.querySelector('.main');
     const sr = (sc || document.documentElement).getBoundingClientRect();
     const score = (card) => {
@@ -532,20 +540,31 @@ function syncPlayingTiles() {
       const dy = r.top + r.height / 2 - (sr.top + sr.height / 2);
       return { area, d: Math.hypot(dx, dy) };
     };
-    // 迟滞：现在这块还露着 45% 以上就别搬——搬一次要 FLIP + 重建字幕，不能每滚一点都搬
-    const keep = cards.find(c => c.classList.contains('is-playing-tile') && tileSlugOf(c) === key && score(c).area > 0.45);
-    const cands = cards.filter(c => tileSlugOf(c) === key);
-    target = keep || cands.sort((a, b) => {
+    target = cards.filter(c => tileSlugOf(c) === key).sort((a, b) => {
       const sa = score(a), sb = score(b);
       if ((sa.area > 0) !== (sb.area > 0)) return sa.area > 0 ? -1 : 1;
       return sa.d - sb.d;
     })[0] || null;
+  }
+  /* 标记没变、墙上一块多余的都没标：只剩"直播/暂停"这一位要更新，别把 144 块全过一遍 */
+  if (target && marked.length === 1 && marked[0] === target) {
+    target.classList.toggle('is-playing-tile-live', live);
+    updateLocateBtn();
+    warmTileLyric();
+    return;
   }
   let grew = false;
   cards.forEach(card => {
     const on = card === target;
     const was = card.classList.contains('is-playing-tile');
     const changed = on !== was;
+    /* 既没变、也不在播放态，卡上也没有播放/展开留下的东西：直接跳过。
+       以前这里照样走一遍 apply()，于是每轮同步都会把全墙 143 张封面的 .pod-art
+       innerHTML 重写（paintTileArt(false)），folia 下还逐卡 restoreTileSpan（=整块重排）。
+       点右下角「正在播放」时这轮同步正压在平滑滚动上，实测 143 张封面同批重建、
+       主线程停约 78ms，就是"正在播放那块封面闪一下"的来源。 */
+    if (!changed && !on && !card.classList.contains('has-tile-lyric') &&
+        !card.querySelector('.tile-full, .tile-live-lyric, .pod-art.has-ep-art')) return;
     const apply = () => {
       card.classList.toggle('is-playing-tile', on);
       card.classList.toggle('is-playing-tile-live', on && live);
@@ -577,6 +596,45 @@ function syncPlayingTiles() {
   updateLocateBtn();
   if (target) warmTileLyric();
 }
+/* 启动恢复上次进度（暂停态）：应用启动只 loadShows + 回首页，不建 state.current，
+   底栏一直是"未在播放"。这里在首页就位后认领 myt-progress 里最新、未播完、还能解析的
+   一条：只装载并 seek 到上次位置，保持暂停，不跳路由、不出声；按播放才继续。
+   外部节目首次启动还没有 feed，先把目录取回来再决定装不装；取回期间不碰 state。 */
+let bootRestoreOn = false;
+async function restoreLastProgress() {
+  if (bootRestoreOn) return;
+  bootRestoreOn = true;
+  try {
+    if (state.current) return;
+    const entries = Object.entries(readAllProgress())
+      .filter(([, rec]) => Number(rec.t) > 5)
+      .map(([progressId, rec]) => {
+        const key = rec.key || progressId.split(':')[0];
+        const epId = progressId.slice(key.length + 1).replace(/^:/, '');
+        return { rec, key, epId, target: playTarget(key, epId) };
+      })
+      .filter(({ rec, target }) => target.ok && (!rec.d || rec.t < rec.d - 30))
+      .sort((a, b) => (b.rec.at || 0) - (a.rec.at || 0));
+    const best = entries[0];
+    if (!best || !best.target.show) return;
+    if (app.route && app.route.page !== 'home') return;
+    const show = best.target.show;
+    let ep = best.target.ep || null;
+    if (!ep) {
+      const feed = await ensureShowFeed(show).catch(() => null);
+      if (!feed) return;
+      ep = feed.episodes.find(item => item.id === best.epId) || null;
+    }
+    if (!ep) return;
+    // 取 feed 可能花了几秒；用户已经自己点了别的页/别的集就让路
+    if (state.current || (app.route && app.route.page !== 'home')) return;
+    app.autoplay = false;                       // 只装不播：启动恢复是暂停态
+    const loaded = await loadShow(show.slug, ep.id, { strict: true });
+    if (!loaded || state.current?.id !== ep.id) return;
+    syncPlayingTiles();                          // 底栏和墙上补"正在播放"标记（暂停也标）
+  } catch (e) { /* 启动恢复失败不能挡启动 */ }
+}
+document.addEventListener('myt:boot-home', restoreLastProgress);
 /* 字幕数据是异步到的：播放态瓦片先被标出来，cue 还在路上时字幕块是空的，
    如果这时按了暂停（没有 timeupdate）就会一直空着。这里短轮询几次把它填上。 */
 let tileLyricWarm = 0;
@@ -1792,8 +1850,9 @@ function resizeFoliaPlane() {
   const maxLeft = Math.max(0, sc.scrollWidth - sc.clientWidth);
   sc.scrollLeft = Math.min(maxLeft, Math.max(0, Math.round(prevLeft * (oldW ? newW / oldW : 1))));
   /* 宽度换了，块宽也换了，但纵向没跟着动：把窗口改矮时展开的卡会留在原来的纵向位置，
-     直接从画面上方飞出去（实测 h 880→680 后卡顶在 -455）。所以重排完按新视口再对准一次。 */
-  const focus = sc.querySelector('.pod-card.is-peek, .pod-card.is-playing-tile');
+     直接从画面上方飞出去（实测 h 880→680 后卡顶在 -455）。所以重排完按新视口再对准一次。
+     只对准手动撑开的那张：播放标记是"钉在原地的"，跟着它跑等于改窗口就把镜头拖走。 */
+  const focus = sc.querySelector('.pod-card.is-peek');
   if (focus) {
     const r = focus.getBoundingClientRect();
     const sr = sc.getBoundingClientRect();
@@ -2214,6 +2273,8 @@ function bindFoliaCamera(sc) {
     idle = setTimeout(() => {
       idle = 0;
       document.documentElement.classList.remove('wall-scrolling');
+      /* 停手后复核一次：标记是钉住的，这一步只在"标记那块被墙收掉了"或"刚开播还没标"时才有活干。 */
+      schedulePlayingSync();
     }, 180);
     if (raf) return;
     raf = requestAnimationFrame(() => {
@@ -3488,7 +3549,7 @@ async function renderEpisode(key, epId) {
   view.innerHTML = '<div class="ep-head"><button class="crumb-link" type="button" data-open-podcast="' + esc(show.slug) + '">← ' +
     esc(show.name) + '</button><span class="ep-head-meta">' + (ep.date ? formatDate(ep.date) : '') +
     (fmtDuration(ep.duration) ? ' · ' + esc(fmtDuration(ep.duration)) : '') + '</span></div>' +
-    '<div class="detail-hero ep-hero">' + episodeCover(ep, show) + '<div class="ep-hero-body">' +
+    '<div class="detail-hero ep-hero">' + episodeCover(ep, show, 480) + '<div class="ep-hero-body">' +
     '<div class="eyebrow">EPISODE</div><h1 class="ep-title">' + esc(ep.title || '(无标题)') + '</h1>' +
     '<div class="detail-meta"><span>' + esc(show.name) + '</span>' +
     (subtitleEpisodeLabel(show, ep) ? '<span>' + subtitleEpisodeLabel(show, ep) + '</span>' : '') + '</div>' +

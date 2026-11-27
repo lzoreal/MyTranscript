@@ -103,12 +103,17 @@ html[data-theme] .sidebar {
     opacity var(--motion-slow) var(--ease);
 }
 html[data-theme] .sidebar::-webkit-scrollbar { width: 0; height: 0; }
-/* 默认收起；点悬浮钮展开（body 去掉 nav-collapsed）就滑出这支浮条 */
+/* 默认收起；点悬浮钮展开（body 去掉 nav-collapsed）就滑出这支浮条。
+   显隐只走 transform/opacity：这块一旦用 display 切换，展开就没有过渡帧可插
+   （display 不可插值），实测第一帧就已经是完整 44px 宽的整条，看起来就是"弹出"。 */
 html[data-theme] body:not(.nav-collapsed) .sidebar {
   display: flex;
   transform: translate(0, -50%);
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
+  transition: transform 220ms cubic-bezier(.22,.61,.36,1), opacity 180ms cubic-bezier(.22,.61,.36,1),
+    visibility 0s linear;
 }
 
 html[data-theme] .brand {
@@ -1480,8 +1485,15 @@ html[data-theme] .brand { display: none; }
 /* 无人使用就退场：侧栏缩回左缘外，搜索条上浮淡出；两者都保留一块感应区，
    鼠标回到原位置时再原路出现。手动收起侧栏（nav-collapsed）不受影响。 */
 html[data-theme] body.nav-auto-idle:not(.nav-collapsed) .sidebar {
-  /* 静置时整条撤掉；不用 transform 移出屏幕，避免 backdrop 层在 WebView2 里留影 */
-  display: none;
+  /* 静置时滑出左缘，不要 display:none——display 不可插值，唤出就退化成"硬切"。
+     这一版侧栏已经是无模糊实底（上面的 .sidebar 覆盖把 backdrop-filter 关了），
+     transform 移出不会在 WebView2 里留影；visibility 延后到滑完再收，Tab 也进不来。 */
+  transform: translate(-140%, -50%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 220ms cubic-bezier(.22,.61,.36,1), opacity 180ms cubic-bezier(.22,.61,.36,1),
+    visibility 0s linear 220ms;
 }
 html[data-theme] body.nav-auto-idle:not(.nav-collapsed).on-home #page-home::after {
   /* 墙页左缘的回归锚点：6×72 烟熏玻璃钉，中心一道珊瑚刻线 */
@@ -1621,10 +1633,12 @@ html[data-theme] body.player-open .dock {
     inset 0 1px 0 rgba(255, 255, 255, 0.09);
   translate: -50% 0;
   overflow: hidden;
-  will-change: width;
-  transition: width var(--motion-slow) cubic-bezier(0.2, 0.9, 0.2, 1),
-    translate var(--motion-normal) var(--ease),
-    box-shadow var(--motion-normal) var(--ease);
+  will-change: auto;
+  /* 宽度不进过渡：300→700 逐帧插值等于每帧重排一次 700px 宽的玻璃条（含 18px 背板模糊
+     的重栅格化），实测首两帧 44ms/61ms 空转、第三帧直接从 300 跳到 612，后面 100ms 只挪
+     16px —— 观感就是"卡两下、猛一跳、再拖尾"。宽度一帧到位、展开出来的控件用淡入补，
+     只留 translate 这条真正能合成的过渡。 */
+  transition: translate var(--motion-normal) var(--ease);
 }
 /* 缩起态：真正的胶囊，底部留一根 2px 进度发丝 */
 html[data-theme] body:not(.player-open) .dock:not(:hover):not(:focus-within) {
@@ -1653,6 +1667,27 @@ html[data-theme] body:not(.player-open) .dock:not(:hover):not(:focus-within) .pb
 html[data-theme] body:not(.player-open) .dock:not(:hover):not(:focus-within) .pbar .track::after { display: none; }
 html[data-theme] body:not(.player-open) .dock:not(:hover):not(:focus-within) .pbar .pfill { height: 2px; }
 html[data-theme] body:not(.player-open) .dock:not(:hover):not(:focus-within) .pbar .pfill::after { display: none; }
+
+/* 展开时新露出的控件用 160ms 淡入补上：宽度那一帧已经到位，控件再"长"出来，
+   比让整条玻璃逐帧重排/重模糊要便宜得多，也不会再有第三帧直接跳 300px 的观感。 */
+@keyframes dock-ctl-in {
+  from { opacity: 0; translate: 0 5px; }
+  to { opacity: 1; translate: 0 0; }
+}
+html[data-theme] body:not(.player-open) .dock:hover .deck-lab,
+html[data-theme] body:not(.player-open) .dock:hover .epstep,
+html[data-theme] body:not(.player-open) .dock:hover .skipbtn,
+html[data-theme] body:not(.player-open) .dock:hover .dockquick,
+html[data-theme] body:not(.player-open) .dock:hover .docktools,
+html[data-theme] body:not(.player-open) .dock:hover .pmeta,
+html[data-theme] body:not(.player-open) .dock:focus-within .deck-lab,
+html[data-theme] body:not(.player-open) .dock:focus-within .epstep,
+html[data-theme] body:not(.player-open) .dock:focus-within .skipbtn,
+html[data-theme] body:not(.player-open) .dock:focus-within .dockquick,
+html[data-theme] body:not(.player-open) .dock:focus-within .docktools,
+html[data-theme] body:not(.player-open) .dock:focus-within .pmeta {
+  animation: dock-ctl-in 160ms cubic-bezier(.22,.61,.36,1) both;
+}
 
 html[data-theme] .dock .dockrow { gap: 12px; }
 html[data-theme] .dock .nowplay { gap: 11px; }

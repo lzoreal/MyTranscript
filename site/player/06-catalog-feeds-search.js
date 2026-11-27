@@ -455,7 +455,7 @@ function coverHTML(show, cls, px) {
   return '<div class="' + (cls || 'pod-art') + '" style="' + coverGrad(show?.key || show?.slug || name) + '"><span>' +
     esc(initialsOf(name)) + '</span>' + img + '</div>';
 }
-function episodeCover(ep, show, px) {
+function episodeCover(ep, show, px = 96) {
   const art = ep?.img || show?.artwork || '';
   const img = art
     ? '<img src="' + esc(coverSrc(art, px)) + '" data-raw="' + esc(smallArtwork(art) || art) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="__coverErr(this)">'

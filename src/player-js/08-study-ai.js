@@ -202,8 +202,10 @@ function resetSidebarSettings() {
 }
 function openSettingsPane(pane, options = {}) {
   if (!options.force) {
+    /* 只有「依赖字幕」的三栏在没有字幕时没内容可看，退到插件页。
+       AI 接口（study 分栏）不退：它存的是服务商 / 地址 / Key / 模型，
+       学英语插件关着时，本集问答、广告区间、摘录仍然读这一份配置。 */
     if (!subtitlePluginOn() && ['reader', 'study', 'models'].includes(pane)) pane = 'plugins';
-    if (!studyPluginOn() && pane === 'study') pane = 'plugins';
   }
   document.querySelectorAll('#settingsMenu button').forEach(button => button.classList.toggle('active', button.dataset.pane === pane));
   document.querySelectorAll('.settings-pane').forEach(el => el.classList.toggle('active', el.id === 'pane-' + pane));

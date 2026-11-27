@@ -1271,6 +1271,31 @@ assert.strictEqual(coverageHTML({ builtin: false, episode_count: 1, transcript_c
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
+class StartupResumeTests(unittest.TestCase):
+    def test_boot_restores_last_progress_in_paused_state(self):
+        """启动要认领 myt-progress 里最新一条未播完的记录，但只装载不自动出声。
+
+        启动只 loadShows + 回首页，不建 state.current，底栏一直“未在播放”；
+        恢复必须保持暂停（app.autoplay=false）、不跳路由，并在用户已经接手时让路。
+        """
+        host = (ROOT / "src" / "player-js" / "04-local-audio-plugin-host.js").read_text(encoding="utf-8")
+        pages = (ROOT / "src" / "player-js" / "07-routes-pages.js").read_text(encoding="utf-8")
+        self.assertIn("document.dispatchEvent(new Event('myt:boot-home'))", host)
+        self.assertIn("document.addEventListener('myt:boot-home', restoreLastProgress)", pages)
+        self.assertLess(host.index("applyRoute()"), host.index("myt:boot-home"),
+                        "恢复要在 applyRoute 之后：首页/底栏已就位再认领")
+        body = pages[pages.index("async function restoreLastProgress"):
+                     pages.index("document.addEventListener('myt:boot-home', restoreLastProgress)")]
+        self.assertIn("sort((a, b) => (b.rec.at || 0) - (a.rec.at || 0))", body)
+        self.assertIn("(!rec.d || rec.t < rec.d - 30)", body)
+        self.assertIn("if (app.route && app.route.page !== 'home') return;", body)
+        self.assertIn("app.autoplay = false", body)
+        self.assertIn("loadShow(show.slug, ep.id, { strict: true })", body)
+        self.assertIn("if (state.current || (app.route && app.route.page !== 'home')) return;", body)
+        self.assertIn("syncPlayingTiles()", body)
+        self.assertNotIn("navigate('player'", body, "启动恢复不能把用户从首页拽进播放页")
+
+
 class PlayerCardSemanticsTests(unittest.TestCase):
     def test_folia_wall_arrow_navigation_covers_both_axes(self):
         """箭头在墙上是二维空间选格，不是只管上下；四个方向都得有候选。"""
@@ -1302,6 +1327,21 @@ assert.strictEqual(pick('up', 2), null, '顶行再往上没有整块在前方的
         proc = run_node(self, "wall-neighbor.js", body + case)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("nearestWallCard(wall, cards)", src)
+
+    def test_sync_playing_tiles_skips_untouched_cards(self):
+        """同步播放标记时，没变、也不在播放态的卡必须整段跳过。
+
+        以前这里照样走 apply() → paintTileArt(card, false)，会把全墙 143 张封面的
+        .pod-art innerHTML 重写一遍（folia 下还逐卡 restoreTileSpan=整块重排）。
+        点右下角「正在播放」时这轮同步正压在平滑滚动上，实测 143 张封面同批重建、
+        主线程停约 78ms，就是“正在播放那块封面闪一下”的来源。
+        """
+        src = (ROOT / "src" / "player-js" / "07-routes-pages.js").read_text(encoding="utf-8")
+        body = src[src.index("function syncPlayingTiles"):src.index("/* 字幕数据是异步到的")]
+        self.assertIn("if (!changed && !on && !card.classList.contains('has-tile-lyric') &&", body)
+        self.assertIn("!card.querySelector('.tile-full, .tile-live-lyric, .pod-art.has-ep-art')) return;", body)
+        self.assertLess(body.index("!changed && !on"), body.index("const apply = () => {"),
+                        "守卫必须在 apply 之前：否则每次同步仍会跑到 paintTileArt(false)")
 
     def test_card_link_and_subscribe_button_are_siblings(self):
         page = player_page()

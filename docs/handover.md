@@ -1030,6 +1030,12 @@ Space 会在 keyup 时再触发一次那个按钮自己的动作。
 每个分块 180 秒，镜像卡住会失败退出而不是把界面吊在「下载中」。另外每一行加了「目录」
 按钮（`explorer` 打开模型目录），`asr_models` 现在跑在阻塞线程池里（首次搬 41 MB 老模型不再
 卡主线程），并额外返回 `part` 字节数。
+
+**删除「不生效」的根因（2026-11-27 修复）**：`migrate_legacy` 原先在每次 `asr_models` /
+`asr_prepare` 都跑，删掉 `models/en-mini` 后老目录 `sherpa-en-20M` 还在，同一次刷新就把
+41 MB 原样拷回来（现场证据：`model.json` 是删除当下新写的，四个 onnx 保留老 mtime）。
+现在搬迁成功后写 `models/.legacy-en-mini-migrated`，此后不再搬；`asr_remove("en-mini")`
+先写标记再删目录，并把 ProgramData 与旧 `app_data` 两处 `sherpa-en-20M` 一起清掉。
 ## 桌面壳：自动翻译（2026-11-18）
 
 设置 → 文字稿与字幕里新增「自动翻译」。翻译请求由 Rust 代发（`tr_translate`，`src/translate.rs`），
@@ -2946,3 +2952,172 @@ discover/stats 命中 0；播放页仅两集英文标题里的 “Study” 误�
 手打 `#/bookmarks` 落到 `#/favorites`；模块行里没有「书签」；首页第三格 `display:none`；
 字幕打开后书签行、书签页、统计格全部回来。41 个测试 0 失败，8 组插件矩阵 console 0 error。
 截图：`shots/plugin/w1-home-subs-off.png`、`w2-settings-modules-subs-off.png`、`w3-bookmarks-redirect.png`、`w4-home-subs-on.png`。
+
+## 十四、2026-11-27 第二轮全量测试：4 个真 bug
+
+1. **设置「AI 接口」跳错页**（`08-study-ai.js` 的 `openSettingsPane`）。学英语插件关着时，
+   代码把 `study` 分栏改道到「插件」页，菜单高亮也跟着跳过去。这一栏存的是服务商 / 地址 / API Key / 模型，
+   本集问答、广告区间、摘录都读这份配置——关掉学英语就再也进不去 AI 配置。现在只有依赖字幕的三栏
+   （`reader` / `models`，以及字幕关闭时的 `study`）退到插件页，字幕开着时「AI 接口」直接停在 `pane-study`。
+2. **播控台（console）主题窄窗首页两列叠字**（`site/player.css`）。桌面版是
+   `grid-template-columns:minmax(0,1fr) 392px` 的六行栅格，390 宽下变成 `0px + 392px`，
+   左栏被压成 0、右栏压到左栏上，列表横向溢出 28px。新增 `@media (max-width:860px)`：整页改单列竖排，
+   头条里「画面 + 302px 文字块」也改上下两块；`#homeStats` 保持三列。
+3. **播控台「展开简介」对比度 4.31:1**（12px 文字压 `--dim`）。改 `--muted`（约 6.8:1）。
+4. **内置 `home` 插件改代码后没重签**（上一轮遗留）。`apps/windows/builtin-plugins/home/main.js`
+   改过、`plugin.json` 的 signature 还是旧的，宿主以「签名校验失败」拒载：首页少了插件提供的内容，
+   重载时还会弹出阻塞式「允许运行？」弹层。修法：`python scripts/sign_plugin.py apps/windows/builtin-plugins/home`，
+   再把 `plugin.json` 与 `main.js` 同步到 `C:\ProgramData\MyTranscript\plugins\home`；插件卡恢复「签名已验证 · 已授权运行」。
+   新增守护测试 `tests/test_sign_plugin.py::BuiltinPluginSignatureTests`：用 `plugins.rs` 里固化的公钥验证
+   所有带 signature 的内置插件，改内容忘重签会直接让测试失败（不需要私钥，CI 也能跑）。
+
+本轮还验证过的行为（均正常）：队列加入/移除、模块开关（关搜索后 `#/search` 回首页）、文字稿库索引检索、
+书签收藏与删除、笔记新增删除、跨节目切集换音频源、连续播放模式播完自动下一集（并已改回「播完即停」）、
+320/600/1024/1920 四档宽度 × 13 主题仅 `folia-poster` 首页海报墙按设计横滚。
+
+## 十五、2026-11-27 首页侧栏与悬浮底栏的展开动画
+
+用户反馈：`folia-poster` 首页的左缘侧栏、悬浮底栏，"展开"都不流畅。实测结论是两处都不算动画，
+是结构问题，不是帧率问题：
+
+1. **侧栏根本没有过渡帧**。静置态的规则是 `body.nav-auto-idle:not(.nav-collapsed) .sidebar { display:none }`，
+   鼠标碰左缘 8px 时去掉 `nav-auto-idle`，`display:none → flex` 是一次硬切；CSS 里那条
+   `transition: width/height/left/padding/border-radius/transform/opacity` 在唤出路径上是死代码
+   （`display` 不可插值）。逐帧采样：第 1 帧就已经是完整 44×457 的整条。
+   修法：静置态改成 `transform: translate(-140%, -50%)` + `opacity:0` + `visibility:hidden`，
+   展开 220ms `cubic-bezier(.22,.61,.36,1)`；`visibility` 用 `transition: … 0s linear 220ms` 延后收，
+   滑完再退出 Tab 焦点。实测 x 从 -47.6 一帧帧走到 14、opacity 0→1，是真的滑入。
+2. **底栏在逐帧重排一条 700px 的玻璃条**。缩起态 300px、展开 700px，宽度用 240ms
+   `cubic-bezier(.2,.9,.2,1)` 插值：这条曲线前 23% 的时间就走完 70% 的距离，于是实测 hover 后
+   先空转两帧（44ms、61ms），第三帧直接 300→612，剩下 100ms 只挪 16px，观感是"卡两下、猛一跳、再拖尾"。
+   逐帧改宽度还要每帧重栅格化 `backdrop-filter: blur(18px)` 的背板。修法：宽度不进过渡（一帧到位，
+   只保留 `translate` 这条可合成过渡），hover 新露出的 7 个控件（`deck-lab/epstep/skipbtn/dockquick/
+   docktools/pmeta`）用 `@keyframes dock-ctl-in` 160ms 淡入 + 上移 5px；同时去掉 `will-change: width`
+   （width 不能合成，只会白占一层内存）。
+3. **残余成本（未改）**：无障碍树启用时，hover 打开这 7 个控件会带一次整页 AX 重建
+   （trace 里 `LocalFrameView::RunAccessibilitySteps` 两笔共 137ms，单笔 70ms）。
+   用 `--disable-renderer-accessibility` 起同一个包，底栏展开 400ms 内 65 帧、最长 33ms；
+   正常起（带 AX）只有 20 帧 / 10 个长帧。这一层要看 WebView2 的 UIA 默认行为，
+   下一步若还觉得顿，优先查这里（把 display 开合换成常驻 0 宽 + `aria-hidden` 同步，或做双层交叉淡入）。
+
+改动文件：`themes/folia-poster.css`（侧栏静置态 + `.dock` 过渡 + `dock-ctl-in`），
+`themes/folia-poster.json` 与 `site/themes-defaults.js` 由 `python scripts/build_theme_packs.py` 自动同步。
+41 个测试 0 失败；壳已重编装机。
+
+### 十五·补：首页有单集在播时，下滑会让瓦片重排
+
+现象：首页（`folia-poster` 二维墙）上有"正在播放"的单集时，一往下滚，整片瓦片会换位置。
+
+原因在 `syncPlayingTiles()`：正在播放的那一块会被顶成 6×6 的锚点，占掉 12 席块里的 6×6，
+其余 11 席按"离原槽位最近"重切（`applyBlockLayout`，坐标写死成内联 gridColumn/gridRow）。
+而它是"跟着镜头走"的——滚一点，`schedulePlayingSync` 以 160ms 节流重算一次，
+一旦当前这块露出不足 45%，就把标记搬到同节目离视口中心最近的那一块（墙里同一档节目每列各一份）。
+搬一次 = 旧列 11 席重切 + 新列 11 席重切（实测 22 块换槽位、144 次内联槽位重写）+ 两列 FLIP。
+和相机平移叠在一起，就是"一滚瓦片就重排"。实测阈值 45% 时，滚 1200px 触发 3 次迁移。
+
+改法（`src/player-js/07-routes-pages.js`）：先试过"滚动期间冻结 + 迟滞降到 8%"，
+实测滚动中确实 0 次换位，但每次停手仍会跳一次（滚得累就跳得勤），于是按用户拍板
+**彻底取消跟随**——标记挑完就不挪窝。现在的规则：
+
+- 只有三种情况重新挑一块：换了正在播放的节目、标记那块被墙回收/重建（节点没了，
+  比如 `rebuildFoliaSides` 换列）、或墙上一块都没标（刚开播 / 刚进首页）；
+- 挑的时候按"露得最多 → 离镜头中心最近"打分，挑完就固定在那个 DOM 节点上，
+  不按视口重算、不做迟滞、不再 FLIP 搬家；
+- 墙还在滚（`<html>` 挂 `wall-scrolling`）且已有标记时直接 return，连 144 块 class 都不过一遍；
+- 标记没变且多余标记为 0 时走快速分支：只同步 `is-playing-tile-live`（在播/暂停）就返回；
+- 想回到正在播放那块，点右下角「正在播放」（`centerTile` + `locate-flash`），实测把
+  `scrollTop` 从 2293 收到 51、标记块中心与视口中心偏差 0；
+- `resizeFoliaPlane` 的对准目标收窄成"只有 `is-peek`"：以前改窗口尺寸会顺带把镜头拖到
+  播放块上，标记钉住后不该再跟着跑。
+
+实测（播放 The Daily 后回首页，滚 10 档 120px）：被标记的节点全程只有 1 个、
+`is-playing-tile` 只加过一次、标记块的屏幕 y 相邻样本无一次 >250px 跳变。
+剩下的槽位重写全部来自纵向无限墙的整块搬行（`rotateWallRows`，每次全墙 144 席行号整体平移一块，
+`scrollTop` 反向补偿一块高，像素不动），与"播放标记搬家"无关。
+
+**定位点击不再重建全墙封面（2026-11-27 再修）**：标记钉住之后还剩一处：`syncPlayingTiles()`
+的 `cards.forEach` 对"没变化、也不在播放态"的卡照样执行 `apply()` → `paintTileArt(card, false)`。
+后者一旦 `baseArtHtml` 已快照就 `art.innerHTML = baseArtHtml`，把每张 `.pod-art` 的 `<img>` 换成新节点；
+folia 下还会逐卡 `restoreTileSpan` → `applyBlockLayout`（整块重排）。实测点一次右下角「正在播放」定位，
+滚动触发的那轮同步一次产生 143 张封面重建、主线程停约 78ms（帧间隔 654→738ms 出现 84ms 空洞），
+跟在平滑滚动上就是"正在播放那块封面闪一下"。
+
+改法：在该循环开头加守卫——`!changed && !on` 且卡上没有 `.has-tile-lyric`、`.tile-full`、
+`.tile-live-lyric`、`.pod-art.has-ep-art` 残留时直接 `return`。这样首次标记那一轮也不再顺手重刷
+另外 143 块；只有真的从播放态退出（`was === true`）或带残留的卡才走清理。
+`baseArtHtml` 仍在 `paintTileArt(card, true)` 第一次接管时快照（那一刻 art 里还是节目封面），
+退出时还原成节目封面，不会把分集封面固化进快照。
+测试：`tests/test_player.py` 的 `test_sync_playing_tiles_skips_untouched_cards` 锁住守卫位置与条件。
+
+
+## 十六、2026-11-27 悬浮底栏：封面/标题进字幕页、「更多」里失效的四个按钮
+
+用户报的两件事，其实是同一条根因的两面：底栏的大部分阅读入口都假设"当前在播放页"。
+
+### 封面 / 标题点开是「剧集信息」，不是字幕页
+
+`#cover`、`#openDetailsText` 原来都直接 `openDetails()`。改成：
+
+- 不在播放页（`body` 没有 `player-open`）时，先 `navigate('player', [state.current.showKey, state.current.id])`，
+  落到这一集的字幕页就停手，不顺手把「剧集信息」也弹出来；
+- 已经在播放页时保持原行为（`openDetails()`）——那个页面里它是信息入口，不是导航入口；
+- 没在播任何一集时 `showToast('先在剧集列表里选一集，再打开这个工具。')`。
+
+函数在 `05-transport-transcript-nav.js`：`ensurePlayerPage()` / `openDockNowPlaying()`；
+`skeletons/base.html` 里两个元素的 `title` 改成「打开这一集的字幕页」。
+
+### 「更多」里有四个按钮在首页点了没反应
+
+根因是 CSS 而不是绑定：`player.css` L1169 有一条
+
+```
+body:not(.player-open) .coverframe, .jumppill, .typesheet,
+body:not(.player-open) .details, .drawer, .scrim { display:none!important }
+```
+
+所以在首页点「剧集信息 / 全部单集 / 阅读排版」时，`class="on"` 确实翻上去了，
+但元素是 `display:none`（实测 `#details` 拿到 `on` 后 rect 仍是 0×0），看着就是按钮没反应；
+「本集章节」能弹出面板，但首页没有字幕节点，插件读不到章节，只剩"该集没有章节信息"的空态。
+
+改法：这四个按钮统一先走 `ensurePlayerPage()`，落到这一集的播放页再开面板
+（`detailsBtn`/`drawerBtn` 在 05、`typeBtn` 在 01 用 `lazyFn('05-transport-transcript-nav','ensurePlayerPage')`、
+`chapterBtn` 在 10）。
+
+实测（The Daily 在播、先回首页再点）：四个按钮都会把 hash 切到
+`#/player/the-daily/35451939-…`，并且面板拿到非零尺寸
+（details 360×609、drawer 368×880、typeSheet 320×461、chapterSheet 300×129）。
+
+### 顺带修的：底栏「外观与主题」点了不变
+
+`themeBtn` 是深浅色切换键，切的是 `lastDark` / `lastLight` 这两个记忆。
+实测这两个值都存成 `prototype` 时，点它等于把同一个 id 再设一遍，`data-theme` 不变，
+表现就是"按钮不生效"。`13-theme.js` 初始化处补一条：两个记忆撞成同一档时，
+按这一档的明暗给另一侧补一个默认（亮→补深色档，暗→补浅色档）。
+实测：`prototype(light) → spotify(dark) → prototype → spotify` 可来回。
+
+## 十七、2026-11-27 启动恢复上次进度（暂停态）
+
+现象：应用关掉重开，底栏一直"未在播放"，只有首页「上次停在这里」卡有进度，看起来像进度丢了；
+`myt-progress` 其实还在。
+
+原因是启动走 `initPlayer()`：只 `loadShows` + `navigate('home')`，不建 `state.current`，
+底栏/迷你播放器没有东西可显示；`myt-progress` 只有用户点「继续收听」卡（`data-resume` →
+`playEpisode(key, ep, t)`）时才被认领。
+
+改法（`04-local-audio-plugin-host.js` + `07-routes-pages.js`）：`applyRoute()` 之后发一次
+`myt:boot-home`，`07` 的 `restoreLastProgress()` 接住：
+
+- 只在 `state.current` 为空、路由仍是 `home` 时做；不跳路由、不自动出声；
+- 从 `myt-progress` 里挑 `t > 5`、未播完（`t < d - 30`）、`playTarget` 还能解析、按 `at` 最新的一条；
+- 该集不在内置最近一截里时，先 `ensureShowFeed(show)` 把目录取回来（这步不碰 `state`）；
+  取回后如果用户已经自己点了别的页/别的集，就让路；
+- `app.autoplay = false` → `loadShow(show.slug, ep.id, { strict: true })`：选中该集，
+  `resumeEp/resumeAt` 由 `loadedmetadata` 自动 seek（5s < t < d-10s），停在暂停态；
+- 装载后补一次 `syncPlayingTiles()`：暂停不触发 `pause` 事件时，墙上的"正在播放"标记也能亮。
+
+实测口径：关掉重开 → 首页底栏出现该集封面与 `已听 mm:ss / 总长`，播放键是暂停态；
+点播放从上次位置继续，不会自动出声。浏览器起 `site/player.html` 验证（seed
+`myt-progress` 的 `t=126`）：底栏停在 `02:06 / 44:25`、`audio.paused=true`、
+`audio.currentTime=126`，hash 仍是 `#/home`；清空 `localStorage` 再开，则底栏 `hidden`、
+标题回到"未在播放"，没有多余请求。测试：
+`tests/test_player.py::StartupResumeTests::test_boot_restores_last_progress_in_paused_state`。

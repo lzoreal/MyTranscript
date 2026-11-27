@@ -347,6 +347,18 @@ try {
   lastDark = known(REMOVED_THEME_FALLBACK[lastDark] || lastDark) || 'spotify';
   lastLight = known(REMOVED_THEME_FALLBACK[lastLight] || lastLight) || 'ledger';
   lastBuiltin = known(REMOVED_THEME_FALLBACK[lastBuiltin] || lastBuiltin) || 'ledger';
+  /* 深浅两侧记成同一档时，底栏「外观与主题」点下去等于把同一个 id 再设一遍：
+     data-theme 不变、CSS 不变，看着就是"这个按钮不生效"。两侧撞车时按这一档的明暗
+     给另一侧补一个默认（亮 → 补深色，暗 → 补浅色），切换键立刻可用。 */
+  if (lastDark === lastLight) {
+    const sameLight = LIGHT_THEMES.has(lastLight);
+    const other = themeBtns().find(b => b.dataset.theme !== lastLight
+      && LIGHT_THEMES.has(b.dataset.theme) !== sameLight);
+    if (other) {
+      if (sameLight) lastDark = other.dataset.theme;
+      else lastLight = other.dataset.theme;
+    }
+  }
   localStorage.setItem('myt-theme-dark', lastDark);
   localStorage.setItem('myt-theme-light', lastLight);
   localStorage.setItem('myt-theme-base', lastBuiltin);

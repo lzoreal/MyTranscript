@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -114,6 +115,65 @@ class SignPluginTests(unittest.TestCase):
     def test_missing_signature_is_not_verified(self):
         d = self.plugin()
         self.assertEqual(self.mod.main(["sign_plugin.py", str(d), "--verify"]), 1)
+
+
+@unittest.skipUnless(HAVE_CRYPTO, "未安装 cryptography，跳过签名校验")
+class BuiltinPluginSignatureTests(unittest.TestCase):
+    """内置插件只要写了 signature，就必须能被壳里固化的公钥验过。
+
+    踩过的坑：改了 `apps/windows/builtin-plugins/<id>/main.js` 却忘了重签，
+    宿主直接以「签名校验失败」拒载，首页少掉插件提供的一整块内容，
+    而且重新加载时还会弹出阻塞式授权弹层。这里用公钥验签，不需要私钥，
+    所以 CI 也能跑。"""
+
+    BUILTIN = ROOT / "apps" / "windows" / "builtin-plugins"
+    RUST = ROOT / "apps" / "windows" / "src-tauri" / "src" / "plugins.rs"
+
+    def _pubkeys(self):
+        text = self.RUST.read_text(encoding="utf-8")
+        start = text.index("PLUGIN_PUBKEYS")
+        end = text.index("];", start)
+        block = text[start:end]
+        return re.findall(r'"([0-9a-f]{64})"', block)
+
+    def test_signed_builtin_plugins_verify(self):
+        pubkeys = self._pubkeys()
+        self.assertTrue(pubkeys, "plugins.rs 里必须至少有一把内置公钥")
+        spec = importlib.util.spec_from_file_location("sign_plugin_builtin", SCRIPT)
+        sign = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sign)
+        checked = 0
+        problems = []
+        for d in sorted(p for p in self.BUILTIN.iterdir() if p.is_dir()):
+            manifest_path = d / "plugin.json"
+            if not manifest_path.is_file():
+                continue
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            signature = str(manifest.get("signature") or "").strip()
+            if not signature:
+                continue
+            meta = sign.manifest_meta(manifest)
+            files = sign.plugin_files(d, manifest)
+            digest = sign.digest(
+                str(manifest.get("id") or d.name), str(manifest.get("version") or ""), meta, files
+            )
+            ok = False
+            for pubkey in pubkeys:
+                try:
+                    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+                    Ed25519PublicKey.from_public_bytes(bytes.fromhex(pubkey)).verify(
+                        bytes.fromhex(signature), digest.encode("utf-8")
+                    )
+                    ok = True
+                    break
+                except Exception:
+                    continue
+            checked += 1
+            if not ok:
+                problems.append(d.name)
+        self.assertEqual(checked > 0, True, "至少应有一个带签名的内置插件")
+        self.assertEqual(problems, [], f"这些内置插件改了内容却没重签：{problems}（跑 python scripts/sign_plugin.py <目录>）")
 
 
 if __name__ == "__main__":
