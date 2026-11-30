@@ -3275,12 +3275,19 @@ FLIP 合成缩放也试过：能跑通（反转帧 scaleX(0.4286) + 子元素反
 本地 `scripts/build_android.ps1` 不再作为出包途径，只在诊断时参考。安卓包统一由
 `.github/workflows/android.yml` 构建（手动 `workflow_dispatch` 或推 `android-v*` 标签）：
 
-- runner `windows-latest` + JDK 21 + NDK 28.2.13676358，交叉编 `aarch64-linux-android`；
+- runner `ubuntu-latest` + JDK 21 + NDK 28.2.13676358，交叉编 `aarch64-linux-android`。
+  安卓交叉编译本来就不挑宿主：Linux 版 NDK 工具链更省事，也没有 Windows 上
+  `os error 145`（cargo 清 `out/probe`）那类目录清理毛病。桌面壳的 Windows 包仍走
+  `app-build.yml` 的 windows runner。
 - `gen/android` 被 `.gitignore` 排除，CI 每次 `tauri android init --ci` 重新生成；
+  生成后把 `compileSdk/targetSdk` 钉到 36（模板要 37，runner 上没有预览版 platform）。
+- Tauri 的 gradle rust 插件靠 `npm run tauri` 编 rust，所以 `apps/windows/src-tauri`
+  里有一个只为提供该入口的 `package.json`（本项目没有 npm 前端），CI 全局装
+  `@tauri-apps/cli@2` 保证这个命令存在。
 - 签名用 `apps/windows/ci/debug.keystore.b64`（本地 `~/.android/debug.keystore` 的 base64），
   保证与真机已装包同签名，可覆盖安装；换签名就要先卸载。
-- 本地为什么必须绕开 `D:\MyTranscript\target`：cargo 清 `proc-macro2` 的 `out/probe`
-  会偶发 `os error 145`（目录非空）。CI 是新目录，不受影响。
+- 产物：`mytranscript-android-arm64`（Actions artifact，约 9 MB zip），run 链接
+  `https://github.com/lzoreal/MyTranscript/actions/workflows/android.yml`。
 
 ## 词级字幕只在 Tauri 壳里加载（2026-11-30 实测）
 
