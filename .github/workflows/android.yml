@@ -56,13 +56,21 @@ jobs:
           workspaces: "apps/windows/src-tauri -> target"
           key: android-arm64
 
-      - uses: android-actions/setup-android@v3
-
-      - name: 装 Android SDK（platform 36 / build-tools / NDK）
+      # windows-latest 自带 Android SDK，不再用 setup-android（那步在 runner 上取不到 cmdline-tools 会挂）
+      - name: 装 Android SDK 组件
         shell: pwsh
         run: |
-          sdkmanager --install "platform-tools" "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" "ndk;$env:NDK_VERSION"
-          $env:ANDROID_HOME = $env:ANDROID_SDK_ROOT
+          $sdk = $env:ANDROID_SDK_ROOT
+          if (-not $sdk) { $sdk = $env:ANDROID_HOME }
+          if (-not $sdk) { throw "runner 没带 Android SDK" }
+          "ANDROID_SDK_ROOT=$sdk"
+          $sdkm = Join-Path $sdk "cmdline-tools\latest\bin\sdkmanager.bat"
+          if (-not (Test-Path $sdkm)) { throw "没有 sdkmanager：$sdkm" }
+          & $sdkm --install "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" "ndk;$env:NDK_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "sdkmanager 失败：$LASTEXITCODE" }
+          $env:ANDROID_HOME = $sdk
+          $env:ANDROID_SDK_ROOT = $sdk
+          "NDK=" + (Test-Path (Join-Path $sdk "ndk\$env:NDK_VERSION"))
 
       - name: 抓 sherpa-onnx 二进制
         shell: pwsh
