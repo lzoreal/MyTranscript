@@ -95,6 +95,21 @@ jobs:
           if (Test-Path gen/android) { Remove-Item gen/android -Recurse -Force }
           npx --yes @tauri-apps/cli@2 android init --ci
 
+      # 模板默认会要 37（预览版 platform 在 runner 上没有），统一钉到已安装的 36
+      - name: 把 compileSdk/targetSdk 钉到 36
+        shell: pwsh
+        working-directory: apps/windows/src-tauri/gen/android
+        run: |
+          $f = "app\build.gradle.kts"
+          $t = Get-Content $f -Raw
+          $t = $t -replace 'compileSdk\s*=\s*\d+', 'compileSdk = 36'
+          $t = $t -replace 'compileSdkVersion\(\d+\)', 'compileSdkVersion(36)'
+          $t = $t -replace 'targetSdk\s*=\s*\d+', 'targetSdk = 36'
+          $t = $t -replace 'targetSdkVersion\(\d+\)', 'targetSdkVersion(36)'
+          $t = $t -replace 'buildToolsVersion\s*=\s*"\d+[^"]*"', 'buildToolsVersion = "36.0.0"'
+          Set-Content $f $t -Encoding utf8
+          Select-String -Path $f -Pattern 'compileSdk|targetSdk|buildToolsVersion' | ForEach-Object { $_.Line.Trim() }
+
       - name: 交叉编译 arm64 .so
         shell: pwsh
         working-directory: apps/windows/src-tauri
