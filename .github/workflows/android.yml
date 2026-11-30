@@ -102,16 +102,30 @@ jobs:
           grep -nE "compileSdk|targetSdk|buildToolsVersion" "$f" || true
 
       # 模板的 release 没配 signingConfig，出来的全是 *-unsigned.apk，装不上（INSTALL_PARSE_FAILED_NO_CERTIFICATES）。
-      # 直接让 release 复用 AGP 自带的 debug 签名（~/.android/debug.keystore，与真机已装包同签名）。
-      - name: 给 release 打上调试签名
+      # 也不能复用 AGP 的 debug signingConfig：它会用 runner 上现场生成的证书，和真机已装的包签名不一致。
+      # 这里显式指向仓库里的 debug.keystore，保证与真机同签名、可覆盖安装。
+      - name: 给 release 配显式签名
         working-directory: apps/windows/src-tauri/gen/android
         run: |
+          base64 -d "$GITHUB_WORKSPACE/apps/windows/ci/debug.keystore.b64" > "$GITHUB_WORKSPACE/apps/windows/ci/debug.keystore"
           f=app/build.gradle.kts
-          if grep -q 'signingConfig = signingConfigs.getByName("debug")' "$f"; then
+          if grep -q 'signingConfigs.getByName("myt")' "$f"; then
             echo "already patched"
           else
-            sed -i '/getByName("release") {/a\            signingConfig = signingConfigs.getByName("debug")' "$f"
+            cat > "$RUNNER_TEMP/signing.txt" <<'EOF'
+              signingConfigs {
+                  create("myt") {
+                      storeFile = rootProject.file("../../../ci/debug.keystore")
+                      storePassword = "android"
+                      keyAlias = "androiddebugkey"
+                      keyPassword = "android"
+                  }
+              }
+          EOF
+            sed -i '/^android {/r '"$RUNNER_TEMP"'/signing.txt' "$f"
+            sed -i '/getByName("release") {/a\            signingConfig = signingConfigs.getByName("myt")' "$f"
           fi
+          sed -n '/signingConfigs {/,/^    }/p' "$f"
           sed -n '/buildTypes {/,/^    }/p' "$f"
 
       - name: 用仓库内调试签名库 + tauri CLI 出包
