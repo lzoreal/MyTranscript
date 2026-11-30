@@ -1,7 +1,8 @@
 name: Build Android APK
 
 # 安卓包：Tauri 2 + NDK 交叉编译，产物 = arm64 release APK（debug 签名，可直接覆盖安装）。
-# 只在 Actions 上编：本地不再跑 cargo/gradle（金科玉律：所有编译走 CI）。
+# 跑在 ubuntu 上：安卓交叉编译只需要 Linux 版 NDK 工具链，比 windows runner 快，
+# 也没有目录清理/行尾那类毛病（桌面壳的 Windows 包仍走 app-build.yml 的 windows runner）。
 # 手动触发即可；推 android-v* 标签会自动发 Release。
 on:
   workflow_dispatch:
@@ -28,7 +29,7 @@ env:
 
 jobs:
   android:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 90
 
     steps:
@@ -56,86 +57,65 @@ jobs:
           workspaces: "apps/windows/src-tauri -> target"
           key: android-arm64
 
-      # windows-latest 自带 Android SDK，不再用 setup-android（那步在 runner 上取不到 cmdline-tools 会挂）
-      - name: 装 Android SDK 组件
-        shell: pwsh
-        run: |
-          $sdk = $env:ANDROID_SDK_ROOT
-          if (-not $sdk) { $sdk = $env:ANDROID_HOME }
-          if (-not $sdk) { throw "runner 没带 Android SDK" }
-          "ANDROID_SDK_ROOT=$sdk"
-          $sdkm = Join-Path $sdk "cmdline-tools\latest\bin\sdkmanager.bat"
-          if (-not (Test-Path $sdkm)) { throw "没有 sdkmanager：$sdkm" }
-          & $sdkm --install "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" "ndk;$env:NDK_VERSION"
-          if ($LASTEXITCODE -ne 0) { throw "sdkmanager 失败：$LASTEXITCODE" }
-          # 后面每个 step 都是新 shell，必须写进 GITHUB_ENV 才传得下去
-          "ANDROID_HOME=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "ANDROID_SDK_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "NDK_HOME=$(Join-Path $sdk "ndk\$env:NDK_VERSION")" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "NDK=" + (Test-Path (Join-Path $sdk "ndk\$env:NDK_VERSION"))
+      - uses: gradle/actions/setup-gradle@v3
 
-      - name: 抓 sherpa-onnx 二进制
-        shell: pwsh
-        run: ./apps/windows/fetch-deps.ps1
+      - name: 装 Android SDK 组件
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$SDK/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;${NDK_VERSION}" > /dev/null
+          test -d "$SDK/ndk/${NDK_VERSION}" && echo "ndk ok"
 
       # 壳在编译期内嵌 site/，生成物必须先重建
       - name: 重建前端生成物
-        shell: pwsh
         run: |
           python scripts/build_player_js.py
           python scripts/build_theme_packs.py
           python scripts/build_skeletons.py
 
       - name: 层边界检查
-        shell: pwsh
         run: python scripts/check_layers.py
 
       - name: 初始化 Android 工程
-        shell: pwsh
         working-directory: apps/windows/src-tauri
         run: |
-          if (Test-Path gen/android) { Remove-Item gen/android -Recurse -Force }
+          rm -rf gen/android
           npx --yes @tauri-apps/cli@2 android init --ci
 
       # 模板默认会要 37（预览版 platform 在 runner 上没有），统一钉到已安装的 36
       - name: 把 compileSdk/targetSdk 钉到 36
-        shell: pwsh
         working-directory: apps/windows/src-tauri/gen/android
         run: |
-          $f = "app\build.gradle.kts"
-          $t = Get-Content $f -Raw
-          $t = $t -replace 'compileSdk\s*=\s*\d+', 'compileSdk = 36'
-          $t = $t -replace 'compileSdkVersion\(\d+\)', 'compileSdkVersion(36)'
-          $t = $t -replace 'targetSdk\s*=\s*\d+', 'targetSdk = 36'
-          $t = $t -replace 'targetSdkVersion\(\d+\)', 'targetSdkVersion(36)'
-          $t = $t -replace 'buildToolsVersion\s*=\s*"\d+[^"]*"', 'buildToolsVersion = "36.0.0"'
-          Set-Content $f $t -Encoding utf8
-          Select-String -Path $f -Pattern 'compileSdk|targetSdk|buildToolsVersion' | ForEach-Object { $_.Line.Trim() }
+          f=app/build.gradle.kts
+          sed -i -E "s/compileSdk[[:space:]]*=[[:space:]]*[0-9]+/compileSdk = 36/" "$f"
+          sed -i -E "s/compileSdkVersion\([0-9]+\)/compileSdkVersion(36)/" "$f"
+          sed -i -E "s/targetSdk[[:space:]]*=[[:space:]]*[0-9]+/targetSdk = 36/" "$f"
+          sed -i -E "s/targetSdkVersion\([0-9]+\)/targetSdkVersion(36)/" "$f"
+          sed -i -E "s/buildToolsVersion[[:space:]]*=[[:space:]]*\"[^\"]*\"/buildToolsVersion = \"36.0.0\"/" "$f"
+          grep -nE "compileSdk|targetSdk|buildToolsVersion" "$f" || true
 
-      # 不再手搓 cargo/gradle：tauri CLI 自己生成 tauri.settings.gradle、tauri.properties
-      # 并调用 NDK 交叉编译，签名取 %USERPROFILE%\.android\debug.keystore
       - name: 用仓库内调试签名库 + tauri CLI 出包
-        shell: pwsh
         working-directory: apps/windows/src-tauri
         run: |
-          $ksDir = Join-Path $env:USERPROFILE ".android"
-          New-Item -ItemType Directory -Force -Path $ksDir | Out-Null
-          [IO.File]::WriteAllBytes((Join-Path $ksDir "debug.keystore"), [Convert]::FromBase64String((Get-Content ..\ci\debug.keystore.b64 -Raw)))
-          $log = "$env:RUNNER_TEMP\tauri-build.log"
-          npx --yes @tauri-apps/cli@2 android build --target aarch64 --apk 2>&1 | Tee-Object -FilePath $log
-          if ($LASTEXITCODE -ne 0) {
-            # 直接取日志尾部：verbose 里 "error" 字样太多，关键词过滤会把真正的错误淹掉
-            $msg = (Get-Content $log -Tail 40) -join "`n"
-            $msg = $msg -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
-            if ($msg.Length -gt 6000) { $msg = $msg.Substring(0, 6000) }
-            Write-Output ("::error::" + $msg)
-            throw "android build 失败：$LASTEXITCODE"
-          }
-          Get-ChildItem gen\android\app\build\outputs\apk -Recurse -Filter *.apk | ForEach-Object {
-            "{0} {1:N0} B" -f $_.FullName, $_.Length
-          }
-          $apk = Get-ChildItem "gen\android\app\build\outputs\apk\arm64\release\*.apk" | Where-Object { $_.Name -notmatch 'unsigned' } | Select-Object -First 1
-          if ($apk) { "sha256 " + (Get-FileHash $apk.FullName -Algorithm SHA256).Hash.Substring(0, 16) }
+          mkdir -p "$HOME/.android"
+          base64 -d ../ci/debug.keystore.b64 > "$HOME/.android/debug.keystore"
+          log="$RUNNER_TEMP/tauri-build.log"
+          set +e
+          npx --yes @tauri-apps/cli@2 android build --target aarch64 --apk 2>&1 | tee "$log"
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "$code" -ne 0 ]; then
+            msg=$(tail -n 40 "$log" | sed -e "s/%/%25/g" -e "s/\r//g" | tr "\n" "\001")
+            msg=$(printf "%s" "$msg" | sed -e "s/\x01/%0A/g")
+            echo "::error::${msg:0:6000}"
+            exit "$code"
+          fi
+          find gen/android/app/build/outputs/apk -name "*.apk" -printf "%p  %s B\n"
+          apk=$(ls gen/android/app/build/outputs/apk/arm64/release/*.apk 2>/dev/null | grep -v unsigned | head -n1 || true)
+          if [ -n "$apk" ]; then echo "sha256 $(sha256sum "$apk" | cut -c1-16)"; fi
 
       - uses: actions/upload-artifact@v4
         with:
