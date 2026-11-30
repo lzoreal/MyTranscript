@@ -37,6 +37,18 @@ pub fn deploy_embedded_plugins() -> Result<usize, String> {
         std::fs::write(&path, content).map_err(|e| format!("写内置插件 {rel} 失败：{e}"))?;
         written += 1;
     }
+    // 标记内置：前端据此豁免授权弹窗、显示「内置」
+    for (rel, _) in EMBEDDED_PLUGINS {
+        if let Some(first) = rel.split('/').next() {
+            let marker = root.join(first).join(".builtin");
+            if let Some(parent) = marker.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if !marker.exists() {
+                let _ = std::fs::write(&marker, b"");
+            }
+        }
+    }
     Ok(written)
 }
 
@@ -374,7 +386,8 @@ fn plugin_view(dir_name: &str, dir: &std::path::Path, enabled_map: &HashMap<Stri
                 css = std::fs::read_to_string(dir.join(css_name)).unwrap_or_default();
             }
         }
-        let builtin = false;
+        // 部署内置插件时会落一个 .builtin 标记：这些随应用一起分发，不需要逐个授权。
+        let builtin = dir.join(".builtin").exists();
         let version = manifest.get("version").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let mut digest_files: Vec<(String, String)> = Vec::new();
         if safe_plugin_file(main_name)
