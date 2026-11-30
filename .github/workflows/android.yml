@@ -112,72 +112,35 @@ jobs:
           Set-Content $f $t -Encoding utf8
           Select-String -Path $f -Pattern 'compileSdk|targetSdk|buildToolsVersion' | ForEach-Object { $_.Line.Trim() }
 
-      - name: 交叉编译 arm64 .so
+      # 不再手搓 cargo/gradle：tauri CLI 自己生成 tauri.settings.gradle、tauri.properties
+      # 并调用 NDK 交叉编译，签名取 %USERPROFILE%\.android\debug.keystore
+      - name: 用仓库内调试签名库 + tauri CLI 出包
         shell: pwsh
         working-directory: apps/windows/src-tauri
         run: |
-          $ndk = Join-Path $env:ANDROID_SDK_ROOT "ndk\$env:NDK_VERSION"
-          $bin = Join-Path $ndk "toolchains\llvm\prebuilt\windows-x86_64\bin"
-          $env:NDK_HOME = $ndk
-          $env:CC_aarch64_linux_android = Join-Path $bin "aarch64-linux-android24-clang.cmd"
-          $env:CXX_aarch64_linux_android = Join-Path $bin "aarch64-linux-android24-clang++.cmd"
-          $env:AR_aarch64_linux_android = Join-Path $bin "llvm-ar.exe"
-          $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = $env:CC_aarch64_linux_android
-          $env:PATH = "$bin;$env:PATH"
-          cargo build --release --target aarch64-linux-android --features "tauri/custom-protocol" --lib
-          if ($LASTEXITCODE -ne 0) { throw "cargo build 失败：$LASTEXITCODE" }
-          $so = "target\aarch64-linux-android\release\libmytranscript_desktop_lib.so"
-          $dst = "gen\android\app\src\main\jniLibs\arm64-v8a"
-          New-Item -ItemType Directory -Force -Path $dst | Out-Null
-          Copy-Item $so (Join-Path $dst "libmytranscript_desktop_lib.so") -Force
-          & (Join-Path $bin "llvm-strip.exe") --strip-debug (Join-Path $dst "libmytranscript_desktop_lib.so")
-          if ($LASTEXITCODE -ne 0) { throw "strip 失败：$LASTEXITCODE" }
-          (Get-ChildItem $dst).ForEach({ "{0} {1:N1} MB" -f $_.Name, ($_.Length / 1MB) })
-
-      - name: gradle 打包（跳过 rust 任务，so 已就位）
-        shell: pwsh
-        working-directory: apps/windows/src-tauri/gen/android
-        run: |
-          # gradle 靠 local.properties 或 ANDROID_HOME 找 SDK，两个都给上
-          "sdk.dir=$($env:ANDROID_HOME -replace '\\', '/')" | Out-File -FilePath local.properties -Encoding ascii
-          # tauri 的 gradle 插件要读 tauri.properties（cargoProfile + targetDir），init 不生成
-          $tauriDir = (Resolve-Path ..\..).Path
-          "cargoProfile=release" | Out-File -FilePath tauri.properties -Encoding ascii
-          "targetDir=$(($tauriDir -replace '\\', '/'))/target" | Out-File -FilePath tauri.properties -Append -Encoding ascii
-          Get-Content tauri.properties
-          $log = "$env:RUNNER_TEMP\gradle.log"
-          cmd /c "gradlew.bat assembleArm64Release -x rustBuildArm64Release -x rustBuildUniversalRelease --console=plain" *>&1 | Tee-Object -FilePath $log
+          $ksDir = Join-Path $env:USERPROFILE ".android"
+          New-Item -ItemType Directory -Force -Path $ksDir | Out-Null
+          [IO.File]::WriteAllBytes((Join-Path $ksDir "debug.keystore"), [Convert]::FromBase64String((Get-Content ..\..\ci\debug.keystore.b64 -Raw)))
+          $log = "$env:RUNNER_TEMP\tauri-build.log"
+          npx --yes @tauri-apps/cli@2 android build --target aarch64 --apk 2>&1 | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) {
-            # 错误行打成 workflow 注解：Actions 页面与 API 的 annotations 都能看到
-            Get-Content $log | Where-Object { $_ -match 'FAILURE|What went wrong|error:|Could not|not found|Execution failed|Caused by|> Task .*FAILED' } |
-              Select-Object -First 15 | ForEach-Object { Write-Output "::error::$_" }
-            Get-Content $log -Tail 12 | Where-Object { $_.Trim() } | ForEach-Object { Write-Output "::error::$_" }
-            throw "gradle 失败：$LASTEXITCODE"
+            Get-Content $log | Where-Object { $_ -match 'error|FAILURE|What went wrong|Could not|not found|Execution failed|Caused by' } |
+              Select-Object -First 15 | ForEach-Object { "::error::$_" }
+            Get-Content $log -Tail 12 | Where-Object { $_.Trim() } | ForEach-Object { "::error::$_" }
+            throw "android build 失败：$LASTEXITCODE"
           }
-
-      - name: 用仓库内调试签名库签名
-        shell: pwsh
-        run: |
-          $ks = "$env:RUNNER_TEMP\debug.keystore"
-          [IO.File]::WriteAllBytes($ks, [Convert]::FromBase64String((Get-Content apps\windows\ci\debug.keystore.b64 -Raw)))
-          $out = "apps\windows\src-tauri\gen\android\app\build\outputs\apk\arm64\release"
-          $unsigned = Get-ChildItem $out -Filter "app-arm64-release-unsigned.apk" | Select-Object -First 1
-          if (-not $unsigned) { throw "没有 unsigned APK：$out" }
-          $signed = Join-Path $out "app-arm64-release.apk"
-          Copy-Item $unsigned.FullName $signed -Force
-          $signer = (Get-ChildItem (Join-Path $env:ANDROID_SDK_ROOT "build-tools\*\apksigner.bat") | Sort-Object FullName -Descending | Select-Object -First 1).FullName
-          & $signer sign --ks $ks --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android $signed
-          if ($LASTEXITCODE -ne 0) { throw "签名失败：$LASTEXITCODE" }
-          & $signer verify --print-certs $signed | Select-Object -First 2
-          Get-Item $signed | ForEach-Object { "APK {0:N0} B  {1}" -f $_.Length, $_.LastWriteTime }
-          "sha256 " + (Get-FileHash $signed -Algorithm SHA256).Hash.Substring(0,16)
+          Get-ChildItem gen\android\app\build\outputs\apk -Recurse -Filter *.apk | ForEach-Object {
+            "{0} {1:N0} B" -f $_.FullName, $_.Length
+          }
+          $apk = Get-ChildItem "gen\android\app\build\outputs\apk\arm64\release\*.apk" | Where-Object { $_.Name -notmatch 'unsigned' } | Select-Object -First 1
+          if ($apk) { "sha256 " + (Get-FileHash $apk.FullName -Algorithm SHA256).Hash.Substring(0, 16) }
 
       - uses: actions/upload-artifact@v4
         with:
           name: mytranscript-android-arm64
           if-no-files-found: error
           retention-days: 14
-          path: apps/windows/src-tauri/gen/android/app/build/outputs/apk/arm64/release/app-arm64-release.apk
+          path: apps/windows/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
 
       - name: 发 Release（tag 触发或手动填了 tag）
         if: startsWith(github.ref, 'refs/tags/android-v') || inputs.publish != ''
@@ -186,4 +149,4 @@ jobs:
           tag_name: ${{ inputs.publish != '' && inputs.publish || github.ref_name }}
           name: MyTranscript Android ${{ inputs.publish != '' && inputs.publish || github.ref_name }}
           generate_release_notes: true
-          files: apps/windows/src-tauri/gen/android/app/build/outputs/apk/arm64/release/app-arm64-release.apk
+          files: apps/windows/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
