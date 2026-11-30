@@ -140,6 +140,9 @@ jobs:
           mkdir -p "$HOME/.android"
           base64 -d ../ci/debug.keystore.b64 > "$HOME/.android/debug.keystore"
           log="$RUNNER_TEMP/tauri-build.log"
+          jni=gen/android/app/src/main/jniLibs
+          bak="$RUNNER_TEMP/jnilibs"
+          mkdir -p "$bak"
           if [ "$ABI" = "all" ]; then abis="aarch64 x86_64"; else abis="$ABI"; fi
           set +e
           fail=0
@@ -147,18 +150,43 @@ jobs:
             echo "=== tauri android build --target $t ==="
             npx --yes @tauri-apps/cli@2 android build --target "$t" --apk 2>&1 | tee "$log"
             code=${PIPESTATUS[0]}
-            if [ "$code" -ne 0 ]; then fail=$code; break; fi
+            if [ "$code" -ne 0 ]; then
+              # 打包失败时把 tauri 自己吐的 error 摘要贴出来
+              set -e
+              msg=$(tail -n 40 "$log" | sed -e "s/%/%25/g" -e "s/\r//g" | tr "\n" "\001")
+              msg=$(printf "%s" "$msg" | sed -e "s/\x01/%0A/g")
+              echo "::error::${msg:0:6000}"
+              exit "$code"
+            fi
+            # tauri 每编一个 target 都会把 jniLibs 同步成只有当前 ABI 的 so，
+            # 所以立刻把这一遍的 .so 抄出来，最后再一起塞回去打 universal
+            for d in "$jni"/*; do
+              [ -d "$d" ] || continue
+              name=$(basename "$d")
+              mkdir -p "$bak/$name"
+              cp -f "$d"/*.so "$bak/$name"/ 2>/dev/null || true
+            done
           done
           set -e
-          if [ "$fail" -ne 0 ]; then
-            msg=$(tail -n 40 "$log" | sed -e "s/%/%25/g" -e "s/\r//g" | tr "\n" "\001")
-            msg=$(printf "%s" "$msg" | sed -e "s/\x01/%0A/g")
-            echo "::error::${msg:0:6000}"
-            exit "$fail"
+          if [ "$ABI" = "all" ]; then
+            for d in "$bak"/*; do
+              name=$(basename "$d")
+              mkdir -p "$jni/$name"
+              cp -f "$d"/*.so "$jni/$name"/
+            done
+            echo "--- 合并后的 jniLibs ---"
+            find "$jni" -name "*.so" -printf "%f  %s\n"
+            echo "--- 重新打一次包，让 universal 变体同时装进两套 so ---"
+            chmod +x gen/android/gradlew || true
+            ( cd gen/android && ./gradlew assembleRelease --no-daemon )
           fi
           find gen/android/app/build/outputs/apk -name "*.apk" -printf "%p  %s B\n"
           # 未签名的包装不上，别上传；真没签名时 upload-artifact 会因 if-no-files-found 直接红
           find gen/android/app/build/outputs/apk -name "*-unsigned.apk" -print -delete
+          if [ "$ABI" = "all" ]; then
+            # 只要那一个 universal 包，per-ABI 的散包不进产物
+            find gen/android/app/build/outputs/apk -name "*.apk" ! -name "*universal*" -print -delete
+          fi
           apk=$(find gen/android/app/build/outputs/apk -name "*universal*.apk" | head -n1)
           [ -z "$apk" ] && apk=$(find gen/android/app/build/outputs/apk -name "*.apk" | head -n1)
           if [ -z "$apk" ]; then echo "::error::没有已签名的 APK，检查 signingConfig"; exit 1; fi
