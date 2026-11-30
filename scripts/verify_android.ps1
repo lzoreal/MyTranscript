@@ -40,8 +40,11 @@ if ($LASTEXITCODE -ne 0) { throw "安装失败：$LASTEXITCODE" }
 Start-Sleep -Seconds 10
 
 # 按屏幕尺寸算坐标，真机/模拟器通用
-$sizeOut = & $adb -s $Serial shell wm size
-if ($sizeOut -match "(\d+)x(\d+)") { $W = [int]$Matches[1]; $H = [int]$Matches[2] }
+# wm size 可能同时给出 Physical 与 Override，按 Override 算；多行要先拼成一个字符串，
+# 数组直接 -match 不会填 $Matches（会抛 null 数组下标错误）
+$sizeOut = (& $adb -s $Serial shell wm size) -join ' '
+if ($sizeOut -match 'Override size:\s*(\d+)x(\d+)') { $W = [int]$Matches[1]; $H = [int]$Matches[2] }
+elseif ($sizeOut -match '(\d+)x(\d+)') { $W = [int]$Matches[1]; $H = [int]$Matches[2] }
 else { $W = 1080; $H = 1920 }
 Write-Host "screen: ${W}x${H}"
 
