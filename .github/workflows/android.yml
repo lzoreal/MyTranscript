@@ -140,12 +140,18 @@ jobs:
         run: |
           # gradle 靠 local.properties 或 ANDROID_HOME 找 SDK，两个都给上
           "sdk.dir=$($env:ANDROID_HOME -replace '\\', '/')" | Out-File -FilePath local.properties -Encoding ascii
+          # tauri 的 gradle 插件要读 tauri.properties（cargoProfile + targetDir），init 不生成
+          $tauriDir = (Resolve-Path ..\..).Path
+          "cargoProfile=release" | Out-File -FilePath tauri.properties -Encoding ascii
+          "targetDir=$(($tauriDir -replace '\\', '/'))/target" | Out-File -FilePath tauri.properties -Append -Encoding ascii
+          Get-Content tauri.properties
           $log = "$env:RUNNER_TEMP\gradle.log"
           cmd /c "gradlew.bat assembleArm64Release -x rustBuildArm64Release -x rustBuildUniversalRelease --console=plain" *>&1 | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) {
-            # 把错误行写成 workflow 注解，Actions 页面和 API 的 annotations 都看得到
-            Get-Content $log -Tail 120 | Where-Object { $_.Trim() } | Select-Object -First 40 |
-              ForEach-Object { Write-Output "::error::$_" }
+            # 错误行打成 workflow 注解：Actions 页面与 API 的 annotations 都能看到
+            Get-Content $log | Where-Object { $_ -match 'FAILURE|What went wrong|error:|Could not|not found|Execution failed|Caused by|> Task .*FAILED' } |
+              Select-Object -First 15 | ForEach-Object { Write-Output "::error::$_" }
+            Get-Content $log -Tail 12 | Where-Object { $_.Trim() } | ForEach-Object { Write-Output "::error::$_" }
             throw "gradle 失败：$LASTEXITCODE"
           }
 
