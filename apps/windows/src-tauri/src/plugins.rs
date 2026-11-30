@@ -11,11 +11,25 @@ const PLUGIN_PUBKEYS: [&str; 2] = [
     "baa2a15a052526023e3edecc464fdc1c4e46e4d395c40d96b5d7cbce9d6d6585",
 ];
 
+// 插件根目录：Windows 沿用 ProgramData（历史数据在那儿）；
+// 安卓/iOS 没有 ProgramData，回落到 C:\ProgramData 会直接 Read-only（os error 30），
+// 所以启动时由 setup 传一个可写根进来（app_data_dir/plugins）。
+static ROOT_OVERRIDE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+pub fn set_root(path: std::path::PathBuf) {
+    let _ = ROOT_OVERRIDE.set(path);
+}
+
 pub fn plugins_root() -> Result<std::path::PathBuf, String> {
-    let program_data = std::env::var("ProgramData")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::path::PathBuf::from("C:\\ProgramData"));
-    let root = program_data.join("MyTranscript").join("plugins");
+    let root = match ROOT_OVERRIDE.get() {
+        Some(p) => p.clone(),
+        None => {
+            let program_data = std::env::var("ProgramData")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| std::path::PathBuf::from("C:\\ProgramData"));
+            program_data.join("MyTranscript").join("plugins")
+        }
+    };
     std::fs::create_dir_all(&root).map_err(|e| format!("创建插件目录失败：{e}"))?;
     Ok(root)
 }

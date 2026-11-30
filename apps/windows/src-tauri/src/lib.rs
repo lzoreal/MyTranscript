@@ -1177,6 +1177,13 @@ pub fn run() {
             media_proxy::handle(ctx, req, responder)
         })
         .setup(|app| {
+            // 安卓没有 ProgramData：插件目录回落到 C:\ProgramData 会 Read-only（os error 30），
+            // 整条字幕/插件链就起不来（播放页只剩「仅音频」）。这里给非 Windows 平台换到可写目录。
+            if std::env::var("ProgramData").is_err() {
+                if let Ok(dir) = app.path().app_data_dir() {
+                    plugins::set_root(dir.join("plugins"));
+                }
+            }
             if let Ok(dir) = app.path().app_data_dir() {
                 let _ = std::fs::create_dir_all(&dir);
                 let terms = dir.join("terms.txt");
