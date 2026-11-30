@@ -3302,3 +3302,30 @@ FLIP 合成缩放也试过：能跑通（反转帧 scaleX(0.4286) + 子元素反
   另有 jsdelivr 镜像兜底（`transcriptMirror`）；
 - 电脑上的等效验证姿势：桌面 exe + CDP（`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`）
   + 窗口 MoveWindow 到 407×915 + UA 覆盖成 Android，`data-ui` 会切 `mobile` 并挂 `player-mobile.css`。
+
+## 在 Windows 上验证安卓包：MuMu + adb（2026-11-30 实测跑通）
+
+不需要真机，也不需要 Android Studio 模拟器。本机（Windows 11）用网易 MuMu 模拟器
+把 arm64 包装起来、跑起来、截图，全链路已验证：
+
+1. 启动模拟器：`& "D:\Program Files\Netease\MuMu\nx_main\MuMuManager.exe" api -v 0 launch_player`
+   （实例 0，Android 15 / SDK 35，`ro.product.cpu.abilist = x86_64,arm64-v8a,x86`，
+   带 arm64 翻译层，所以 arm64-only 的包能直接装）。
+2. 连 adb：`& "...\nx_main\adb.exe" connect 127.0.0.1:16384`（真机则用 `adb devices` 看到的序列号）。
+3. 装包：`adb -s <serial> install -r -g <apk>`；`-r` 覆盖、`-g` 直接给运行时权限。
+4. 起 App：`adb -s <serial> shell am start -n com.myt.transcript.desktop/.MainActivity`
+   ，`dumpsys window | grep mCurrentFocus` 确认在前台。
+5. 截图：`adb -s <serial> exec-out screencap -p > shot.png`（写文件用重定向，不要 `pull`）。
+6. 方向：模拟器默认横屏，App 是竖屏设计 ——
+   `settings put system accelerometer_rotation 0` + `settings put system user_rotation 0`。
+
+一键脚本 `scripts/verify_android.ps1 -Apk <apk>`（可选 `-Serial`、`-OutDir`）：
+自动挑 adb（MuMu 自带的两份 → SDK 的）、自动试连 16384/7555/5555、装包、起 App、
+按 `wm size` 算出坐标后依次截 `01-home`、`02-drawer`、`03-library`、`04-discover`。
+
+踩过的两个坑：
+- 抽屉是页面内的 overlay，**不响应 `keyevent 4`**，要 tap 右侧遮罩关闭，否则后续 tap 全落到抽屉底部「+ 添加 RSS」上。
+- 底栏点击 y 要用 `H - 85`，用比例（0.945）会点偏到内容区。
+
+局限：模拟器里的 `uiautomator dump` 只给一个 WebView 节点（Web 内容不进原生树），
+断言页面状态只能靠截图看；排行榜一类要联网的块在模拟器沙箱里可能停在「正在读取榜单…」。
