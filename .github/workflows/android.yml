@@ -68,8 +68,10 @@ jobs:
           if (-not (Test-Path $sdkm)) { throw "没有 sdkmanager：$sdkm" }
           & $sdkm --install "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" "ndk;$env:NDK_VERSION"
           if ($LASTEXITCODE -ne 0) { throw "sdkmanager 失败：$LASTEXITCODE" }
-          $env:ANDROID_HOME = $sdk
-          $env:ANDROID_SDK_ROOT = $sdk
+          # 后面每个 step 都是新 shell，必须写进 GITHUB_ENV 才传得下去
+          "ANDROID_HOME=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ANDROID_SDK_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "NDK_HOME=$(Join-Path $sdk "ndk\$env:NDK_VERSION")" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "NDK=" + (Test-Path (Join-Path $sdk "ndk\$env:NDK_VERSION"))
 
       - name: 抓 sherpa-onnx 二进制
@@ -136,8 +138,16 @@ jobs:
         shell: pwsh
         working-directory: apps/windows/src-tauri/gen/android
         run: |
-          cmd /c "gradlew.bat assembleArm64Release -x rustBuildArm64Release -x rustBuildUniversalRelease --console=plain"
-          if ($LASTEXITCODE -ne 0) { throw "gradle 失败：$LASTEXITCODE" }
+          # gradle 靠 local.properties 或 ANDROID_HOME 找 SDK，两个都给上
+          "sdk.dir=$($env:ANDROID_HOME -replace '\\', '/')" | Out-File -FilePath local.properties -Encoding ascii
+          $log = "$env:RUNNER_TEMP\gradle.log"
+          cmd /c "gradlew.bat assembleArm64Release -x rustBuildArm64Release -x rustBuildUniversalRelease --console=plain" *>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) {
+            # 把错误行写成 workflow 注解，Actions 页面和 API 的 annotations 都看得到
+            Get-Content $log -Tail 120 | Where-Object { $_.Trim() } | Select-Object -First 40 |
+              ForEach-Object { Write-Output "::error::$_" }
+            throw "gradle 失败：$LASTEXITCODE"
+          }
 
       - name: 用仓库内调试签名库签名
         shell: pwsh
