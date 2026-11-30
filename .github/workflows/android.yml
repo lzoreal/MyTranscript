@@ -101,6 +101,19 @@ jobs:
           sed -i -E "s/buildToolsVersion[[:space:]]*=[[:space:]]*\"[^\"]*\"/buildToolsVersion = \"36.0.0\"/" "$f"
           grep -nE "compileSdk|targetSdk|buildToolsVersion" "$f" || true
 
+      # 模板的 release 没配 signingConfig，出来的全是 *-unsigned.apk，装不上（INSTALL_PARSE_FAILED_NO_CERTIFICATES）。
+      # 直接让 release 复用 AGP 自带的 debug 签名（~/.android/debug.keystore，与真机已装包同签名）。
+      - name: 给 release 打上调试签名
+        working-directory: apps/windows/src-tauri/gen/android
+        run: |
+          f=app/build.gradle.kts
+          if grep -q 'signingConfig = signingConfigs.getByName("debug")' "$f"; then
+            echo "already patched"
+          else
+            sed -i '/getByName("release") {/a\            signingConfig = signingConfigs.getByName("debug")' "$f"
+          fi
+          sed -n '/buildTypes {/,/^    }/p' "$f"
+
       - name: 用仓库内调试签名库 + tauri CLI 出包
         working-directory: apps/windows/src-tauri
         run: |
@@ -118,8 +131,12 @@ jobs:
             exit "$code"
           fi
           find gen/android/app/build/outputs/apk -name "*.apk" -printf "%p  %s B\n"
-          apk=$(ls gen/android/app/build/outputs/apk/arm64/release/*.apk 2>/dev/null | grep -v unsigned | head -n1 || true)
-          if [ -n "$apk" ]; then echo "sha256 $(sha256sum "$apk" | cut -c1-16)"; fi
+          # 未签名的包装不上，别上传；真没签名时 upload-artifact 会因 if-no-files-found 直接红
+          find gen/android/app/build/outputs/apk -name "*-unsigned.apk" -print -delete
+          apk=$(find gen/android/app/build/outputs/apk -name "*.apk" | head -n1)
+          if [ -z "$apk" ]; then echo "::error::没有已签名的 APK，检查 signingConfig"; exit 1; fi
+          "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | head -n 3
+          echo "sha256 $(sha256sum "$apk" | cut -c1-16)"
 
       - uses: actions/upload-artifact@v4
         with:
