@@ -10,6 +10,11 @@ on:
       publish:
         description: "填了 tag 就发 Release（留空只上传 Actions 产物）"
         default: ""
+      abi:
+        description: "目标 ABI（aarch64 = 真机；x86_64 = 只在模拟器里跑）"
+        type: choice
+        options: ["aarch64", "x86_64"]
+        default: "aarch64"
   push:
     branches: [main]
     paths: [".github/workflows/android.yml"]
@@ -26,6 +31,7 @@ env:
   PYTHONUTF8: "1"
   PYTHONIOENCODING: "utf-8"
   NDK_VERSION: "28.2.13676358"
+  ABI: ${{ inputs.abi || 'aarch64' }}
 
 jobs:
   android:
@@ -50,7 +56,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,x86_64-linux-android
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -135,7 +141,7 @@ jobs:
           base64 -d ../ci/debug.keystore.b64 > "$HOME/.android/debug.keystore"
           log="$RUNNER_TEMP/tauri-build.log"
           set +e
-          npx --yes @tauri-apps/cli@2 android build --target aarch64 --apk 2>&1 | tee "$log"
+          npx --yes @tauri-apps/cli@2 android build --target "$ABI" --apk 2>&1 | tee "$log"
           code=${PIPESTATUS[0]}
           set -e
           if [ "$code" -ne 0 ]; then
@@ -154,7 +160,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: mytranscript-android-arm64
+          name: mytranscript-android-${{ env.ABI }}
           if-no-files-found: error
           retention-days: 14
           path: apps/windows/src-tauri/gen/android/app/build/outputs/apk/**/*.apk

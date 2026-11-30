@@ -1,4 +1,4 @@
-# 把最新一次成功的安卓 CI 产物拉到本机，可选直接装进模拟器并截图。
+﻿# 把最新一次成功的安卓 CI 产物拉到本机，可选直接装进模拟器并截图。
 # 凭据取自 ~/.git-credentials 里的 GitHub PAT（只读，不打印）。
 #
 #   .\scripts\fetch_ci_apk.ps1                       # 只下载，打印 apk 路径
@@ -8,7 +8,7 @@
 param(
   [string]$Repo = "lzoreal/MyTranscript",
   [string]$Workflow = "android.yml",
-  [string]$ArtifactName = "mytranscript-android-arm64",
+  [string]$ArtifactName = "mytranscript-android-aarch64",
   [string]$OutRoot = "",
   [switch]$Install,
   [switch]$Shots
@@ -42,7 +42,14 @@ $dir = Join-Path $OutRoot "$($run.id)"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $zip = Join-Path $dir "artifact.zip"
 
-if (-not (Test-Path $zip) -or (Get-Item $zip).Length -eq 0) {
+$haveZip = $false
+if (Test-Path $zip) {
+  $len = (Get-Item $zip).Length
+  # 上一次下载若被中断会留下截断的 zip，按 metadata 里的字节数校验
+  if ($len -eq [int64]$art.size_in_bytes) { $haveZip = $true }
+  else { Write-Host "本地 zip 不完整（$len / $($art.size_in_bytes)），重新下载"; Remove-Item $zip -Force }
+}
+if (-not $haveZip) {
   Write-Host "下载 $($art.name) ($([math]::Round($art.size_in_bytes/1MB,2)) MB) ..."
   curl.exe -sSL -H "Authorization: token $pat" -H "User-Agent: myt-fetch" -o $zip "https://api.github.com/repos/$Repo/actions/artifacts/$($art.id)/zip"
   if ($LASTEXITCODE -ne 0) { throw "下载失败：curl $LASTEXITCODE" }
