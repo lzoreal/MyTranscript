@@ -3355,3 +3355,29 @@ FLIP 合成缩放也试过：能跑通（反转帧 scaleX(0.4286) + 子元素反
 
 CI 现在会在出包后删掉 `*-unsigned.apk` 并用 `apksigner verify --print-certs` 打印证书；
 一个已签名 apk 都没有就直接 `::error::` 红掉，不再出现「绿着但装不上」。
+
+## 安卓端三处修复：插件目录、状态栏内边距、mini player（2026-12-01）
+
+**插件目录**：`plugins_root()` 原来只认 `ProgramData`，安卓上回落到 `C:\ProgramData` 直接
+`Read-only file system (os error 30)`，插件宿主持不起来，播放页只剩「仅音频」。现在：
+
+- `plugins::set_root()` 用 `OnceLock` 覆盖根目录，非 Windows 平台在 setup 里设到
+  `app_data_dir()/plugins`；
+- 内置插件用 `build.rs` 扫描 `../builtin-plugins` 生成 `plugin_assets.rs`
+  （`include_str!` 全部文本），首次启动 `deploy_embedded_plugins()` 写到可写目录，
+  并落一个 `.builtin` 标记；
+- `plugin_view` 的 `builtin` 改成看这个标记，内置插件不再逐个弹「允许运行」；
+- `ensure_default_enabled()` 首次把 `subtitles` / `study` 置为启用（用户关过就不再复写）。
+
+实测（MuMu，安卓 15）：设置里不再报错，播放 The Daily 那集出现「精听四步」、
+逐字稿 cue 列表、当前句高亮与词级加粗，随播放自动滚动。
+
+**状态栏内边距**：`--safe-t` 从 `env(safe-area-inset-top, 0px)` 改成
+`max(env(...), 24px)`。安卓 WebView 的 `env()` 恒为 0，顶栏的返回按钮原来被系统时钟压住；
+iOS 刘海仍走 env 的真实值。
+
+**mini player**：手机层的 `.mini-cover` 隐藏、`.mini-main` 改两列、标题两行 clamp。
+与播放页的 `.dock` 一致，393dp 下标题不再只剩「…Phen」。
+
+三个尺寸都看过：393×852（1080×1920@280）、840×1280（1680×2560@320，正好触到 09 段上限）、
+1024×1366（2048×2732@320，内容锁 840 居中、左右各留 152px）、375×667（750×1334@320）。
