@@ -11,9 +11,9 @@ on:
         description: "填了 tag 就发 Release（留空只上传 Actions 产物）"
         default: ""
       abi:
-        description: "目标 ABI（aarch64 = 真机；x86_64 = 只在模拟器里跑）"
+        description: "目标 ABI（aarch64 = 真机；x86_64 = 只在模拟器里跑；all = 两套 so 打进一个 universal 包）"
         type: choice
-        options: ["aarch64", "x86_64"]
+        options: ["aarch64", "x86_64", "all"]
         default: "aarch64"
   push:
     branches: [main]
@@ -140,27 +140,42 @@ jobs:
           mkdir -p "$HOME/.android"
           base64 -d ../ci/debug.keystore.b64 > "$HOME/.android/debug.keystore"
           log="$RUNNER_TEMP/tauri-build.log"
+          if [ "$ABI" = "all" ]; then abis="aarch64 x86_64"; else abis="$ABI"; fi
           set +e
-          npx --yes @tauri-apps/cli@2 android build --target "$ABI" --apk 2>&1 | tee "$log"
-          code=${PIPESTATUS[0]}
+          fail=0
+          for t in $abis; do
+            echo "=== tauri android build --target $t ==="
+            npx --yes @tauri-apps/cli@2 android build --target "$t" --apk 2>&1 | tee "$log"
+            code=${PIPESTATUS[0]}
+            if [ "$code" -ne 0 ]; then fail=$code; break; fi
+          done
           set -e
-          if [ "$code" -ne 0 ]; then
+          if [ "$fail" -ne 0 ]; then
             msg=$(tail -n 40 "$log" | sed -e "s/%/%25/g" -e "s/\r//g" | tr "\n" "\001")
             msg=$(printf "%s" "$msg" | sed -e "s/\x01/%0A/g")
             echo "::error::${msg:0:6000}"
-            exit "$code"
+            exit "$fail"
           fi
           find gen/android/app/build/outputs/apk -name "*.apk" -printf "%p  %s B\n"
           # 未签名的包装不上，别上传；真没签名时 upload-artifact 会因 if-no-files-found 直接红
           find gen/android/app/build/outputs/apk -name "*-unsigned.apk" -print -delete
-          apk=$(find gen/android/app/build/outputs/apk -name "*.apk" | head -n1)
+          apk=$(find gen/android/app/build/outputs/apk -name "*universal*.apk" | head -n1)
+          [ -z "$apk" ] && apk=$(find gen/android/app/build/outputs/apk -name "*.apk" | head -n1)
           if [ -z "$apk" ]; then echo "::error::没有已签名的 APK，检查 signingConfig"; exit 1; fi
+          # 断言：abi=all 时一个包里必须同时有一条 arm64-v8a 与 x86_64 的 .so，否则就是只打进了单 ABI
+          echo "--- so in apk ---"
+          unzip -l "$apk" | grep -E 'lib/(arm64-v8a|x86_64)/' | awk '{print $4}'
+          if [ "$ABI" = "all" ]; then
+            for a in arm64-v8a x86_64; do
+              unzip -l "$apk" | grep -q "lib/$a/" || { echo "::error::universal 包里缺 lib/$a，两个 target 的 jniLibs 没有一起进去"; exit 1; }
+            done
+          fi
           "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | head -n 3
           echo "sha256 $(sha256sum "$apk" | cut -c1-16)"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: mytranscript-android-${{ env.ABI }}
+          name: mytranscript-android-${{ env.ABI == 'all' && 'universal' || env.ABI }}
           if-no-files-found: error
           retention-days: 14
           path: apps/windows/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
