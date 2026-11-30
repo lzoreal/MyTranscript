@@ -52,14 +52,33 @@ def study_ui():
     return (BUILTIN / "study" / "ui.js").read_text(encoding="utf-8")
 
 
+def player_css():
+    """桌面样式表 + 手机样式表（含 @import 展开）的合并视图，等价于运行时两套 UI 的规则总量。"""
+    css = (SITE / "player.css").read_text(encoding="utf-8")
+    mob = SITE / "player-mobile.css"
+    if mob.is_file():
+        css += "\n" + re.sub(r'@import[^;]*;', "", mob.read_text(encoding="utf-8"))
+    return css
+
+
 def player_page():
     """把外链样式与模块图内联回文档，还原成可做文本断言的单文件形态。"""
     page = (SITE / "player.html").read_text(encoding="utf-8")
     css_path = SITE / "player.css"
     if css_path.is_file():
-        page = page.replace(
-            '<link rel="stylesheet" href="player.css">',
-            "<style>\n" + css_path.read_text(encoding="utf-8") + "</style>",
+        css = css_path.read_text(encoding="utf-8")
+        # 手机是独立样式表（player-mobile.css 里 @import player.css 后追加手机规则），
+        # 单文件形态下按同一顺序拼起来，断言才覆盖到两套 UI 的全部规则。
+        mobile_path = SITE / "player-mobile.css"
+        if mobile_path.is_file():
+            mob = mobile_path.read_text(encoding="utf-8")
+            mob = re.sub(r'@import[^;]*;', "", mob)
+            css = css + "\n" + mob
+        page = re.sub(
+            r'<link rel="stylesheet" href="player\.css"[^>]*>',
+            lambda _m: "<style>\n" + css + "</style>",
+            page,
+            count=1,
         )
     skel_path = SITE / "skeletons-defaults.js"
     if skel_path.is_file():
@@ -1590,8 +1609,14 @@ class PlayerStudyShortcutTests(unittest.TestCase):
         raw = (SITE / "player.html").read_text(encoding="utf-8")
         scripts = re.findall(r"<script[^>]*>", raw)
         inline = [s for s in scripts if "src=" not in s]
-        self.assertEqual(len(scripts), 5)
-        self.assertEqual(len(inline), 2, "多出了第三个 inline 脚本，模块私有绑定会拿不到")
+        # 桌面/手机是两套 UI：多出 data-ui-platform（定身份）与 data-ui-sheet-swap（换样式表）两个 inline 脚本，
+        # 它们只碰 document.documentElement.dataset 与 link 标签，不碰模块私有绑定。
+        self.assertEqual(len(scripts), 7)
+        self.assertEqual(len(inline), 4, "多出了第五个 inline 脚本，模块私有绑定会拿不到")
+        self.assertEqual(len([s for s in scripts if "data-ui-platform" in s]), 1,
+                         "平台判定脚本缺 data-ui-platform 标记")
+        self.assertEqual(len([s for s in scripts if "data-ui-sheet-swap" in s]), 1,
+                         "样式表切换脚本缺 data-ui-sheet-swap 标记")
         self.assertEqual(len([s for s in scripts if "data-theme-prewarm" in s]), 1,
                          "首帧主题预热脚本缺 data-theme-prewarm 标记，或出现了第二个 inline 脚本")
         self.assertEqual([s for s in scripts if 'type="module"' in s], [s for s in scripts if "player.js" in s])
@@ -1705,7 +1730,7 @@ class PlayerSeamTests(unittest.TestCase):
         html = player_page()
         pages = (self.parts / "07-routes-pages.js").read_text(encoding="utf-8")
         integration = (self.parts / "09-player-integration.js").read_text(encoding="utf-8")
-        css = (ROOT / "site" / "player.css").read_text(encoding="utf-8")
+        css = player_css()
         self.assertIn('id="homeOnboard"', html)
         self.assertIn('id="idxCoverage"', html)
         self.assertIn('id="intensiveBar"', html)
@@ -1734,7 +1759,11 @@ class PlayerSeamTests(unittest.TestCase):
         self.assertIn(".track{position:relative;height:36px", css)
         self.assertIn(".track input{position:absolute;inset:0;width:100%;height:100%", css)
         self.assertIn("background:var(--bg)!important", css)
-        self.assertIn("padding-bottom:190px!important", css)
+        # 手机是独立设计层：不再 @import 桌面样式表，滚动区底部要给底栏+迷你播放器留位
+        mob_css = (SITE / "player-mobile.css").read_text(encoding="utf-8")
+        self.assertNotIn("@import", mob_css)
+        self.assertIn("padding-bottom: calc(var(--nav-h) + var(--safe-b) + 92px)", mob_css)
+        self.assertIn("body.player-open #readerTop", mob_css)
         self.assertIn("document.body.classList.contains('player-open')", self.sw)
         self.assertIn("win.startDragging()", self.sw)
         self.assertIn("Math.hypot(dx, dy) < 8", self.sw)

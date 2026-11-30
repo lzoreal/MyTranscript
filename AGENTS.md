@@ -26,6 +26,8 @@
 3. **每个 job 只写自己的文件**（见下表）。并发 job 之间靠 pathspec 互斥，破坏它就会冲突。
 4. **不猜**：状态文件结构、VTT 形态、阈值都有实测依据，改动前先读 [docs/handover.md](docs/handover.md)。
 5. **测试必须真跑**：本仓库没有 pytest 配置，逐个文件跑 `python tests/test_xxx.py`。
+6. **构建产物不落系统盘根目录**：Rust/Android 构建统一 `D:\MyTranscript\target`（`.gitignore` 的 `/target/`）或专用临时盘，结束用 `cargo clean`；删目录后用 `Remove-Item` 并确认回收站已清空；Edge 验证 profile 放 `%TEMP%` 下并及时删；不在 `C:\` 根目录留 `C:\cargo-target-myt`。
+7. **编译一律走 GitHub Actions**：桌面包装 `.github/workflows/app-build.yml`，安卓包装 `.github/workflows/android.yml`（`workflow_dispatch` 或推 `android-v*` 标签）。本地不跑 `cargo build`/`gradle` 出包，`scripts/build_android.ps1` 只留作诊断参考。
 
 ## 报 bug 时：先有红的命令，再动代码
 
@@ -113,6 +115,7 @@ WHISPER_MODEL="D:/tmp/tmlt-align/ct2-turbo" \
 | 本地 `origin` URL 可能被脚本改坏（变成 `https://…@github.com/.git`） | 临时用完整 URL `git fetch https://github.com/lzoreal/MyTranscript.git main` |
 | `git_push_retry.sh` 对不存在的 pathspec 会 `git add` 失败 | 动态只加"存在且非空"的目录 |
 | 分批迁移时 feed 整批消失 | `pipeline_site.merged_processed` 只在 JSON 已导出时才切标签，否则保留 VTT（有测试锁定） |
+| `CARGO_TARGET_DIR` 指到盘符根目录（`C:\cargo-target-myt`），Android 多 ABI 一次产生几万个小文件；再用资源管理器清目录，会整批进回收站（2026-11-30 实测回收站 112,539 条，72% 来自该目录） | target 固定到仓库内 `target/`（`.gitignore` 的 `/target/`）或专用临时盘；结束后 `cargo clean`；用 `Remove-Item` 删目录后确认回收站已清空，不用资源管理器删大目录 |
 
 ## 改动完成后
 

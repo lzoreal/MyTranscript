@@ -23,6 +23,7 @@ ORDER = [
     "mono-tech",
     "surveillance",
     "folia-poster",
+    "celadon",
 ]
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -47,9 +48,21 @@ def main() -> int:
             data["css"] = css
             path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
                             encoding="utf-8", newline="\n")
-        if len(css) < 5000:
+        """只给手机用的主题（mobileOnly）桌面端一行都不该生效，
+        它的 CSS 全是 [data-ui="mobile"] 守卫，所以在桌面注入也匹配不到元素；
+        这里的标记只是让选择器/卡片在桌面端隐藏掉。"""
+        if len(css) < 5000 and not data.get("mobileOnly"):
             print("%s 的 CSS 只有 %d 字，太短" % (slug, len(css)))
             return 1
+        """手机版主题样式单独一份文件，桌面端永不注入：
+        手机样式改动不会反噬桌面，桌面改布局也不会碰到手机规则。"""
+        mobilefile = THEMES / (slug + "-mobile.css")
+        css_mobile = mobilefile.read_text(encoding="utf-8") if mobilefile.is_file() else ""
+        if css_mobile and data.get("cssMobile") != css_mobile:
+            print("同步：%s 的 json 内嵌 cssMobile 已按 %s 更新" % (slug, mobilefile.name))
+            data["cssMobile"] = css_mobile
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                            encoding="utf-8", newline="\n")
         item = {
             "slug": slug,
             "format": data.get("format", "myt-theme"),
@@ -57,8 +70,10 @@ def main() -> int:
             "description": data.get("description") or "",
             "scope": data.get("scope") or "rail",
             "css": css,
+            "cssMobile": css_mobile,
             "html": data.get("html") or "",
-            "rev": hashlib.sha1(css.encode("utf-8")).hexdigest()[:10],
+            "mobileOnly": bool(data.get("mobileOnly")),
+            "rev": hashlib.sha1((css + css_mobile).encode("utf-8")).hexdigest()[:10],
         }
         packs.append(item)
     payload = json.dumps(packs, ensure_ascii=False, separators=(",", ":"))

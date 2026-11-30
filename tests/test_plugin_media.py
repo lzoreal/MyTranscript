@@ -22,10 +22,16 @@ class MediaHostTest(unittest.TestCase):
         src = (RUST / "media.rs").read_text(encoding="utf-8")
         for name in MEDIA_COMMANDS:
             self.assertIn(f"pub fn {name}", src, f"media.rs 缺 {name}")
-        main = (RUST / "main.rs").read_text(encoding="utf-8")
-        self.assertIn("mod media;", main)
+        # 桌面壳 2026-11-28 起把入口拆成 main.rs（薄壳）+ lib.rs（平台门控与模块声明）；
+        # 手机目标下 media 不参与编译，所以声明与 invoke_handler 都在 lib.rs 的桌面分支里。
+        entry = ""
+        for name in ("main.rs", "lib.rs"):
+            path = RUST / name
+            if path.is_file():
+                entry += path.read_text(encoding="utf-8")
+        self.assertIn("mod media;", entry)
         for name in MEDIA_COMMANDS:
-            self.assertIn(f"media::{name}", main, f"命令 {name} 没进 invoke_handler")
+            self.assertIn(f"media::{name}", entry, f"命令 {name} 没进 invoke_handler")
 
     def test_media_never_downloads_remote(self):
         src = (RUST / "media.rs").read_text(encoding="utf-8")

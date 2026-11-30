@@ -380,7 +380,7 @@ function syncReaderTop() {
   if (state.current) { try { localStorage.setItem('myt-reader-opened', '1'); } catch (e) {} }
   renderIntensive();
   const pill = $('readerShowPill');
-  if (pill) pill.textContent = state.show ? 'NOW PLAYING · ' + String(state.show.name || '').toUpperCase() : 'NOW PLAYING';
+  if (pill) pill.textContent = state.show ? String(state.show.name || '') : '';
   const back = $('readerBack');
   if (back) {
     back.title = /主页/.test(back.textContent) ? '返回首页' : '返回' + (PAGE_NAMES[app.lastPage] || '首页');

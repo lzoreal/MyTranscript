@@ -27,6 +27,19 @@ function packScopeLabel(scope) {
   return label || String(scope || '竖栏');
 }
 
+// 只在手机形态生效的主题包：桌面端既不显示卡片，也不接受切换。
+function isMobileUI() {
+  return document.documentElement.dataset.ui === 'mobile';
+}
+function isMobileOnlyPack(id) {
+  const presets = readCustomTheme().presets;
+  const preset = presets.find(item => item.id === id);
+  if (preset) return !!preset.mobileOnly;
+  const slug = String(id || '').replace(/^ct-pack-/, '');
+  const defs = (typeof window !== 'undefined' && window.MYT_THEME_DEFAULTS) || [];
+  return defs.some(item => item && item.slug === slug && item.mobileOnly);
+}
+
 
 function normalizeCustomTheme(raw) {
   const base = raw && typeof raw === 'object' ? raw : {};
@@ -46,6 +59,8 @@ function normalizeCustomTheme(raw) {
         scope: String(item.scope || 'rail'),
         
         rev: String(item.rev || ''),
+        // 只给手机形态用的主题：桌面端连卡片都不出现，避免误选后桌面没样式
+        mobileOnly: !!item.mobileOnly,
       };
     }) : [];
   const activeId = presets.some(item => item.id === base.activeId) ? String(base.activeId) : '';
@@ -99,11 +114,25 @@ function themeStyle(cfg, theme) {
     const skeleton = String(pack.scope || 'rail');
     return {
       css: pack.css || '', html: pack.html || '', name: pack.name, from: pack.id,
+      cssMobile: pack.cssMobile || builtinCssMobile(pack),
       mode: 'pack', skeleton: SKELETON_OF[skeleton] || 'rail',
     };
   }
   
-  return { css: '', html: '', name: '', from: '', mode: 'none', skeleton: '' };
+  return { css: '', html: '', name: '', from: '', mode: 'none', skeleton: '', cssMobile: '' };
+}
+
+// 自定义主题卡是用户从内置包复制出来的，卡里只留了桌面 css；
+// 手机的 cssMobile 得回内置包按 id/from/name 再取一份，否则手机上会缺掉这套主题的移动规则。
+function builtinCssMobile(pack) {
+  const defs = (typeof window !== 'undefined' && window.MYT_THEME_DEFAULTS) || [];
+  const slugOf = value => String(value || '').replace(/^ct-pack-/, '').replace(/^card-/, '');
+  const hit = defs.find(item => item && (
+    (pack.from && slugOf(item.slug) === slugOf(pack.from)) ||
+    (pack.id && slugOf(item.slug) === slugOf(pack.id)) ||
+    (pack.name && item.name === pack.name)
+  ));
+  return hit ? String(hit.cssMobile || '') : '';
 }
 
 
@@ -167,7 +196,9 @@ const REMOVED_THEME_FALLBACK = {
 const DEFAULT_PACKS_KEY = 'myt-theme-packs-seeded';
 
 function themeId() {
-  return document.documentElement.dataset.theme || '';
+  // data-theme-pack 是「手机专属主题」的叠加层标记：它的排版底座仍然是 data-theme
+  const ds = document.documentElement.dataset;
+  return ds.themePack || ds.theme || '';
 }
 
 function packIsLight(preset) {
@@ -228,12 +259,27 @@ function themePacks() {
 
 function setTheme(id, persist = true) {
   id = String(id || '');
+  if (isMobileOnlyPack(id) && !isMobileUI()) return;
   const cfg = readCustomTheme();
   const pack = activePackForTheme(cfg, id) || (id.indexOf('ct-pack-') === 0 ? rawPackById(id) : null);
   const light = pack ? packIsLight(pack) : LIGHT_THEMES.has(id);
+  // 手机专属主题不走「换整套」：data-theme 留在底座主题上（排版/骨架不散），
+  // 只把卡 id 记到 data-theme-pack，颜色与形状由卡 CSS 在 [data-ui=mobile] 下覆盖。
+  const mobileOnly = !!(pack && isMobileOnlyPack(id));
   const el = document.documentElement;
-  el.dataset.theme = id;
-  el.dataset.scheme = light ? 'light' : 'dark';
+  if (mobileOnly) {
+    // 底座固定「编辑部」：手机上它的版式最中性（报头 + 列表 + 网格三段），
+    // 内置档的品牌色交给卡的变量归一化接回 M3 角色。
+    el.dataset.theme = 'ledger';
+    el.dataset.themePack = id;
+  } else {
+    el.dataset.theme = id;
+    delete el.dataset.themePack;
+    // 手机端配色只跟系统走（player-mobile.css 自带亮/暗令牌），不写 data-scheme，
+    // 否则主题的「亮/暗」判断会把手机定死在某一侧。
+    if (!isMobileUI()) el.dataset.scheme = light ? 'light' : 'dark';
+    else delete el.dataset.scheme;
+  }
   
   if (id === 'ct-pack-folia-poster') {
     if (typeof setNavCollapsed === 'function') setNavCollapsed(false, true);
@@ -250,7 +296,7 @@ function setTheme(id, persist = true) {
   if (pack) {
     
     el.dataset.themeBase = lastBuiltin;
-    if (light) lastLight = lastBuiltin; else lastDark = lastBuiltin;
+    if (!mobileOnly) { if (light) lastLight = lastBuiltin; else lastDark = lastBuiltin; }
   } else {
     lastBuiltin = id;
     el.dataset.themeBase = lastBuiltin;
@@ -347,7 +393,7 @@ try {
     } catch (e) { return []; }
   })();
   const isBuiltin = id => themeBtns().some(b => b.dataset.theme === id);
-  const isPack = id => savedPacks.some(item => item && item.id === id);
+  const isPack = id => savedPacks.some(item => item && item.id === id && (isMobileUI() || !item.mobileOnly));
   const start = (savedTheme && (isBuiltin(savedTheme) || isPack(savedTheme))) ? savedTheme : lastBuiltin;
   setTheme(start, false);
 } catch (e) { setTheme('ledger', false); }
@@ -359,7 +405,7 @@ function renderThemePopPacks() {
   const pop = $('themePop');
   if (!pop) return;
   pop.querySelectorAll('[data-pack]').forEach(node => node.remove());
-  const packs = readCustomTheme().presets.filter(item => item.builtin);
+  const packs = readCustomTheme().presets.filter(item => item.builtin && (isMobileUI() || !item.mobileOnly));
   if (!packs.length) return;
   packs.forEach(preset => {
     const slug = preset.id.replace(/^ct-pack-/, '');
@@ -403,6 +449,7 @@ function renderCustomThemeGrid() {
   const cfg = readCustomTheme();
   const theme = themeId();
   cfg.presets.forEach(preset => {
+    if (preset.mobileOnly && !isMobileUI()) return;
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'theme-card custom-card';
@@ -494,8 +541,11 @@ function applyCustomTheme(cfg = readCustomTheme()) {
   const current = themeId();
   
   const skipped = !!window.__MYT_SKIP_CUSTOM_THEME;
+  // 手机端不再吃任何主题卡样式：手机 UI 是一套独立设计（player-mobile.css 独占），
+  // 主题包的 [data-ui=mobile] 规则会把手机配色/版式改回去，所以这里直接判定为「未启用」。
+  const mobileUI = document.documentElement.dataset.ui === 'mobile';
   const picked = themeStyle(cfg, current);
-  const live = !skipped && !!cfg.enabled && !!(picked.css || picked.html);
+  const live = !skipped && !mobileUI && !!cfg.enabled && !!(picked.css || picked.html);
   const style = (() => {
     let node = $('ctStyle');
     if (!node) {
@@ -506,6 +556,17 @@ function applyCustomTheme(cfg = readCustomTheme()) {
     return node;
   })();
   style.textContent = live ? picked.css : '';
+  // 手机形态不再注入主题卡的第二份样式（手机设计自带配色，见 player-mobile.css）。
+  const mobStyle = (() => {
+    let node = $('ctMobileStyle');
+    if (!node) {
+      node = document.createElement('style');
+      node.id = 'ctMobileStyle';
+      document.head.appendChild(node);
+    }
+    return node;
+  })();
+  mobStyle.textContent = '';
   if (live && typeof CustomEvent === 'function') {
     document.dispatchEvent(new CustomEvent('myt:theme-change', { detail: { kind: 'custom', id: picked.from || '' } }));
   }
@@ -607,6 +668,7 @@ function seedDefaultThemePacks() {
       
       scope: String(pack.scope || 'rail'),
       rev: String(pack.rev || ''),
+      mobileOnly: !!pack.mobileOnly,
     });
   });
   
@@ -621,6 +683,7 @@ function seedDefaultThemePacks() {
     const rev = String(pack.rev || '');
     let changed = false;
     if (scope !== preset.scope) { preset.scope = scope; changed = true; }
+    if (!!pack.mobileOnly !== !!preset.mobileOnly) { preset.mobileOnly = !!pack.mobileOnly; changed = true; }
     
     if (css.trim() && (css !== preset.css || rev !== preset.rev)) {
       preset.css = css;
@@ -956,3 +1019,6 @@ registerLayer('13-theme', {
   importCustomTheme, saveCustomThemePreset, themeBtns,
   themeId, themeBase, themeIsLight, themeSkeleton, themePacks,
 });
+
+
+

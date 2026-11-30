@@ -1,13 +1,34 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>MyTranscript Player</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://stitcher.simplecastaudio.com">
 <meta name="theme-color" content="#0a0e15">
-  <link rel="stylesheet" href="player.css">
+<script data-ui-platform>
+/* 桌面与手机是两套 UI：这里先按运行平台定身份，样式表也跟着换文件，
+   不靠窗口宽度判断，桌面缩到 720px 也不会塌成手机版。 */
+(function () {
+  var ua = navigator.userAgent || '';
+  var mobile = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(ua) && !/Macintosh/i.test(ua);
+  document.documentElement.dataset.ui = mobile ? 'mobile' : 'desktop';
+})();
+</script>
+<link rel="stylesheet" href="player.css" data-ui-sheet="desktop">
+<script data-ui-sheet-swap>
+(function () {
+  if (document.documentElement.dataset.ui !== 'mobile') return;
+  var desk = document.querySelector('link[data-ui-sheet="desktop"]');
+  if (desk) desk.disabled = true;
+  var mob = document.createElement('link');
+  mob.rel = 'stylesheet';
+  mob.href = 'player-mobile.css';
+  mob.dataset.uiSheet = 'mobile';
+  desk.parentNode.insertBefore(mob, desk.nextSibling);
+})();
+</script>
 <script data-theme-prewarm>
 /* 主题预热：主题选择都存在 localStorage，等 01 模块加载完再套，第一帧会先把默认主题画出来（看起来像「闪一下」）。
    这里在首次绘制前就按当前主题卡把对应的 CSS 挂上；后面 01 里再套一次是幂等的。 */
@@ -18,6 +39,8 @@
     if (saved && FALLBACK[saved]) saved = FALLBACK[saved];
     if (!localStorage.getItem('myt-ui-ledger') && (!saved || saved === 'prototype')) saved = 'ledger';
     document.documentElement.dataset.theme = saved || 'ledger';
+    /* 手机端是独立设计（player-mobile.css 独占版式与配色），不吃主题卡 CSS 的首帧注入。 */
+    if (document.documentElement.dataset.ui === 'mobile') return;
     var raw = localStorage.getItem('myt-theme-custom');
     if (!raw) return;
     var cfg = JSON.parse(raw);

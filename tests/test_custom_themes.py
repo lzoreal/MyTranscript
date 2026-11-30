@@ -249,9 +249,14 @@ class CustomThemeTests(unittest.TestCase):
         packs = json.loads(defaults[defaults.index("["):defaults.rindex("]") + 1])
         slugs = [pack["slug"] for pack in packs]
         self.assertEqual(slugs, ["liquid-glass", "glass2", "minimal-maxi", "mono-tech",
-                                 "surveillance", "folia-poster"],
+                                 "surveillance", "folia-poster", "celadon"],
                          "随包主题顺序/数量不对")
         for pack in packs:
+            if pack.get("mobileOnly"):
+                # 只给手机用的包：桌面注入也匹配不到（选择器全带 data-ui="mobile" 守卫）
+                self.assertGreater(len(pack["css"]), 5000, pack["slug"] + " CSS 太短")
+                self.assertIn('data-ui="mobile"', pack["css"], pack["slug"] + " 手机包必须挂 data-ui 守卫")
+                continue
             self.assertGreater(len(pack["css"]), 5000, pack["slug"] + " CSS 太短")
             theme = json.loads((ROOT / "themes" / (pack["slug"] + ".json")).read_text(encoding="utf-8"))
             self.assertEqual(pack["css"], theme["css"], pack["slug"] + " 的 site 版与 themes 版不同步，请重新生成")

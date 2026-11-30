@@ -1912,10 +1912,56 @@ removeKey / listKeys / migrateKey`）；05 的 `readJSON / writeJSON` 只是转�
 
 
 
-**改主题的固定步骤**（缺一步不生效）：改 `themes/<slug>.css` → `sync_themes.py` 回写
-`themes/<slug>.json` 的 `css` 字段并重生成 `site/themes-defaults.js` → `cargo build`
+**改主题的固定步骤**（缺一步不生效）：改 `themes/<slug>.css` → `python scripts/build_theme_packs.py`
+回写 `themes/<slug>.json` 的 `css` 字段并重生成 `site/themes-defaults.js` → `cargo build`
 （资源编译期内嵌；只改 CSS 不一定触发 relink，必要时 touch `apps/windows/src-tauri/build.rs`）
-→ 重启。启动时 `seedDefaultThemePacks()` 会把内置包新 CSS 刷进已存在的默认卡。
+→ 重启。启动时 `seedDefaultThemePacks()` 会把内置包新 CSS 刷进已存在的默认卡（按 `rev` 比对）。
+
+**壁纸模式的每套样式**（2026-11-30）：第 12 节按 `.wallpaper / .wp-bg / .wp-shade /
+.wp-content / .wp-title / .wp-cue / .wp-word / .wpbtn` 逐项改，几何交回内置。
+监控美学的壁纸层现在是一台 CRT 显像管：`.wallpaper::before` 只做玻璃内凹暗角、
+四角机位框和左下 OSD（`content: "CAM 01 · 1080i"`），`.wallpaper::after` 是扫描线 +
+荫罩 RGB 格栅，`.wp-shade::after` 留给滚动刷新带（用 `transform` 走合成层，不改
+`background-position` 以免整屏重绘），`.wp-kicker::before` 是闪的 REC 红点。
+改这些伪元素时注意三层顺序：content `z-index:2` → 玻璃 `4` → 扫描线 `5`，
+`.wp-controls` 的 `6` 与 `.wp-style` 的 `8` 必须仍在最上面，否则按钮点不到。
+
+版面也换成了「监控画面 + 底部烧字幕」：`.wp-body` 靠 `margin-top:auto` + `margin-bottom:11vh`
+压到底部，`.wp-cue.future { display:none }` 只留三句回声，当前句包一条两端渐隐的暗字幕条、
+去掉左竖条，标题继续留在左上当机位信息。
+
+另外五套的壁纸形态（2026-11-30，只改 CSS，不碰 JS/HTML）。**版面锚点不再统一**：
+以前都是「左上题签 + 左对齐七行字幕流 + 当前句左竖条 + 右下胶囊」，现在每套一套版面：
+
+- `liquid-glass`（居中水槽）：`.wp-content` 居中、题签居中，`.wp-body` 收成
+  `min(1080px,84vw)` 窄槽；当前句不再有左竖条，改成上下两条青紫细线的玻璃台。
+  背景仍是四团焦散 + 同心水波环（`repeating-radial-gradient`）做 `lg-water` 漂移。
+- `glass2`（右舷字幕窗）：`.wp-content` 左内边距 38vw，字幕整体推到右侧；题签改成
+  左侧书签玻璃板里的**竖排标题**（`writing-mode:vertical-rl`），左侧板收窄到 6–20vw，
+  右板 36–96vw 垫在字幕下面；当前句的竖条换成横贯栏宽的一条蓝粉渐变线。
+- `minimal-maxi`（一句一屏展签）：`.wp-cue.past/.future { display:none }`，正文只剩当前句；
+  标题降为左下页脚（`.wp-title` 绝对定位 + 小字号 + 62% 不透明），`№` 巨号挪到右上；
+  当前句前的竖条改成句子上方一颗 12px 红方块。
+- `mono-tech`（行号 TUI）：`.wp-lines` 起 `counter-reset`，每个 `.wp-cue::after` 打
+  `01/02…` 行号，当前句用 `>` 提示符替代竖条；标题加 `$ ` 命令前缀，kicker 前缀从 `$`
+  改成 `#`。字体、网格、`█` 光标不变，仍不做扫描线。
+- `folia-poster`（海报主视觉）：标题压到页面底部（`position:absolute; bottom:12vh`，
+  大写字 + 上方 9vw 红杠），正文只剩当前句，像一句红色引文挂在左上（`::before` 是
+  `“` 而不是竖条）；封面 `mix-blend-mode:multiply` 留 10% 巨字印记，右上红日与错版框不变。
+
+`minimal-maxi` 和 `folia-poster` 直接 `display:none` 掉非当前句是安全的：壁纸层每次换句
+都由 `wallpaperRefresh()` 重渲染 7 句窗口，滚动不靠元素测量，只有字号/颜色/透明度契约
+会作用在隐藏节点上，不会算错位置。
+
+**壁纸样式开关**：`src/player-js/01-theme-reader-shell.js` 的 `pinWallpaperStyle()` 把
+`data-wpsize / data-wpalign / data-wpshade / data-wptitle` 挂在 `.wallpaper` 上。以前只有
+`folia-poster` 认这四个属性，现在七套壁纸都有契约：字号走 `--wp-active-size/--wp-side-size`，
+居中用 `[data-wpalign="center"]`，`data-wpshade="deep|plain"` 各套自翻色，`data-wptitle="off"`
+隐藏 kicker/title。改编排时别再写死字号，先接这四个变量。
+
+青瓷（`celadon`）是手机专属包（`mobileOnly:true`，CSS 只对 `[data-ui="mobile"]` 生效），
+桌面端选不到；手机端 `site/player-mobile.css` 又把 `.wallpaper` 整层 `display:none`，
+所以壁纸模式在青瓷上不可达，本轮未做。
 
 **失焦/最小化降级（2026-11-22 落地）**：`05-transport-transcript-nav.js` 的 `syncIdleDecor()`
 在 `blur/focus/visibilitychange` 时给 `<html>` 挂/摘 `.decor-idle`（判 `document.hidden || !hasFocus`）。
@@ -3223,3 +3269,29 @@ FLIP 合成缩放也试过：能跑通（反转帧 scaleX(0.4286) + 子元素反
 - 内置插件 `home` 因内容变了需要重签：`python scripts/sign_plugin.py apps/windows/builtin-plugins/home`。
   以后任何改插件内容的动作都要重签，否则 `test_sign_plugin` 会红。
 - 删注释前的完整快照：`.tmp-comments-backup-20261128-0549.zip`（git 忽略）。
+
+## 安卓包改走 GitHub Actions（2026-11-30）
+
+本地 `scripts/build_android.ps1` 不再作为出包途径，只在诊断时参考。安卓包统一由
+`.github/workflows/android.yml` 构建（手动 `workflow_dispatch` 或推 `android-v*` 标签）：
+
+- runner `windows-latest` + JDK 21 + NDK 28.2.13676358，交叉编 `aarch64-linux-android`；
+- `gen/android` 被 `.gitignore` 排除，CI 每次 `tauri android init --ci` 重新生成；
+- 签名用 `apps/windows/ci/debug.keystore.b64`（本地 `~/.android/debug.keystore` 的 base64），
+  保证与真机已装包同签名，可覆盖安装；换签名就要先卸载。
+- 本地为什么必须绕开 `D:\MyTranscript\target`：cargo 清 `proc-macro2` 的 `out/probe`
+  会偶发 `os error 145`（目录非空）。CI 是新目录，不受影响。
+
+## 词级字幕只在 Tauri 壳里加载（2026-11-30 实测）
+
+`subtitleCapability()`（`src/player-js/07-routes-pages.js`）的判定顺序：
+`subtitlePluginOn()`（`PluginHost.can('subtitles')`）→ 否则看 `host()`，为空就返回 `'web'`。
+浏览器打开 `site/player.html` 时插件宿主与 `host()` 都不存在，页面只写「网页版仅音频」，
+**不会发起任何字幕请求**。因此：
+
+- 想验证字幕布局（cue 卡、精听条、当前句高亮）必须用 Tauri 壳：桌面 exe 或安卓包；
+- 词级 JSON 的地址写在 feed 的 `<podcast:transcript url>` 里，形如
+  `https://raw.githubusercontent.com/lzoreal/MyTranscript/data/json/<slug>/<集名>.json`，
+  另有 jsdelivr 镜像兜底（`transcriptMirror`）；
+- 电脑上的等效验证姿势：桌面 exe + CDP（`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`）
+  + 窗口 MoveWindow 到 407×915 + UA 覆盖成 Android，`data-ui` 会切 `mobile` 并挂 `player-mobile.css`。

@@ -167,7 +167,13 @@ function renderCues() {
     
     
     if (box.dataset.nativeAudio !== '1') {
-      box.innerHTML = '<div class="empty">音频播放模式<br><span style="font-size:12px">本集只播放音频，播放、进度和倍速照常可用。</span></div>';
+      box.innerHTML = '<div class="empty player-empty"><strong>音频播放模式</strong>' +
+        '<p class="pe-title"></p><span class="pe-meta"></span>' +
+        '<span class="pe-hint">本集只播放音频，播放、进度和倍速照常可用。</span></div>';
+      const peTitle = box.querySelector('.pe-title');
+      if (peTitle) peTitle.textContent = (state.current && state.current.title) || '';
+      const peMeta = box.querySelector('.pe-meta');
+      if (peMeta) peMeta.textContent = ((state.show && state.show.name) || '') + ' · 仅音频';
       box.dataset.nativeAudio = '1';
     }
     syncMiniCaption(); return;

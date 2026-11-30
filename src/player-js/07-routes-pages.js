@@ -139,6 +139,12 @@ function applyRouteNow(route) {
   closeThemePop();
   if (isPlayer) { destroyV2Page(); openPlayerRoute(route); return; }
   renderPage(route.page, route);  emitPlugin('route:change', { page: route.page, args: route.args });
+  /* 顶栏面包屑：详情页显示节目名，比「节目详情 / 单集详情」更有用 */
+  if (route.page === 'podcast' || route.page === 'episode') {
+    const crumbEl = $('crumbName');
+    const show = showByKey(route.args[0]);
+    if (crumbEl && show && show.name) crumbEl.textContent = show.name;
+  }
   
   if (route.page !== 'home' && sc) {
     const zero = () => {
@@ -1113,6 +1119,14 @@ function bindTilePeek() {
     if (e.target.closest('.tile-peek-actions a, .pod-actions')) return;   
     const main = e.target.closest('.pod-card-main');
     if (!main) return;
+    // 手机是单层导航：点卡片直接进节目页，不再走桌面那套「点开预览 → 再进节目页」。
+    if (document.documentElement.dataset.ui === 'mobile') {
+      const slug = main.getAttribute('data-open-podcast');
+      e.preventDefault();
+      e.stopPropagation();
+      if (slug) navigate('podcast', [slug]);
+      return;
+    }
     
     
     e.preventDefault();
@@ -3412,8 +3426,7 @@ async function renderEpisode(key, epId) {
     '<button class="btn ghost" data-list-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">＋ 列表</button>',
     '<button class="btn ghost" data-copy-link data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">复制链接</button>',
   ].join('');
-  view.innerHTML = '<div class="ep-head"><button class="crumb-link" type="button" data-open-podcast="' + esc(show.slug) + '">← ' +
-    esc(show.name) + '</button><span class="ep-head-meta">' + (ep.date ? formatDate(ep.date) : '') +
+  view.innerHTML = '<div class="ep-head"><button class="crumb-link" type="button" data-open-podcast="' + esc(show.slug) + '">← 返回节目</button><span class="ep-head-meta">' + (ep.date ? formatDate(ep.date) : '') +
     (fmtDuration(ep.duration) ? ' · ' + esc(fmtDuration(ep.duration)) : '') + '</span></div>' +
     '<div class="detail-hero ep-hero">' + episodeCover(ep, show, 480) + '<div class="ep-hero-body">' +
     '<div class="eyebrow">EPISODE</div><h1 class="ep-title">' + esc(ep.title || '(无标题)') + '</h1>' +
@@ -3577,7 +3590,7 @@ function renderStats() {
   const maxDay = Math.max(1, ...days.map(day => day.seconds));
   $('statsDays').innerHTML = days.map(day =>
     '<div class="stat-bar"><div class="stat-bar-head"><span>' + day.label + '</span><b>' + (day.seconds ? (day.seconds / 60).toFixed(0) + ' 分钟 · ' + day.count + ' 集' : '—') + '</b></div>' +
-    '<div class="stat-track"><i style="width:' + Math.max(2, Math.round(day.seconds / maxDay * 100)) + '%"></i></div></div>').join('');
+    (day.seconds ? '<div class="stat-track"><i style="width:' + Math.max(2, Math.round(day.seconds / maxDay * 100)) + '%"></i></div>' : '') + '</div>').join('');
   renderEcho();
 }
 function renderEcho() {
@@ -3616,8 +3629,8 @@ function renderEcho() {
         '<div class="stat-track"><i style="width:' + Math.max(2, Math.round(item.seconds / (top[0].seconds || 1) * 100)) + '%"></i></div></div>').join('') +
       '<div class="section-title" style="margin-top:22px">每月收听 <small>按最后播放时间归属</small></div>' +
       months.map((seconds, index) => '<div class="stat-bar"><div class="stat-bar-head"><span>' + (index + 1) + ' 月</span><b>' +
-        (seconds ? fmtHours(seconds) : '—') + '</b></div><div class="stat-track"><i style="width:' +
-        Math.max(2, Math.round(seconds / maxMonth * 100)) + '%"></i></div></div>').join('')
+        (seconds ? fmtHours(seconds) : '—') + '</b></div>' + (seconds ? '<div class="stat-track"><i style="width:' +
+        Math.max(2, Math.round(seconds / maxMonth * 100)) + '%"></i></div>' : '') + '</div>').join('')
     : emptyLine('这一年还没有收听记录。');
 }
 function renderBookmarks() {
@@ -3658,14 +3671,22 @@ function renderNotes() {
 
 
 
+/* 收听模式的图标用内联 SVG，不再用 ◱ ◖ ■ ⟲ ⌁ 这些字符：
+   它们在不同系统字库里落到的字形完全不一样（■ 会变成实心方块像「停止」，⌁ 像闪电）。 */
+const listenIcon = path => '<svg viewBox="0 0 24 24" aria-hidden="true">' + path + '</svg>';
+const ICON_DOC_READ = listenIcon('<rect x="3.5" y="4" width="17" height="16" rx="2.5"/><path d="M7 8.6h10M7 12h6"/><rect x="6.5" y="15.4" width="11" height="2.2" rx="1.1" fill="currentColor" stroke="none"/>');
+const ICON_DRIVE = listenIcon('<circle cx="12" cy="12" r="7.6"/><path d="M10.4 9.4 15.2 12l-4.8 2.6z" fill="currentColor" stroke="none"/>');
+const ICON_STOP_END = listenIcon('<path d="M4 12h10"/><rect x="16.4" y="7.4" width="3.8" height="9.2" rx="1.2" fill="currentColor" stroke="none"/>');
+const ICON_LOOP = listenIcon('<path d="M5.2 12a6.8 6.8 0 0 1 11.4-5"/><path d="M16.6 3.6v3.6h-3.6"/><path d="M18.8 12a6.8 6.8 0 0 1-11.4 5"/><path d="M7.4 20.4V16.8h3.6"/>');
+const ICON_RADIO = listenIcon('<circle cx="12" cy="10" r="2.1"/><path d="M12 12.1V20"/><path d="M8.8 7a4.6 4.6 0 0 1 6.4 0"/><path d="M6.2 4.4a8.4 8.4 0 0 1 11.6 0"/>');
 const LISTEN_APPEARANCE = {
-  default: { name: '默认界面', icon: '◱', desc: '正文与底栏都在，适合边听边读。', note: '日常使用' },
-  car: { name: '简洁驾驶', icon: '◖', desc: '隐藏正文，放大核心播放按钮。', note: '驾驶或走路时用' },
+  default: { name: '默认界面', icon: ICON_DOC_READ, desc: '正文与底栏都在，适合边听边读。', note: '日常使用' },
+  car: { name: '简洁驾驶', icon: ICON_DRIVE, desc: '隐藏正文，放大核心播放按钮。', note: '驾驶或走路时用' },
 };
 const LISTEN_CONTINUE = {
-  single: { name: '播完即停', icon: '■', desc: '这一集播完就停下，不自动往下走。', note: '适合精听一集' },
-  continuous: { name: '连续播放', icon: '⟲', desc: '播完接着放队列里的下一集。', note: '适合长时间收听' },
-  radio: { name: '节目电台', icon: '⌁', desc: '围绕当前节目连续往下播。', note: '适合连听一档节目' },
+  single: { name: '播完即停', icon: ICON_STOP_END, desc: '这一集播完就停下，不自动往下走。', note: '适合精听一集' },
+  continuous: { name: '连续播放', icon: ICON_LOOP, desc: '播完接着放队列里的下一集。', note: '适合长时间收听' },
+  radio: { name: '节目电台', icon: ICON_RADIO, desc: '围绕当前节目连续往下播。', note: '适合连听一档节目' },
 };
 function renderListenGroup(id, map, active, attr) {
   const grid = $(id);
