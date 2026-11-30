@@ -20,6 +20,43 @@ pub fn set_root(path: std::path::PathBuf) {
     let _ = ROOT_OVERRIDE.set(path);
 }
 
+include!(concat!(env!("OUT_DIR"), "/plugin_assets.rs"));
+
+/// 把编进二进制的内置插件写到可写目录（只在缺失时写，不覆盖用户改过的）。
+pub fn deploy_embedded_plugins() -> Result<usize, String> {
+    let root = plugins_root()?;
+    let mut written = 0usize;
+    for (rel, content) in EMBEDDED_PLUGINS {
+        let path = root.join(rel);
+        if path.exists() {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&path, content).map_err(|e| format!("写内置插件 {rel} 失败：{e}"))?;
+        written += 1;
+    }
+    Ok(written)
+}
+
+/// 首次部署后给字幕/学习两个核心插件一个默认开启状态（用户关掉后不再复写）。
+pub fn ensure_default_enabled() -> Result<(), String> {
+    let root = plugins_root()?;
+    let mut map = read_plugin_enabled(&root);
+    let mut changed = false;
+    for id in ["subtitles", "study"] {
+        if !map.contains_key(id) {
+            map.insert(id.to_string(), true);
+            changed = true;
+        }
+    }
+    if changed {
+        write_plugin_enabled(&root, &map)?;
+    }
+    Ok(())
+}
+
 pub fn plugins_root() -> Result<std::path::PathBuf, String> {
     let root = match ROOT_OVERRIDE.get() {
         Some(p) => p.clone(),

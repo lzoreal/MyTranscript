@@ -2221,7 +2221,7 @@ async function refreshPluginSettings() {
     app.plugins = Array.isArray(list) ? list : [];
     if (!app.plugins.length) {
       box.innerHTML = emptyLine('还没有插件。点「导入插件」选择插件文件夹，或把插件目录放进 plugins 文件夹。');
-      if (status) status.textContent = '插件目录：C:\\ProgramData\\MyTranscript\\plugins';
+      if (status) status.textContent = '插件目录：应用数据目录下的 plugins（桌面版也可用「打开插件目录」定位）';
       return;
     }
     box.innerHTML = app.plugins.map(plugin => {

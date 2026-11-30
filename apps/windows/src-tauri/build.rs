@@ -32,6 +32,43 @@ fn link_sherpa() {
     }
 }
 
+/// 把 builtin-plugins 下的文本文件编进二进制：安卓没有可写的安装目录，
+/// 首次启动时由 plugins::deploy_embedded_plugins 落到 app_data_dir/plugins。
+fn embed_plugins() {
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let dir = manifest.join("../builtin-plugins");
+    if !dir.is_dir() {
+        return;
+    }
+    let mut out = String::from("// 由 build.rs 生成：内置插件源码快照\npub static EMBEDDED_PLUGINS: &[(&str, &str)] = &[\n");
+    let mut stack = vec![dir.clone()];
+    while let Some(cur) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&cur) else { continue };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let rel = path
+                .strip_prefix(&dir)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default();
+            if rel.is_empty() {
+                continue;
+            }
+            out.push_str(&format!(
+                "    ({:?}, include_str!({:?})),\n",
+                rel,
+                path.to_string_lossy()
+            ));
+        }
+    }
+    out.push_str("];\n");
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let _ = fs::write(out_dir.join("plugin_assets.rs"), out);
+}
+
 fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         link_sherpa();
@@ -40,5 +77,6 @@ fn main() {
     // 必须显式声明，否则只改 kernel.js/view.css 时 cargo 会复用旧的打包资源。
     println!("cargo:rerun-if-changed=../builtin-plugins");
     println!("cargo:rerun-if-changed=../../../site");
+    embed_plugins();
     tauri_build::build();
 }

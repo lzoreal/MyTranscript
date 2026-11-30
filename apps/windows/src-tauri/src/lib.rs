@@ -1182,6 +1182,15 @@ pub fn run() {
             if std::env::var("ProgramData").is_err() {
                 if let Ok(dir) = app.path().app_data_dir() {
                     plugins::set_root(dir.join("plugins"));
+                    // 安卓没有可写的安装目录，内置插件是编进二进制的，首次启动写出来
+                    if let Ok(n) = plugins::deploy_embedded_plugins() {
+                        if n > 0 {
+                            eprintln!("内置插件写入 {n} 个文件");
+                        }
+                    }
+                    if let Err(e) = plugins::ensure_default_enabled() {
+                        eprintln!("插件默认状态写入失败：{e}");
+                    }
                 }
             }
             if let Ok(dir) = app.path().app_data_dir() {
