@@ -120,7 +120,7 @@ jobs:
         run: |
           $ksDir = Join-Path $env:USERPROFILE ".android"
           New-Item -ItemType Directory -Force -Path $ksDir | Out-Null
-          [IO.File]::WriteAllBytes((Join-Path $ksDir "debug.keystore"), [Convert]::FromBase64String((Get-Content ..\..\ci\debug.keystore.b64 -Raw)))
+          [IO.File]::WriteAllBytes((Join-Path $ksDir "debug.keystore"), [Convert]::FromBase64String((Get-Content ..\ci\debug.keystore.b64 -Raw)))
           $log = "$env:RUNNER_TEMP\tauri-build.log"
           npx --yes @tauri-apps/cli@2 android build --target aarch64 --apk --verbose 2>&1 | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) {
@@ -131,7 +131,7 @@ jobs:
             if (-not $msg) { $msg = (Get-Content $log -Tail 25) -join "`n" }
             $msg = $msg -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
             if ($msg.Length -gt 6000) { $msg = $msg.Substring(0, 6000) }
-            Write-Output "::error title=android build::$msg"
+            Write-Output ("::error::" + $msg)
             throw "android build 失败：$LASTEXITCODE"
           }
           Get-ChildItem gen\android\app\build\outputs\apk -Recurse -Filter *.apk | ForEach-Object {
