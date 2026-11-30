@@ -3329,3 +3329,29 @@ FLIP 合成缩放也试过：能跑通（反转帧 scaleX(0.4286) + 子元素反
 
 局限：模拟器里的 `uiautomator dump` 只给一个 WebView 节点（Web 内容不进原生树），
 断言页面状态只能靠截图看；排行榜一类要联网的块在模拟器沙箱里可能停在「正在读取榜单…」。
+
+## 取 CI 产物：`scripts/fetch_ci_apk.ps1`（2026-12-01）
+
+本机有 GitHub PAT（在 `~/.git-credentials`，`credential.helper=store`），所以 artifact 不必手动下载：
+
+```powershell
+.\scripts\fetch_ci_apk.ps1                 # 拉最新一次成功的 run，打印 apk 与 sha256
+.\scripts\fetch_ci_apk.ps1 -Install        # 拉 + 覆盖安装到已连接的设备
+.\scripts\fetch_ci_apk.ps1 -Install -Shots # 再跑四页截图
+```
+
+取到的是 `universal/release/app-universal-release.apk`（9 MB zip 解开约 20 MB），
+只编了 aarch64，包里只有 arm64 so。
+
+### 顺带修掉的两个签名问题（都实测过）
+
+1. Tauri 模板的 `buildTypes.release` 没有 signingConfig，`tauri android build --apk`
+   产出的是 `app-universal-release-unsigned.apk`，装包直接
+   `INSTALL_PARSE_FAILED_NO_CERTIFICATES`。CI 原来「全绿」但产物不可用。
+2. 第一版修法是让 release 复用 AGP 自带的 debug signingConfig —— 能装了，但证书是
+   runner 现场生成的，与真机已装包不同签名，`install -r` 报
+   `INSTALL_FAILED_UPDATE_INCOMPATIBLE`。改成显式 `signingConfigs.create("myt")`
+   指向仓库里的 `apps/windows/ci/debug.keystore` 才与真机同签名、可覆盖安装。
+
+CI 现在会在出包后删掉 `*-unsigned.apk` 并用 `apksigner verify --print-certs` 打印证书；
+一个已签名 apk 都没有就直接 `::error::` 红掉，不再出现「绿着但装不上」。
