@@ -2,6 +2,8 @@ import { $, LIVE, audio, box, host, listBox, prefs, setState, state, tauriHost }
 import { applyCustomTheme, applyReader, closeTypeSheet, cuesFromJson, directAudioUrl, emptyLine, esc, fmt, getJson, loaderHTML, parseFeed, pluginPageKey, readCustomTheme, reader, rebuildCues, renderCustomThemeGrid, saveProgress, seekTo, showToast, statHTML, status, studyNormText, syncCustomThemeEditor, syncJumpPill, writeCustomTheme } from './01-theme-reader-shell.js';
 import { CORE_PROVIDER_NAMES, coreProvider, coreProviderOwner, defineCoreProvider, registerCoreProvider, releaseCoreProviders, syncLiveLeadSelect } from './02-live-caption-wasm.js';
 import { applyEpisodeData, liveDisable, liveEnable, mergeAdRanges, sanitizeAdRanges, selectEpisode, studyAdRangesFromData, studyApplyAiAdRanges } from './03-native-asr-service-worker.js';
+import { cap, capsSnapshot, loadPlatformCaps, platformKind } from './18-platform.js';
+import { migrateKnownKeys } from './15-store.js';
 
 
 
@@ -114,7 +116,7 @@ const studyCache = layerObject('08-study-ai', 'studyCache');
 
 
 function localAsrAvailable() {
-  return host() && host().kind === 'tauri' && tauriHost() && tauriHost().core;
+  return cap('nativeAsr');
 }
 function applyLocalDoc(item, doc) {
   const built = cuesFromJson(doc);
@@ -154,6 +156,11 @@ async function openLocalTranscript(item, seq) {
 function startLocalTranscribe(path) {
   const msg = $('localAsrMsg');
   const btn = document.querySelector('[data-local-asr]');
+  if (!cap('localTranscribe')) {
+    if (msg) msg.textContent = '当前平台没有内置本地 ASR，无法整集预转写。';
+    if (btn) { btn.disabled = false; btn.textContent = '整集预转写'; }
+    return;
+  }
   const model = localAsrModelId();
   if (btn) { btn.disabled = true; btn.textContent = '正在预转写…'; }
   tauriHost().core.invoke('local_transcribe_start', { path, model }).catch(err => {
@@ -221,6 +228,7 @@ function clipTargetInfo() {
 }
 async function clipRun(startSec, endSec, panel, btn, onRetry) {
   if (!subtitlePluginOn()) { showToast('这一集没有文字稿，无法精听。', 'warn'); return; }
+  if (!cap('clipTranscribe')) { showToast('当前平台没有内置本地 ASR，无法精听。', 'warn'); return; }
   const target = clipTargetInfo();
   const note = text => {
     const b = panel.querySelector('.cue-clip-text');
@@ -1336,7 +1344,7 @@ function llmSettings() {
 function llmReady() {
   const s = llmSettings();
   if (!s) return false;
-  if (!(tauriHost() && tauriHost().core)) return false;
+  if (!cap('llm')) return false;
   return !!String(s.key || '').trim() && !!String(s.model || '').trim() &&
     (s.provider !== 'custom' || !!String(s.endpoint || '').trim());
 }
@@ -1408,6 +1416,11 @@ function pluginApiFor(id) {
       CORE_PROVIDER_NAMES.map(name => [name, coreProvider(name).owner || 'default'])),
     ),
     cues: () => cuesSnapshot(),
+    platform: Object.freeze({
+      kind: () => platformKind(),
+      cap: name => cap(name),
+      caps: () => capsSnapshot(),
+    }),
     player: only('player', {
       state: pluginPlayerState,
       play: () => transportPlay(),
@@ -1419,7 +1432,7 @@ function pluginApiFor(id) {
     }),
     
     media: only('media', {
-      available: () => !!(tauriHost() && tauriHost().core && typeof tauriHost().core.invoke === 'function'),
+      available: () => cap('media'),
       probe: path => mediaInvoke('media_probe', { path: String(path || '') }),
       cut: (path, startMs, endMs) => mediaInvoke('media_cut', {
         path: String(path || ''),
@@ -1472,7 +1485,7 @@ function pluginApiFor(id) {
       registerLive: impl => registerSubtitleLive(id, impl),
       live: () => subtitleLive(),
       captions: {
-        available: () => !!(tauriHost() && tauriHost().core && typeof tauriHost().core.invoke === 'function'),
+        available: () => cap('floatingCaptions'),
         start: pid => captionInvoke(pid ? 'captions_start_process' : 'captions_start', pid ? { pid } : {}),
         stop: () => captionInvoke('captions_stop', {}),
         active: () => captionInvoke('captions_active', {}),
@@ -2273,6 +2286,8 @@ async function refreshPluginSettings() {
 
 defineCoreProvider('catalog', { loadShows: () => getJson('shows.json', SHELL_TIMEOUT) });
 async function initPlayer() {
+  await loadPlatformCaps();
+  migrateKnownKeys();
   const params = new URLSearchParams(location.search);
   try {
     const data = await coreProvider('catalog').loadShows();

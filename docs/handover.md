@@ -3439,3 +3439,36 @@ iOS 刘海仍走 env 的真实值。
 
 三个尺寸都看过：393×852（1080×1920@280）、840×1280（1680×2560@320，正好触到 09 段上限）、
 1024×1366（2048×2732@320，内容锁 840 居中、左右各留 152px）、375×667（750×1334@320）。
+
+## 平台能力表与本地存储版本（2026-12-02）
+
+**平台能力表**：新增 `apps/windows/src-tauri/src/platform.rs` 的 `platform_caps` 命令（已在
+`lib.rs` 注册），返回 `platform` + 14 个布尔能力 + `pluginRoot`。前端唯一入口是
+`src/player-js/18-platform.js`：`initPlayer()` 第一步 `await loadPlatformCaps()`，之后用 `cap(name)`
+判断；浏览器无 Tauri 宿主时全关，壳在但取不到能力表时降级成 `platform: 'shell'` 并关掉原生能力
+（失败即关闭，`tests/platform-caps.test.mjs` 锁定）。
+
+- 已改造的门控：`localAsrAvailable()` → `cap('nativeAsr')`；整集预转写 → `cap('localTranscribe')`；
+  精听/切片 → `cap('clipTranscribe')`；跳过广告的本地稿判定 → `cap('localTranscribe')`；
+  视频旁路转写 → `cap('videoAsr')`；桌面字幕 `api.subtitles.captions.available()` → `cap('floatingCaptions')`；
+  `api.media.available()` → `cap('media')`；`llmReady()` → `cap('llm')`。
+- 插件通过 `api.platform = { kind(), cap(name), caps() }` 读只读能力（已加进
+  `host/contract.js` 的 `SCOPED_API_FIELDS`），不再自己嗅探 `__TAURI__`。
+- 平台真相：Windows 全开；Android 只有 `media / offline / assetProtocol / llm`，
+  原生识别、系统内录、悬浮字幕、迷你窗、托盘、媒体键均为 false（`asr_stub` 本来就直接报错）。
+- 新增能力要改三处：`platform.rs` 的 `CAP_KEYS` 与 `caps_value()`、`18-platform.js` 的 `BOOL_KEYS`、
+  对应的门控点；`scripts/check_arch.py` 会比对两侧键名并要求 `lib.rs` 注册命令。
+
+**本地存储**：`15-store.js` 仍是唯一读写层，值继续以裸 JSON 存在原键（老模块直接读不受影响），
+版本写在 `myt-meta:<key>`，启动时 `migrateKnownKeys()` 对 `myt-subs / myt-progress / myt-bookmarks /
+myt-notes` 做形状收敛（只删非法条目，不改语义）；版本已就绪时不重复写。解析失败把原文挪到
+`myt-broken:<key>:<时间戳>` 再返回兜底，绝不静默清空；写失败、迁移失败都进 `storageHealth()`。
+
+**门禁**：新增 `scripts/check_arch.py`（`tests/test_arch.py` 跑它）：
+
+1. `kind === 'tauri'` 只允许出现在 `18-platform.js`；
+2. `localStorage` 直连只允许 `15-store.js`，其他文件按 `scripts/arch_baseline.json` 只减不增
+   （确实减少后跑 `--update-baseline` 收紧）；
+3. Rust `CAP_KEYS` 与前端 `BOOL_KEYS` 必须一致，`platform_caps` 必须在 `invoke_handler` 里。
+
+`AGENTS.md` 已同步「架构约束」四条与改动后的验收清单。

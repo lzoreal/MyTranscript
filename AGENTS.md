@@ -29,6 +29,21 @@
 6. **构建产物不落系统盘根目录**：Rust/Android 构建统一 `D:\MyTranscript\target`（`.gitignore` 的 `/target/`）或专用临时盘，结束用 `cargo clean`；删目录后用 `Remove-Item` 并确认回收站已清空；Edge 验证 profile 放 `%TEMP%` 下并及时删；不在 `C:\` 根目录留 `C:\cargo-target-myt`。
 7. **编译一律走 GitHub Actions**：桌面包装 `.github/workflows/app-build.yml`，安卓包装 `.github/workflows/android.yml`（`workflow_dispatch` 或推 `android-v*` 标签）。本地不跑 `cargo build`/`gradle` 出包，`scripts/build_android.ps1` 只留作诊断参考。
 
+## 架构约束（动代码前先读）
+
+四条边界不许破，违反任何一条都不算做完：
+
+1. **依赖方向**：`00-runtime → 基础服务（15-store / 14-transport / 18-platform）→ 功能域 → 页面`。
+   页面不反向改底层服务；跨层只走显式 `import`，不再新增大段 `lazyFn` 兜底（`lazyFn` 只留给插件装配和一次性回调）。
+2. **平台能力**：某个功能支不支持，只认 `18-platform.js` 的能力表（数据来自 Rust `platform_caps`）。
+   禁止在页面里新增 `kind === 'tauri'`、UA、`cfg` 或系统名判断来开关功能；不支持的端不渲染入口，
+   而不是等点击后才报错。新增平台能力要同时改 Rust 命令表、前端能力表和对应测试。
+3. **本地数据**：`myt-*` 的读写走 `15-store.js`；结构变更必须在 `BOOT_MIGRATIONS` 里登记版本与迁移，
+   损坏数据移到 `myt-broken:*` 保留证据，不静默清空；写失败要能查（`storageHealth()`）。
+4. **插件边界**：新能力必须经宿主 `api` + 清单授权；不把内部对象、密钥、原始 `localStorage` 句柄交给插件。
+
+每次动工先答三句：属于哪一层？Windows / Android / 浏览器分别什么行为？数据结构变不变？
+
 ## 报 bug 时：先有红的命令，再动代码
 
 用户说"坏了 / 变慢了 / 又没了"，第一件事不是读代码想原因，是造一条**已经跑过、会红**的命令：
@@ -120,6 +135,8 @@ WHISPER_MODEL="D:/tmp/tmlt-align/ct2-turbo" \
 ## 改动完成后
 
 1. 跑完 `tests/` 全部文件，确认 `OK`；
-2. 如果动了 workflow，`yaml.safe_load` 通过；
-3. 涉及 Data 格式（VTT/sidecar/state/progress）的改动，必须同时更新 `docs/handover.md`；
-4. 不自行 push；等用户确认。
+2. 跑 `python scripts/check_layers.py` 与 `python scripts/check_arch.py`；
+3. 如果动了 workflow，`yaml.safe_load` 通过；
+4. 涉及 Data 格式（VTT/sidecar/state/progress）的改动，必须同时更新 `docs/handover.md`；
+5. 新增平台能力或改动存储结构，同步更新 `docs/handover.md`；
+6. 不自行 push；等用户确认。

@@ -10,6 +10,7 @@ mod media;
 mod media_proxy;
 mod models;
 mod offline;
+mod platform;
 mod plugins;
 #[cfg(target_os = "windows")]
 mod punct;
@@ -1257,6 +1258,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             read_range,
             http_text,
+            platform::platform_caps,
             offline::offline_save,
             offline::clip_audio_cache,
             offline::remote_clip_transcribe,

@@ -1,6 +1,7 @@
 
 import './00-kernel.js';
 import './00-runtime.js';
+import './18-platform.js';
 import './01-theme-reader-shell.js';
 import './02-live-caption-wasm.js';
 import './03-native-asr-service-worker.js';

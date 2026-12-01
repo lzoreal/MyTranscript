@@ -1,6 +1,7 @@
 import { $, ASR_MODEL_DEFAULT, LIVE, LIVE_RATE, audio, box, host, listBox, prefs, setState, state, tauriHost } from './00-runtime.js';
 import { closeDrawer, cuesFromJson, deriveTimingsUrl, deriveZhUrl, esc, fmt, getJson, getText, isJsonTranscript, liveFollow, loaderHTML, mergeCues, paint, parseVttSmart, parseZhVTT, preferredAudioUrl, progressKey, readProgress, reader, renderCues, resetImportUI, resetWordPanelForEpisode, saveProgress, seekTo, showToast, sitePath, status, syncJumpPill, updateTimeScale, vttFromSidecar, wallpaperRefresh } from './01-theme-reader-shell.js';
 import { LIVE_ENGINE_KIND, clearLiveBarTimer, liveEmitTokens, liveLoadEngine, liveMediaOf, liveMseBegin, liveMseCapable, liveMseReanchor, liveMseStop, livePlayhead, liveProbeAudio, liveRetry, liveSetText, liveSherpaStream, liveStartPump, liveStopPump, liveUpdateMeter, liveWaitAudioReady } from './02-live-caption-wasm.js';
+import { cap } from './18-platform.js';
 
 
 
@@ -854,7 +855,7 @@ function localAudioOn() {
   return /^asset:/i.test(src) || /asset\.localhost/i.test(src) || /^asset:/i.test(prefer) || /asset\.localhost/i.test(prefer);
 }
 function skipEligible() {
-  return state.localTranscript === true && localAudioOn() && !!(host() && host().kind === 'tauri');
+  return state.localTranscript === true && localAudioOn() && cap('localTranscribe');
 }
 function skipWanted(tag, conf) {
   const lv = Number(prefs.skipLevel) || 0;

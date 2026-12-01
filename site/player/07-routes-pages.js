@@ -6,6 +6,7 @@ import { PLUGIN_PAGES, applySlotMounts, backfillWallArt, coverFallbackAllowed, c
 import { BACK_PAGES, LOCAL_KEY, PAGE_NAMES, QUEUE_KEY, THEME_NAMES, absoluteFeed, app, catalogLatest, epStatusBadges, episodeFilterMatch, episodesOf, firstShowKey, fmtBytes, fmtDuration, formatDate, hash32, hostOf, idxGetAll, inboxCount, isFavorite, isPlayed, isSubscribed, moduleOn, navigate, notifyPlayTargetFailure, offlineKeyFor, parseRoute, plainText, playTarget, playTargetLabel, readAllProgress, readJSON, refreshShows, renderAfterStateChange, refreshOffline, renderDownloads, renderOfflineList, renderPlaylists, returnToCue, routeHash, routeModuleAllows, showByKey, showPrefFor, syncDockBadge, syncDockSleep, syncIndexCount, syncRateSeg, writeJSON } from './05-transport-transcript-nav.js';
 import { coverHTML, ensureShowFeed, episodeCover, hasFreshFeed, memoryFeed, renderChartPanel, renderOnlineResults } from './06-catalog-feeds-search.js';
 import { motionFlip, motionReduced } from './11-motion.js';
+import { cap } from './18-platform.js';
 
 
 
@@ -3221,7 +3222,7 @@ function sideReset() {
 async function startSideAsr(video, ep) {
   if (VASR.sid) return true;
   const H = host();
-  if (!H || typeof H.videoAsrStart !== 'function') return false;
+  if (!H || typeof H.videoAsrStart !== 'function' || !cap('videoAsr')) return false;
   if (!ep || !ep.videoUrl) return false;
   if (VASR.starting) return true;
   VASR.starting = true;

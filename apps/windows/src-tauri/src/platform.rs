@@ -1,0 +1,113 @@
+// 平台能力表：前端只读这一份，不再自己猜「是不是 Tauri / 是不是安卓」。
+//
+// 规则：这里报 true 的能力必须在该平台真的可用；宁可保守报 false，也不要在点了以后
+// 才由命令返回「暂不支持」。新增能力时同时改这里、src/player-js/18-platform.js 和测试。
+
+use serde_json::{json, Value};
+
+/// 布尔能力键。必须与 `src/player-js/18-platform.js` 的 BOOL_KEYS 完全一致，
+/// `scripts/check_arch.py` 会做跨语言比对；改一边就要改另一边。
+#[allow(dead_code)]
+pub const CAP_KEYS: [&str; 14] = [
+    "nativeAsr",
+    "localTranscribe",
+    "clipTranscribe",
+    "videoAsr",
+    "systemAudioCapture",
+    "floatingCaptions",
+    "miniWindow",
+    "tray",
+    "mediaKeys",
+    "media",
+    "offline",
+    "assetProtocol",
+    "llm",
+    "localFiles",
+];
+
+fn platform_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "android") {
+        "android"
+    } else if cfg!(target_os = "ios") {
+        "ios"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "other"
+    }
+}
+
+/// 0 = 不可用；这里集中判定，避免各命令各写一套 cfg。
+fn caps_value() -> Value {
+    let native_asr = cfg!(target_os = "windows");
+    let desktop = cfg!(desktop);
+    let plugin_root = if std::env::var("ProgramData").is_ok() { "programdata" } else { "app_data" };
+    json!({
+        "platform": platform_name(),
+        // 原生识别：sherpa-onnx C API，目前只有窗口端接了真实现（asr_stub 在别的端直接返回错误）
+        "nativeAsr": native_asr,
+        // 整集预转写与「精听刚才」都走原生识别
+        "localTranscribe": native_asr,
+        "clipTranscribe": native_asr,
+        // 视频旁路转写依赖原生识别
+        "videoAsr": native_asr,
+        // 系统内录（WASAPI）
+        "systemAudioCapture": native_asr,
+        // 悬浮字幕窗、迷你窗、托盘：桌面壳独有
+        "floatingCaptions": desktop,
+        "miniWindow": desktop,
+        "tray": desktop,
+        "mediaKeys": cfg!(target_os = "windows"),
+        // 媒体探测/切片/提取音频：只依赖 std，各端都编得进来
+        "media": true,
+        // 离线音频与文字稿
+        "offline": true,
+        // asset: 协议（tauri.conf.json 已开）
+        "assetProtocol": true,
+        // LLM 走 reqwest，各端可用；能不能用还要看用户填没填 Key
+        "llm": true,
+        // 本机文件扫描/目录选择：安卓受分区存储限制，按桌面处理
+        "localFiles": desktop,
+        // 插件根目录：Windows 沿用 ProgramData，其余端由 setup 落到 app_data
+        "pluginRoot": plugin_root
+    })
+}
+
+#[tauri::command]
+pub fn platform_caps() -> Value {
+    caps_value()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn platform_name_is_self_consistent() {
+        let caps = caps_value();
+        assert_eq!(caps["platform"], platform_name());
+        let expected_root = if std::env::var("ProgramData").is_ok() { "programdata" } else { "app_data" };
+        assert_eq!(caps["pluginRoot"], expected_root);
+        if cfg!(target_os = "windows") {
+            assert_eq!(caps["nativeAsr"], true, "Windows 必须报告原生识别可用");
+        } else {
+            assert_eq!(caps["nativeAsr"], false, "非 Windows 端不能虚报原生识别");
+        }
+    }
+
+    #[test]
+    fn table_keeps_known_keys() {
+        let caps = caps_value();
+        for key in CAP_KEYS {
+            assert!(caps.get(key).is_some(), "能力表缺字段：{key}");
+        }
+        // 14 个布尔能力 + platform / pluginRoot 两个字符串字段
+        assert_eq!(
+            caps.as_object().map(|o| o.len()).unwrap_or(0),
+            CAP_KEYS.len() + 2,
+            "能力表字段数与 CAP_KEYS 不一致"
+        );
+    }
+}
