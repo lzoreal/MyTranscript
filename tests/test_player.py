@@ -572,6 +572,25 @@ class WallpaperLayoutTests(unittest.TestCase):
         skeletons = (SITE / "skeletons-defaults.js").read_text(encoding="utf-8")
         self.assertIn('data-wp-val=\\"right\\"', skeletons)
 
+    def test_leaving_wallpaper_keeps_layout_until_viewport_settles(self):
+        """退出壁纸不能把 .app/.reader 摘出布局，也不能先撤壁纸再退全屏。
+
+        display:none 会丢掉整棵字幕树的布局，随后 setFullscreen(false) 又改一次视口，
+        两次重排叠在同一帧；正确顺序是全屏恢复期间仍由壁纸遮住，稳定后再显示 reader。
+        """
+        css = player_css()
+        hidden = re.search(r'body\.wallpaper-mode\s+\.app[^{]*\{([^}]*)\}', css)
+        self.assertIsNotNone(hidden, "wallpaper-mode 里必须仍有一条隐藏 .app 的规则")
+        self.assertNotIn('display:none', hidden.group(1))
+        self.assertIn('visibility:hidden', hidden.group(1))
+
+        page = player_page()
+        self.assertIn("function waitForViewportSettle", page)
+        self.assertIn("const settled = willResize ? waitForViewportSettle()", page)
+        idx_fullscreen = page.index("await wallpaperFullscreen(false);")
+        idx_remove = page.index("document.body.classList.remove('wallpaper-mode');")
+        self.assertLess(idx_fullscreen, idx_remove)
+
 
 class SiteIconTests(unittest.TestCase):
     def test_icon_assets_exist_and_every_page_links_them(self):

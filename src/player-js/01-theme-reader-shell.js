@@ -814,6 +814,41 @@ function wallpaperRefresh(animate = true) {
   }
 }
 
+function waitForNextFrame() {
+  return new Promise(resolve => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    requestAnimationFrame(() => requestAnimationFrame(finish));
+    setTimeout(finish, 80);
+  });
+}
+
+function waitForViewportSettle(capMs = 360) {
+  return new Promise(resolve => {
+    let done = false;
+    let quietTimer = 0;
+    let capTimer = 0;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      window.removeEventListener('resize', onResize);
+      clearTimeout(quietTimer);
+      clearTimeout(capTimer);
+      waitForNextFrame().then(resolve);
+    };
+    const onResize = () => {
+      clearTimeout(quietTimer);
+      quietTimer = setTimeout(finish, 50);
+    };
+    window.addEventListener('resize', onResize);
+    capTimer = setTimeout(finish, capMs);
+  });
+}
+
 async function wallpaperFullscreen(on) {
   const T = tauriHost();
   if (T && T.window && T.window.getCurrentWindow) {
@@ -821,49 +856,77 @@ async function wallpaperFullscreen(on) {
       const win = T.window.getCurrentWindow();
       if (on) {
         wpWasFullscreen = typeof win.isFullscreen === 'function' ? !!(await win.isFullscreen()) : false;
+        const willResize = !wpWasFullscreen;
+        const settled = willResize ? waitForViewportSettle() : Promise.resolve();
         await win.setFullscreen(true);
-        return;
+        await settled;
+        return willResize;
       }
+      const currentFull = typeof win.isFullscreen === 'function' ? !!(await win.isFullscreen()) : true;
+      const willResize = !wpWasFullscreen && currentFull;
+      const settled = willResize ? waitForViewportSettle() : Promise.resolve();
       await win.setFullscreen(!!wpWasFullscreen);
-      return;
+      await settled;
+      return willResize;
     } catch (e) {
       
     }
   }
   try {
     if (on && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+      const settled = waitForViewportSettle();
       await document.documentElement.requestFullscreen();
+      await settled;
+      return true;
     } else if (!on && document.fullscreenElement && document.exitFullscreen) {
+      const settled = waitForViewportSettle();
       await document.exitFullscreen();
+      await settled;
+      return true;
     }
   } catch (e) {}
+  return false;
 }
 
+let wallpaperSeq = 0;
 async function setWallpaper(on) {
   on = !!on;
   if (on && !subtitlePluginOn()) { showToast('没有可显示的字幕。', 'warn'); return; }
   if (on === state.wallpaper) return;
+  const seq = ++wallpaperSeq;
   if (on && state.immersive) setImmersive(false);
   if (on) { closeOverlays(false); closeDockSheet(false); closeTypeSheet(false); if (typeof closeStudySheet === 'function') closeStudySheet(); }
-  setState('wallpaper', on);
-  document.body.classList.toggle('wallpaper-mode', on);
   const layer = $('wallpaper');
-  if (layer) {
-    layer.toggleAttribute('inert', !on);
-    layer.setAttribute('aria-hidden', String(!on));
-  }
-  const btn = $('wallpaperBtn');
-  if (btn) btn.setAttribute('aria-pressed', String(on));
-  wpLastKey = '';
+  setState('wallpaper', on);
   if (on) {
+    document.body.classList.add('wallpaper-mode');
+    if (layer) {
+      layer.removeAttribute('inert');
+      layer.setAttribute('aria-hidden', 'false');
+    }
+    const btn = $('wallpaperBtn');
+    if (btn) btn.setAttribute('aria-pressed', 'true');
+    wpLastKey = '';
     pinWallpaperStyle();
     wpPrevIndex = -1;
     wallpaperRefresh();
     syncWallpaperPlay();
-  } else {
-    toggleWallpaperStyle(false);
+    await wallpaperFullscreen(true);
+    return;
   }
-  await wallpaperFullscreen(on);
+  // 退出：先让壁纸继续盖住窗口，等全屏恢复、视口尺寸稳定后再把 reader 显示出来。
+  // 这样整页重排发生在壁纸背后，不会和窗口 resize 叠到同一帧。
+  if (layer) layer.setAttribute('aria-hidden', 'true');
+  const btn = $('wallpaperBtn');
+  if (btn) btn.setAttribute('aria-pressed', 'false');
+  wpLastKey = '';
+  toggleWallpaperStyle(false);
+  await wallpaperFullscreen(false);
+  if (seq !== wallpaperSeq) return;
+  await waitForNextFrame();
+  if (seq !== wallpaperSeq) return;
+  document.body.classList.remove('wallpaper-mode');
+  if (layer) layer.setAttribute('inert', true);
 }
 
 document.addEventListener('fullscreenchange', () => {
