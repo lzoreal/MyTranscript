@@ -2461,12 +2461,31 @@ function episodeRowHTML(ep, show, actions) {
   return '<div class="ep-row" data-open-episode data-key="' + esc(key) + '" data-ep="' + esc(ep.id) + '">' +
     episodeCover(ep, show) + '<div class="ep-body"><span class="ep-title">' + esc(ep.title || '(无标题)') +
     epStatusBadges(key, ep) + '</span><span class="ep-sub">' + esc(show?.name || '') + (ep.date ? ' · ' + formatDate(ep.date) : '') +
-    '</span></div><span class="ep-dur">' + esc(fmtDuration(ep.duration)) + '</span>' + acts + '</div>';
+    // 时长并进第二行：单独一列会把标题挤到两行就截断（393dp 下净宽只剩 ~178dp）
+    (ep.duration ? ' · ' + esc(fmtDuration(ep.duration)) : '') +
+    '</span></div>' + acts + '</div>';
+}
+/* feed 的 description 是多段 HTML。原先走 plainText，/\s+/g 把段边界一起压掉，
+   渲染出来就是「VI.The first Grand Theft Auto…」这种句子黏连。这里保留段落再分段渲染。 */
+function paraText(text) {
+  const holder = document.createElement('div');
+  holder.innerHTML = String(text || '')
+    .replace(/<br\s*\/?>/gi, '\n\n')
+    .replace(/<\/(?:p|div|li|h[1-6]|blockquote)>/gi, '\n\n');
+  return (holder.textContent || '')
+    .replace(/\u00a0/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/^\s+|\s+$/g, '');
+}
+function paraHTML(text) {
+  const body = paraText(text);
+  if (!body) return '';
+  return body.split(/\n\n+/).map(p => '<p>' + esc(p.trim()) + '</p>').join('');
 }
 function fmtHours(seconds) {
   const total = Number(seconds) || 0;
-  if (!total) return '—';
-  if (total < 3600) return Math.max(1, Math.round(total / 60)) + ' 分钟';
+  if (!total) return '—';  if (total < 3600) return Math.max(1, Math.round(total / 60)) + ' 分钟';
   return (total / 3600).toFixed(1) + ' 小时';
 }
 
@@ -3339,7 +3358,7 @@ function renderPodcast(key) {
     subtitleShowSuffix(show) + '</div></div><button class="btn ghost" data-route="' + backPage + '">← 返回' + backLabel + '</button></div>' +
     '<div class="detail-hero show-hero">' + coverHTML(show, 'pod-art') + '<div style="min-width:0;flex:1"><div class="detail-meta"><span>' +
     (show.builtin ? '内置增强 Feed' : '站外订阅') + '</span><span>' + esc(show.builtin ? '本站' : hostOf(show.feed || '')) + '</span><span>' +
-    (count ? count + ' 集' : '—') + '</span></div><div class="show-desc-wrap">' + '<p class="show-desc">' + esc(desc || '暂无简介。') + '</p>' + (desc && desc.length > 260 ? '<button class="textbtn show-desc-toggle" type="button">展开简介</button>' : '') + '</div><div class="detail-actions">' +
+    (count ? count + ' 集' : '—') + '</span></div><div class="show-desc-wrap">' + '<div class="show-desc">' + (paraHTML(desc) || '<p>暂无简介。</p>') + '</div>' + (desc && desc.length > 260 ? '<button class="textbtn show-desc-toggle" type="button">展开简介</button>' : '') + '</div><div class="detail-actions">' +
     (episodes[0] ? '<button class="btn primary" data-play-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(episodes[0].id) + '">▶ 播放最新</button>' : '') +
     (show.local
       ? '<button class="btn ghost" data-route="local">管理本地文件</button>'
@@ -3436,12 +3455,12 @@ async function renderEpisode(key, epId) {
     '<button class="btn primary" data-play-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '">▶ 播放单集</button>' +
     (host() ? '<button class="btn ghost" data-offline-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(ep.id) + '" title="整集下载会同时保存文字稿">' +
       offlineAction + '</button>' : '') +
-    (moreActions ? '<details class="more-menu"><summary class="btn ghost">更多</summary><div class="more-list">' + moreActions + '</div></details>' : '') +
+    (moreActions ? '<details class="more-menu"><summary class="btn ghost" aria-label="更多操作" title="更多操作">⋯</summary><div class="more-list">' + moreActions + '</div></details>' : '') +
     '<span class="plugin-slot" data-plugin-slot="episode.header.actions" data-slot-payload="' + epSlotPayload(show, ep, offlineRec) + '" data-slot-payload-version="1"></span>' +
     '</div></div></div>' +
     '<div class="plugin-slot" data-plugin-slot="episode.body.before" data-slot-payload="' + epSlotPayload(show, ep, offlineRec) + '" data-slot-payload-version="1"></div>' +
-    '<div class="card card-pad" style="margin-top:16px"><h3 class="section-title">简介</h3><p class="smalltext ep-desc">' +
-    esc(desc || '该 feed 没有提供单集简介。') + '</p></div>';
+    '<div class="card card-pad" style="margin-top:16px"><h3 class="section-title">简介</h3><div class="smalltext ep-desc">' +
+    (paraHTML(desc) || '<p>该 feed 没有提供单集简介。</p>') + '</div></div>';
   enhanceClickableRows();
   applySlotMounts(view);
 }
