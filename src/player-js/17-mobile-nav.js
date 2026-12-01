@@ -1,0 +1,306 @@
+// 导航组件层：底栏（可配置 4 槽 + 固定「更多」）、底部 sheet、设置页的底栏配置。
+//
+// 为什么单开一层：原来导航散在三处——底栏是骨架里的静态 5 个 button、次级目的地藏在
+// 桌面侧栏 aside 里、手机靠 body.mobile-more 把一个 320px 宽的抽屉从左滑出来。
+// 那套在手机上等于把桌面导航硬塞进窄屏，分组也读不出来（20 项一样紧）。
+// 现在收敛成一份 NAV_DESTS 描述，底栏和 sheet 都由它渲染，顺序/可见性只由配置决定。
+import { $ } from './00-runtime.js';
+import { esc } from './01-theme-reader-shell.js';
+import { layerObject, lazyFn, registerLayer } from './00-layers.js';
+
+const BOTTOM_KEY = 'myt-bottom-nav';
+const BOTTOM_SLOTS = 4;
+const BOTTOM_DEFAULT = ['home', 'library', 'discover', 'search'];
+
+const moduleOn = lazyFn('05-transport-transcript-nav', 'moduleOn');
+const moduleRoutes = layerObject('05-transport-transcript-nav', 'MODULE_ROUTES');
+
+// 目的地描述：id 必须同时是 route 名（data-route 由 10 的全局委派处理）。
+const NAV_DESTS = [
+  { id: 'home', label: '首页', icon: 'i-home' },
+  { id: 'library', label: '播客', icon: 'i-library' },
+  { id: 'discover', label: '发现', icon: 'i-spark' },
+  { id: 'search', label: '搜索', icon: 'i-search' },
+  { id: 'inbox', label: '收件箱', icon: 'i-inbox' },
+  { id: 'queue', label: '队列', icon: 'i-queue' },
+  { id: 'history', label: '历史', icon: 'i-history' },
+  { id: 'favorites', label: '收藏', icon: 'i-star' },
+  { id: 'bookmarks', label: '书签', icon: 'i-bookmark' },
+  { id: 'notes', label: '笔记', icon: 'i-note' },
+  { id: 'stats', label: '统计', icon: 'i-chart' },
+  { id: 'local', label: '本地文件', icon: 'i-folder' },
+  { id: 'downloads', label: '下载', icon: 'i-download' },
+  { id: 'listening', label: '收听模式', icon: 'i-headphones' },
+  { id: 'settings', label: '设置', icon: 'i-settings' },
+];
+
+// sheet 里除插件外的分组
+const SHEET_GROUPS = [
+  { title: '收听', ids: ['inbox', 'queue', 'history', 'favorites', 'bookmarks', 'notes', 'stats'] },
+  { title: '资料与工具', ids: ['local', 'downloads', 'listening', 'settings'] },
+];
+
+function navDest(id) {
+  for (const dest of NAV_DESTS) if (dest.id === id) return dest;
+  return null;
+}
+
+function destAllowed(id) {
+  const moduleKey = moduleRoutes[id];
+  if (!moduleKey) return true;
+  try { return moduleOn(moduleKey) !== false; } catch (err) { return true; }
+}
+
+function navIcon(dest) {
+  return '<span aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#' + dest.icon + '"/></svg></span>';
+}
+
+/* ---------- 底栏配置 ---------- */
+
+function bottomSlotIds() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(BOTTOM_KEY) || 'null'); } catch (err) { saved = null; }
+  const ids = [];
+  if (Array.isArray(saved)) {
+    saved.forEach(id => {
+      if (ids.length < BOTTOM_SLOTS && navDest(id) && ids.indexOf(id) < 0) ids.push(id);
+    });
+  }
+  BOTTOM_DEFAULT.forEach(id => { if (ids.length < BOTTOM_SLOTS && ids.indexOf(id) < 0) ids.push(id); });
+  return ids;
+}
+
+function saveBottomSlots(ids) {
+  const clean = ids.slice(0, BOTTOM_SLOTS).filter(id => navDest(id));
+  try { localStorage.setItem(BOTTOM_KEY, JSON.stringify(clean)); } catch (err) {}
+}
+
+function resetBottomSlots() {
+  try { localStorage.removeItem(BOTTOM_KEY); } catch (err) {}
+  renderBottomNav();
+  renderNavSlots();
+}
+
+function renderBottomNav() {
+  const nav = $('mobileNav');
+  if (!nav) return;
+  const ids = bottomSlotIds().filter(destAllowed);
+  const html = ids.map(id => {
+    const dest = navDest(id);
+    return '<button data-route="' + dest.id + '">' + navIcon(dest) + esc(dest.label) + '</button>';
+  }).join('');
+  nav.innerHTML = html +
+    '<button data-mobile-more="1" id="mobileMoreBtn" aria-haspopup="dialog" aria-expanded="false">' +
+    '<span aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-more"/></svg></span>更多</button>';
+  const more = nav.querySelector('[data-mobile-more]');
+  if (more) more.onclick = openMoreSheet;
+}
+
+/* ---------- 底部 sheet ---------- */
+
+function sheetRow(dest) {
+  return '<button data-route="' + dest.id + '">' +
+    '<svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#' + dest.icon + '"/></svg>' +
+    esc(dest.label) + '</button>';
+}
+
+function sheetHTML() {
+  const groups = SHEET_GROUPS.map(group => {
+    const rows = group.ids.map(navDest).filter(dest => dest && destAllowed(dest.id)).map(sheetRow).join('');
+    if (!rows) return '';
+    return '<div class="msheet-group"><div class="msheet-gtitle">' + esc(group.title) + '</div>' +
+      '<nav class="nav">' + rows + '</nav></div>';
+  }).join('');
+  const pluginNav = $('pluginNav');
+  const pluginRows = pluginNav && pluginNav.children.length
+    ? Array.from(pluginNav.children).map(node => node.outerHTML).join('')
+    : '';
+  return groups +
+    (pluginRows
+      ? '<div class="msheet-group"><div class="msheet-gtitle">插件</div><nav class="nav">' + pluginRows + '</nav></div>'
+      : '') +
+    '<div class="msheet-group"><button class="msheet-add" type="button" data-action="add-feed">＋ 添加 RSS</button></div>';
+}
+
+function ensureSheet() {
+  let el = $('msheet');
+  if (el) return el;
+  el = document.createElement('div');
+  el.id = 'msheet';
+  el.className = 'msheet';
+  el.hidden = true;
+  el.innerHTML =
+    '<div class="msheet-scrim" data-msheet-close></div>' +
+    '<div class="msheet-panel" role="dialog" aria-modal="true" aria-labelledby="msheetTitle">' +
+      '<div class="msheet-handle" aria-hidden="true"></div>' +
+      '<div class="msheet-head"><h2 id="msheetTitle">全部功能</h2>' +
+      '<button class="msheet-close" type="button" data-msheet-close aria-label="关闭">✕</button></div>' +
+      '<div class="msheet-body" id="msheetBody"></div>' +
+    '</div>';
+  document.body.appendChild(el);
+  const panel = el.querySelector('.msheet-panel');
+  el.addEventListener('click', event => {
+    if (event.target.closest('[data-msheet-close]')) { closeMoreSheet(); return; }
+    if (event.target.closest('[data-route],[data-action],[data-plugin-page]')) closeMoreSheet();
+  });
+  bindSheetDrag(panel, el.querySelector('.msheet-handle'));
+  return el;
+}
+
+// 只有顶部抓手可拖：面板正文要能正常上下滚动。
+function bindSheetDrag(panel, handle) {
+  let startY = 0;
+  let dy = 0;
+  let active = false;
+  handle.addEventListener('pointerdown', event => {
+    active = true;
+    startY = event.clientY;
+    dy = 0;
+    panel.classList.add('dragging');
+    if (handle.setPointerCapture) handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener('pointermove', event => {
+    if (!active) return;
+    dy = Math.max(0, event.clientY - startY);
+    panel.style.transform = 'translateY(' + dy + 'px)';
+  });
+  const settle = closeIt => {
+    if (!active) return;
+    active = false;
+    panel.classList.remove('dragging');
+    panel.style.transform = '';
+    if (closeIt) closeMoreSheet();
+  };
+  handle.addEventListener('pointerup', () => settle(dy > 90));
+  handle.addEventListener('pointercancel', () => settle(false));
+}
+
+function openMoreSheet() {
+  const el = ensureSheet();
+  const body = el.querySelector('#msheetBody');
+  if (body) body.innerHTML = sheetHTML();
+  el.hidden = false;
+  el.querySelector('.msheet-panel').scrollTop = 0;
+  requestAnimationFrame(() => {
+    document.body.classList.add('msheet-open');
+    el.querySelector('[data-mobile-more]')?.setAttribute('aria-expanded', 'true');
+    const more = $('mobileMoreBtn');
+    if (more) more.setAttribute('aria-expanded', 'true');
+  });
+}
+
+function closeMoreSheet() {
+  const el = $('msheet');
+  if (!el || el.hidden) return;
+  document.body.classList.remove('msheet-open');
+  const more = $('mobileMoreBtn');
+  if (more) more.setAttribute('aria-expanded', 'false');
+  setTimeout(() => { if (!document.body.classList.contains('msheet-open')) el.hidden = true; }, 320);
+}
+
+/* ---------- 设置页：底栏槽位配置 ---------- */
+
+function renderNavSlots() {
+  const box = $('navSlotList');
+  if (!box) return;
+  const ids = bottomSlotIds();
+  box.innerHTML = ids.map((id, index) => {
+    const options = NAV_DESTS.map(dest =>
+      '<option value="' + dest.id + '"' + (dest.id === id ? ' selected' : '') + '>' + esc(dest.label) + '</option>').join('');
+    return '<label class="nav-slot"><span>第 ' + (index + 1) + ' 个</span>' +
+      '<select data-nav-slot="' + index + '">' + options + '</select></label>';
+  }).join('');
+}
+
+function bindNavSlots() {
+  const box = $('navSlotList');
+  if (box) {
+    box.onchange = event => {
+      const select = event.target.closest('[data-nav-slot]');
+      if (!select) return;
+      const index = Number(select.dataset.navSlot);
+      const ids = bottomSlotIds();
+      const taken = ids.indexOf(select.value);
+      if (taken >= 0 && taken !== index) ids[taken] = ids[index];
+      ids[index] = select.value;
+      saveBottomSlots(ids);
+      renderBottomNav();
+      renderNavSlots();
+    };
+  }
+  const reset = $('navSlotsReset');
+  if (reset) reset.onclick = () => resetBottomSlots();
+}
+
+/* ---------- 设置页：手机整页化（分组卡片 + 锚点条） ---------- */
+
+const SETTINGS_PANE_NAMES = {
+  play: '播放设置', modules: '模块开关', nav: '底栏', sidebar: '侧边栏', study: 'AI 接口',
+  models: '模型管理', plugins: '插件', reader: '文字稿与字幕', theme: '外观与主题',
+  auto: '订阅自动化', rss: 'RSS 与订阅', data: '数据管理', about: '关于',
+};
+
+function paintSettingsMobile() {
+  const page = $('page-settings');
+  if (!page) return;
+  const panes = Array.from(page.querySelectorAll('.settings-pane'));
+  if (!panes.length) return;
+  panes.forEach(pane => {
+    if (pane.querySelector(':scope > .settings-gtitle')) return;
+    const key = pane.id.replace(/^pane-/, '');
+    const name = SETTINGS_PANE_NAMES[key];
+    if (!name) return;
+    if (pane.querySelector(':scope > .section-title')) return;
+    const title = document.createElement('div');
+    title.className = 'settings-gtitle';
+    title.textContent = name;
+    pane.prepend(title);
+  });
+  let anchors = page.querySelector('.settings-anchors');
+  if (!anchors) {
+    anchors = document.createElement('div');
+    anchors.className = 'settings-anchors';
+    anchors.innerHTML = panes.map(pane => {
+      const key = pane.id.replace(/^pane-/, '');
+      return '<button type="button" data-settings-anchor="' + key + '">' + esc(SETTINGS_PANE_NAMES[key] || key) + '</button>';
+    }).join('');
+    const layout = page.querySelector('.settings-layout');
+    if (layout) layout.parentNode.insertBefore(anchors, layout);
+    else page.appendChild(anchors);
+    anchors.onclick = event => {
+      const chip = event.target.closest('[data-settings-anchor]');
+      if (!chip) return;
+      const target = $('pane-' + chip.dataset.settingsAnchor);
+      if (target) target.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    };
+  }
+}
+
+/* ---------- 挂载 ---------- */
+
+function initMobileNav() {
+  const boot = () => {
+    renderBottomNav();
+    renderNavSlots();
+    bindNavSlots();
+    paintSettingsMobile();
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+  window.addEventListener('load', boot, { once: true });
+  document.addEventListener('myt:settings', () => { renderNavSlots(); bindNavSlots(); paintSettingsMobile(); });
+  document.addEventListener('myt:open-sheet', () => openMoreSheet());
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeMoreSheet(); });
+  // 手机顶栏那颗「侧栏」图标原来拉开桌面抽屉，现在同样开 sheet。
+  const railBtn = $('sidebarToggle');
+  if (railBtn) railBtn.onclick = () => openMoreSheet();
+}
+
+registerLayer('17-mobile-nav', {
+  NAV_DESTS, BOTTOM_KEY, bottomSlotIds, closeMoreSheet, initMobileNav, navDest,
+  openMoreSheet, renderBottomNav, renderNavSlots, resetBottomSlots,
+});
+export {
+  NAV_DESTS, BOTTOM_KEY, bottomSlotIds, closeMoreSheet, initMobileNav, navDest,
+  openMoreSheet, renderBottomNav, renderNavSlots, resetBottomSlots,
+};

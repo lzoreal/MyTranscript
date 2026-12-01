@@ -2268,3 +2268,103 @@ body.player-open .dock { display: flex; flex-direction: column; }
 /* 10.15 节目详情的单集行：动作组原来被塞进固定 34dp 那一列，两个 40dp 按钮
    只能横向缩到 19dp，渲染成一条竖胶囊、▶ 贴着左上。列宽改成按内容（auto）。 */
 .ep-actions .mini-btn { flex: 0 0 auto; }
+/* 11 导航重构：底部 sheet 取代侧边抽屉、底栏可配置、设置页整页分组 */
+
+/* 11.1 手机端不再使用桌面侧栏：它原来靠 body.mobile-more 从左边滑出一个 320px 宽的抽屉，
+   等于把桌面那 20 项导航硬塞进 393dp。入口统一改走 11.2 的底部 sheet。 */
+/* 只在带底栏的壳（base）隐藏侧栏；a/b/c 备用壳没有底栏，藏了就没导航 */
+.app:has(#mobileNav) .sidebar { display: none; }
+body.mobile-more .app:has(#mobileNav) .sidebar { display: none; }
+
+/* 11.2 底部 sheet（MD3 modal bottom sheet） */
+.msheet { position: fixed; inset: 0; z-index: 300; }
+.msheet[hidden] { display: none; }
+.msheet-scrim {
+  position: absolute; inset: 0;
+  background: color-mix(in srgb, var(--on-surface) 34%, transparent);
+  opacity: 0;
+  transition: opacity var(--dur-2) var(--ease);
+}
+body.msheet-open .msheet-scrim { opacity: 1; }
+.msheet-panel {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  display: flex; flex-direction: column;
+  max-height: min(82vh, 700px);
+  padding-bottom: calc(var(--safe-b) + 6px);
+  background: var(--surface-1);
+  border-radius: 28px 28px 0 0;
+  box-shadow: 0 -10px 34px color-mix(in srgb, var(--on-surface) 22%, transparent);
+  transform: translateY(102%);
+  transition: transform var(--dur-2) var(--ease);
+}
+body.msheet-open .msheet-panel { transform: none; }
+.msheet-panel.dragging { transition: none; }
+.msheet-handle {
+  flex: 0 0 auto;
+  width: 44px; height: 5px;
+  margin: 10px auto 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--on-surface) 22%, transparent);
+  touch-action: none;
+}
+.msheet-head { display: flex; align-items: center; gap: 10px; padding: 6px 20px 8px; }
+.msheet-head h2 { flex: 1; font-size: 16.5px; font-weight: 700; letter-spacing: -0.01em; }
+.msheet-close {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 15px;
+  color: var(--on-surface-variant);
+}
+.msheet-body { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 0 12px 10px; }
+.msheet-gtitle {
+  padding: 12px 10px 2px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--variant);
+}
+.msheet-add {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 12px;
+  border-radius: var(--r-m);
+  background: var(--surface-2);
+  font-size: 14.5px; font-weight: 600;
+}
+
+/* 11.3 设置页：手机不再「一排 chip 轮流换面板」，改成整页纵向分组 + 顶部锚点条。
+   chip 只负责滚动定位，面板全部展开，一页就能扫完。 */
+#page-settings .settings-menu { display: none; }
+#page-settings .settings-pane { display: block; margin: 0 0 14px; }
+#page-settings .settings-pane:last-child { margin-bottom: 0; }
+#page-settings .settings-layout { gap: 12px; }
+#page-settings #pane-sidebar { display: none; }
+.settings-anchors {
+  display: flex; gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0 12px;
+  scrollbar-width: none;
+}
+.settings-anchors::-webkit-scrollbar { display: none; }
+.settings-anchors button {
+  flex: 0 0 auto;
+  min-height: 34px; padding: 0 14px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 12.5px; font-weight: 600;
+  color: var(--on-surface-variant);
+}
+.settings-anchors button:active { background: var(--accent-container); color: var(--accent-ink); }
+.settings-anchors [data-settings-anchor="sidebar"] { display: none; }
+.settings-gtitle {
+  margin: 0 0 6px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--variant);
+}
+
+/* 11.4 底栏槽位配置（设置页） */
+.nav-slot { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.nav-slot:last-child { border-bottom: 0; }
+.nav-slot > span { flex: 0 0 56px; font-size: 12.5px; color: var(--variant); }
+.nav-slot > select { flex: 1 1 auto; min-width: 0; }

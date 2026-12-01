@@ -2097,7 +2097,7 @@ const SIDEBAR_META = {
 };
 
 const THEME_NAMES = {
-  prototype: '原型', ledger: '编辑部', apple: '苹果播客', spotify: 'Spotify',
+  prototype: '原型', apple: '苹果播客', spotify: 'Spotify',
   news: '报纸', plate: '影集', console: '播控台',
 };
 

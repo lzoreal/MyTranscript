@@ -130,15 +130,14 @@ function bindLedgerUI() {
     if (narrow && !wasNarrow) ['series', 'notes'].forEach(name => setRailOpen(name, false, false));
     wasNarrow = narrow;
   });
+  // 手机端不再拉侧边抽屉：顶栏那颗图标与底栏「更多」都交给 17 的底部 sheet。
   const navBtn = $('sidebarToggle');
   if (navBtn) navBtn.onclick = () => {
-    
-    
-    if (mobileNarrow()) { setMobileMore(!document.body.classList.contains('mobile-more')); return; }
+    if (mobileNarrow()) { document.dispatchEvent(new CustomEvent('myt:open-sheet')); return; }
     setNavCollapsed(!document.body.classList.contains('nav-collapsed'));
   };
   const moreBtn = $('mobileMoreBtn');
-  if (moreBtn) moreBtn.onclick = () => setMobileMore(!document.body.classList.contains('mobile-more'));
+  if (moreBtn) moreBtn.onclick = () => document.dispatchEvent(new CustomEvent('myt:open-sheet'));
   const intensiveBar = $('intensiveBar');
   if (intensiveBar) {
     const intensiveShow = $('intensiveShowBtn');

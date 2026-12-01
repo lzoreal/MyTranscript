@@ -17,11 +17,14 @@ import './13-theme.js';
 import './14-transport.js';
 import './15-store.js';
 import './16-mobile-gestures.js';
+import './17-mobile-nav.js';
 import { initMobileGestures } from './16-mobile-gestures.js';
+import { initMobileNav } from './17-mobile-nav.js';
 
 import { initPlayer } from './04-local-audio-plugin-host.js';
 import { initXai } from './10-desktop-bridge-tail.js';
 
 initMobileGestures();
+initMobileNav();
 initPlayer();
 initXai();

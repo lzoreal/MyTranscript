@@ -17,13 +17,13 @@ const CUSTOM_THEME_KEY = 'myt-theme-custom';
 function packScopeMatches(scope, theme) {
   const s = scope || 'rail';
   if (s === 'all') return true;
-  if (s === 'rail') return ['prototype', 'ledger', 'apple', 'spotify'].includes(theme);
+  if (s === 'rail') return ['prototype', 'apple', 'spotify'].includes(theme);
   return s === theme;
 }
 function packScopeLabel(scope) {
   if (scope === 'all') return '全部档位';
   if (scope === 'rail') return '竖栏档';
-  const label = { news: '报纸', plate: '影集', console: '播控台', prototype: '竖栏', ledger: '竖栏', apple: '竖栏', spotify: '竖栏' }[scope];
+  const label = { news: '报纸', plate: '影集', console: '播控台', prototype: '竖栏', apple: '竖栏', spotify: '竖栏' }[scope];
   return label || String(scope || '竖栏');
 }
 
@@ -103,7 +103,7 @@ function activePackForTheme(cfg, theme) {
 }
 
 const SKELETON_OF = {
-  prototype: 'rail', ledger: 'rail', apple: 'rail', spotify: 'rail',
+  prototype: 'rail', apple: 'rail', spotify: 'rail',
   console: 'strip', news: 'print', plate: 'grid',
   rail: 'rail', strip: 'strip', print: 'print', grid: 'grid',
 };
@@ -186,11 +186,11 @@ function newCustomPresetId() {
 
 const themeBtns = () => [...document.querySelectorAll('.swatch[data-theme]')];
 
-const LIGHT_THEMES = new Set(['mist', 'prototype', 'ledger', 'apple', 'news']);
+const LIGHT_THEMES = new Set(['mist', 'prototype', 'apple', 'news']);
 
 const REMOVED_THEME_FALLBACK = {
   brass: 'spotify', forest: 'spotify', oxblood: 'spotify', midnight: 'spotify',
-  celadon: 'ledger', mist: 'ledger', paper: 'ledger',
+  celadon: 'news', mist: 'news', paper: 'news', ledger: 'news',
 };
 
 const DEFAULT_PACKS_KEY = 'myt-theme-packs-seeded';
@@ -218,7 +218,7 @@ function packIsLight(preset) {
   }
   return false;
 }
-let lastDark = 'spotify', lastLight = 'ledger', lastBuiltin = 'ledger';
+let lastDark = 'spotify', lastLight = 'news', lastBuiltin = 'news';
 
 function rawPackById(id) {
   try {
@@ -268,9 +268,9 @@ function setTheme(id, persist = true) {
   const mobileOnly = !!(pack && isMobileOnlyPack(id));
   const el = document.documentElement;
   if (mobileOnly) {
-    // 底座固定「编辑部」：手机上它的版式最中性（报头 + 列表 + 网格三段），
+    // 底座固定「原型」：手机上它的版式最中性（报头 + 列表 + 网格三段），
     // 内置档的品牌色交给卡的变量归一化接回 M3 角色。
-    el.dataset.theme = 'ledger';
+    el.dataset.theme = 'prototype';
     el.dataset.themePack = id;
   } else {
     el.dataset.theme = id;
@@ -359,8 +359,8 @@ try {
   
   const known = id => id && themeBtns().some(b => b.dataset.theme === id) ? id : '';
   lastDark = known(REMOVED_THEME_FALLBACK[lastDark] || lastDark) || 'spotify';
-  lastLight = known(REMOVED_THEME_FALLBACK[lastLight] || lastLight) || 'ledger';
-  lastBuiltin = known(REMOVED_THEME_FALLBACK[lastBuiltin] || lastBuiltin) || 'ledger';
+  lastLight = known(REMOVED_THEME_FALLBACK[lastLight] || lastLight) || 'news';
+  lastBuiltin = known(REMOVED_THEME_FALLBACK[lastBuiltin] || lastBuiltin) || 'news';
   
   if (lastDark === lastLight) {
     const sameLight = LIGHT_THEMES.has(lastLight);
@@ -380,11 +380,11 @@ try {
     localStorage.setItem('myt-theme', savedTheme);
   }
   
-  if (!localStorage.getItem('myt-ui-ledger') && (!savedTheme || savedTheme === 'prototype')) {
-    savedTheme = 'ledger';
-    localStorage.setItem('myt-theme', 'ledger');
+  if (!localStorage.getItem('myt-ui-news') && (!savedTheme || savedTheme === 'prototype')) {
+    savedTheme = 'news';
+    localStorage.setItem('myt-theme', 'news');
   }
-  localStorage.setItem('myt-ui-ledger', '1');
+  localStorage.setItem('myt-ui-news', '1');
   
   const savedPacks = (() => {
     try {
@@ -396,7 +396,7 @@ try {
   const isPack = id => savedPacks.some(item => item && item.id === id && (isMobileUI() || !item.mobileOnly));
   const start = (savedTheme && (isBuiltin(savedTheme) || isPack(savedTheme))) ? savedTheme : lastBuiltin;
   setTheme(start, false);
-} catch (e) { setTheme('ledger', false); }
+} catch (e) { setTheme('news', false); }
 
 
 

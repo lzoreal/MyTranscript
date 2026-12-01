@@ -3802,6 +3802,8 @@ function renderSettings() {
   renderAutoSettings();
   syncThemeSwatches();
   if (typeof syncTranslateSettings === 'function') syncTranslateSettings();
+  // 设置页每次渲染完通知一次：17-mobile-nav 借这个时机补分组标题、锚点条与底栏槽位控件。
+  document.dispatchEvent(new CustomEvent('myt:settings'));
 }
 
 
