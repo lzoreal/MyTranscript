@@ -849,6 +849,55 @@ function waitForViewportSettle(capMs = 360) {
   });
 }
 
+const WP_FADE_MS = 160;
+
+function waitMs(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function solidTone(value, fallback) {
+  const tone = String(value || '').trim();
+  return /^(#|rgb|hsl)/.test(tone) ? tone : fallback;
+}
+
+/** 壁纸自己的底色。帘子和窗口背景都用它，全屏那一下露出来的就是同一个颜色。 */
+function wallpaperTone() {
+  const layer = $('wallpaper');
+  let tone = '';
+  try { tone = layer ? getComputedStyle(layer).getPropertyValue('--wp-plain-bg') : ''; } catch (e) { tone = ''; }
+  return solidTone(tone, '#0d0906');
+}
+
+/** reader 的底色，退出壁纸后把窗口背景还原成它，之后普通缩放也不会白闪。 */
+function readerTone() {
+  let tone = '';
+  try { tone = getComputedStyle(document.documentElement).getPropertyValue('--bg'); } catch (e) { tone = ''; }
+  return solidTone(tone, '#ffffff');
+}
+
+/**
+ * 帘子：一块固定铺满的实心色块，透明度 160ms 过渡。
+ * 进出壁纸时先把它盖上，窗口改尺寸、壁纸按新视口重排全都发生在它后面。
+ */
+function wallpaperCurtain(on, tone) {
+  const el = $('wpCurtain');
+  if (!el) return;
+  if (tone) el.style.setProperty('--wp-curtain', tone);
+  el.classList.toggle('on', !!on);
+}
+
+/**
+ * WebView2 的默认底色是白的：窗口改成全屏时，新露出来的那一条在渲染器出帧前会被刷成白色，
+ * 看着就是一次闪白（截图里约 100ms）。切换期间把窗口底色换成壁纸色，退出后再换回主题色。
+ * 老版本 exe 没有这条权限，失败了就静默跳过，帘子照样能遮住重排。
+ */
+function setWindowBackground(color) {
+  const T = tauriHost();
+  const win = T && T.window && T.window.getCurrentWindow ? T.window.getCurrentWindow() : null;
+  if (!win || typeof win.setBackgroundColor !== 'function') return Promise.resolve(false);
+  return Promise.resolve(win.setBackgroundColor(color)).then(() => true, () => false);
+}
+
 async function wallpaperFullscreen(on) {
   const T = tauriHost();
   if (T && T.window && T.window.getCurrentWindow) {
@@ -897,36 +946,55 @@ async function setWallpaper(on) {
   if (on && state.immersive) setImmersive(false);
   if (on) { closeOverlays(false); closeDockSheet(false); closeTypeSheet(false); if (typeof closeStudySheet === 'function') closeStudySheet(); }
   const layer = $('wallpaper');
+  const tone = wallpaperTone();
   setState('wallpaper', on);
   if (on) {
-    document.body.classList.add('wallpaper-mode');
+    const btn = $('wallpaperBtn');
+    if (btn) btn.setAttribute('aria-pressed', 'true');
     if (layer) {
       layer.removeAttribute('inert');
       layer.setAttribute('aria-hidden', 'false');
     }
-    const btn = $('wallpaperBtn');
-    if (btn) btn.setAttribute('aria-pressed', 'true');
+    // 1) 先用壁纸底色把 reader 淡掉，同时换掉窗口底色：全屏那一下不会露白。
+    wallpaperCurtain(true, tone);
+    await setWindowBackground(tone);
+    await waitMs(WP_FADE_MS);
+    if (seq !== wallpaperSeq) return;
+    // 2) 尺寸变化在帘子后面完成；壁纸只按最终视口排一次版，不再挤在旧尺寸里重排一遍。
+    await wallpaperFullscreen(true);
+    if (seq !== wallpaperSeq) return;
+    document.body.classList.add('wallpaper-mode');
     wpLastKey = '';
-    pinWallpaperStyle();
     wpPrevIndex = -1;
+    pinWallpaperStyle();
     wallpaperRefresh();
     syncWallpaperPlay();
-    await wallpaperFullscreen(true);
+    await waitForNextFrame();
+    if (seq !== wallpaperSeq) return;
+    // 3) 揭帘，壁纸在 wpEnter 里自己淡入。
+    wallpaperCurtain(false, tone);
     return;
   }
-  // 退出：先让壁纸继续盖住窗口，等全屏恢复、视口尺寸稳定后再把 reader 显示出来。
-  // 这样整页重排发生在壁纸背后，不会和窗口 resize 叠到同一帧。
+  // 退出：帘子先把壁纸盖成纯色，窗口缩回、reader 在窗口尺寸上重排都不带字幕一起动。
   if (layer) layer.setAttribute('aria-hidden', 'true');
   const btn = $('wallpaperBtn');
   if (btn) btn.setAttribute('aria-pressed', 'false');
   wpLastKey = '';
   toggleWallpaperStyle(false);
+  wallpaperCurtain(true, tone);
+  await waitMs(WP_FADE_MS);
+  if (seq !== wallpaperSeq) return;
   await wallpaperFullscreen(false);
   if (seq !== wallpaperSeq) return;
   await waitForNextFrame();
   if (seq !== wallpaperSeq) return;
   document.body.classList.remove('wallpaper-mode');
   if (layer) layer.setAttribute('inert', true);
+  // reader 已经在最终尺寸上排好版，再把窗口底色换回主题色并揭帘。
+  await setWindowBackground(readerTone());
+  await waitForNextFrame();
+  if (seq !== wallpaperSeq) return;
+  wallpaperCurtain(false, tone);
 }
 
 document.addEventListener('fullscreenchange', () => {
