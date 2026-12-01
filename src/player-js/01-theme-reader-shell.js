@@ -827,25 +827,28 @@ function waitForNextFrame() {
   });
 }
 
-function waitForViewportSettle(capMs = 360) {
+/**
+ * 等视口停稳：轮询 innerWidth/innerHeight，连续几次不变就算定住。
+ * 比监听 resize 事件更省时间——事件可能在窗口还没画完时就不再来，只能干等到 cap。
+ */
+function waitForViewportSettle(capMs = 260) {
   return new Promise(resolve => {
-    let done = false;
-    let quietTimer = 0;
-    let capTimer = 0;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      window.removeEventListener('resize', onResize);
-      clearTimeout(quietTimer);
-      clearTimeout(capTimer);
-      waitForNextFrame().then(resolve);
+    const t0 = performance.now();
+    let lastW = window.innerWidth;
+    let lastH = window.innerHeight;
+    let stable = 0;
+    const tick = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      if (w === lastW && h === lastH) stable += 1;
+      else { stable = 0; lastW = w; lastH = h; }
+      if (stable >= 3 || performance.now() - t0 > capMs) {
+        waitForNextFrame().then(resolve);
+        return;
+      }
+      setTimeout(tick, 40);
     };
-    const onResize = () => {
-      clearTimeout(quietTimer);
-      quietTimer = setTimeout(finish, 50);
-    };
-    window.addEventListener('resize', onResize);
-    capTimer = setTimeout(finish, capMs);
+    setTimeout(tick, 40);
   });
 }
 

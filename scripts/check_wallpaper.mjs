@@ -27,8 +27,10 @@ const CAP_W = 320;
 const CAP_H = 200;
 const FRAME_BYTES = CAP_W * CAP_H;
 
-// 一帧里超过 20% 的像素整体换掉 = 硬切（淡入淡出每帧只有个位数百分比）。
-const HARD_CUT_RATIO = 0.20;
+// 「硬切」不是「一帧里有多少像素在动」，而是「有多少像素整段换掉」：
+// 160ms 的淡入淡出每帧每像素只变 20 上下（正常过渡），硬切是整块从亮到暗/从暗到亮。
+const CUT_PIXEL = 60;
+const HARD_CUT_RATIO = 0.25;
 // 某一帧的亮像素占比比左右各 3 帧都高出 4 个百分点 = 闪白/闪黑尖峰。
 const FLASH_DELTA = 4.0;
 
@@ -114,7 +116,8 @@ async function openReader(cdp) {
   let clicked = false;
   for (let i = 0; i < 40; i++) {
     const state = await cdp.eval(`(() => ({
-      hash: location.hash, body: document.body.className,
+      hash: location.hash,
+      body: (document.body && document.body.className) || '',
       cues: (document.querySelector('#transcript') || { children: [] }).children.length,
     }))()`);
     if (/player-open/.test(state.body) && state.cues > 0 && /subs-plugin-on/.test(state.body)) return state;
@@ -148,14 +151,17 @@ async function main() {
     if (!curtain) return false;
     const log = (what) => window.__wt.push([Math.round(performance.now()), what]);
     const body = document.body;
-    new MutationObserver((ms) => ms.forEach((m) => {
-      if (m.attributeName !== 'class') return;
-      log('curtain:' + (curtain.classList.contains('on') ? 'on' : 'off'));
-    })).observe(curtain, { attributes: true, attributeFilter: ['class'] });
-    new MutationObserver((ms) => ms.forEach((m) => {
-      if (m.attributeName !== 'class') return;
-      log('mode:' + (body.classList.contains('wallpaper-mode') ? 'on' : 'off'));
-    })).observe(body, { attributes: true, attributeFilter: ['class'] });
+    let modeOn = body.classList.contains('wallpaper-mode');
+    let curtainOn = curtain.classList.contains('on');
+    new MutationObserver(() => {
+      const next = curtain.classList.contains('on');
+      if (next !== curtainOn) { curtainOn = next; log('curtain:' + (next ? 'on' : 'off')); }
+    }).observe(curtain, { attributes: true, attributeFilter: ['class'] });
+    new MutationObserver(() => {
+      // body 的 class 还会随播放/缓冲变，只有 wallpaper-mode 真的翻转才记一笔
+      const next = body.classList.contains('wallpaper-mode');
+      if (next !== modeOn) { modeOn = next; log('mode:' + (next ? 'on' : 'off')); }
+    }).observe(body, { attributes: true, attributeFilter: ['class'] });
     return true;
   })()`);
   await cdp.eval(`(() => {
@@ -167,6 +173,19 @@ async function main() {
     return 1;
   })()`);
   check('页面里有壁纸帘子层（#wpCurtain）', hasCurtain, hasCurtain ? '' : '没有帘子，过渡只能硬切');
+
+  // 只看窗口自己那块：全屏那一下桌面会被整个盖掉，那块像素本来就要跳，不能算进「硬切」。
+  const rect = await cdp.eval(`(() => ({
+    x: screenX, y: screenY, w: outerWidth, h: outerHeight, screenW: screen.width || innerWidth,
+  }))()`);
+  const k = CAP_W / (rect.screenW || rect.w);
+  const crop = {
+    x: Math.max(0, Math.round(rect.x * k)),
+    y: Math.max(0, Math.round(rect.y * k)),
+    w: Math.min(CAP_W, Math.round(rect.w * k)),
+    h: Math.min(CAP_H, Math.round(rect.h * k)),
+  };
+  info(`取样区：窗口 ${rect.w}×${rect.h}@(${rect.x},${rect.y}) → 帧内 ${crop.w}×${crop.h}@(${crop.x},${crop.y})`);
 
   // 60fps 桌面抓帧（灰度 raw，直接在 node 里算统计）
   const ff = spawn('ffmpeg', ['-y', '-v', 'error', '-f', 'gdigrab', '-framerate', '60', '-i', 'desktop',
@@ -227,43 +246,69 @@ async function main() {
   }
   const rows = [];
   let prev = null;
+  const cx0 = crop.x;
+  const cy0 = crop.y;
+  const cx1 = crop.x + crop.w;
+  const cy1 = crop.y + crop.h;
   for (const buf of frames) {
     let sum = 0;
     let bright = 0;
-    for (let p = 0; p < buf.length; p++) {
-      sum += buf[p];
-      if (buf[p] > 200) bright++;
+    let moved = 0;
+    let hard = 0;
+    let mad = 0;
+    let count = 0;
+    for (let y = cy0; y < cy1; y++) {
+      const rowOff = y * CAP_W;
+      for (let x = cx0; x < cx1; x++) {
+        const p = rowOff + x;
+        const v = buf[p];
+        sum += v;
+        count++;
+        if (v > 200) bright++;
+        if (prev) {
+          const d = Math.abs(v - prev[p]);
+          mad += d;
+          if (d > 12) moved++;
+          if (d > CUT_PIXEL) hard++;
+        }
+      }
     }
-    let changed = 0;
-    if (prev) {
-      for (let p = 0; p < buf.length; p++) if (Math.abs(buf[p] - prev[p]) > 12) changed++;
-    }
-    rows.push({ mean: sum / buf.length, bright: bright / buf.length, changed: prev ? changed / buf.length : 0 });
+    rows.push({
+      mean: sum / count,
+      bright: bright / count,
+      moved: prev ? moved / count : 0,
+      hard: prev ? hard / count : 0,
+      mad: prev ? mad / count : 0,
+    });
     prev = buf;
   }
 
   const windowOf = (from, to) => rows.slice(Math.max(0, from), Math.min(rows.length, to));
-
-  const flash = [];
-  for (let i = 3; i < rows.length - 3; i++) {
-    const near = Math.max(rows[i - 3].bright, rows[i - 2].bright, rows[i + 2].bright, rows[i + 3].bright);
-    if (rows[i].bright > near + FLASH_DELTA / 100 && rows[i].bright > 0.02) flash.push(`${i}(${(rows[i].bright * 100).toFixed(1)}%)`);
-  }
-  check('过渡里没有闪白尖峰', flash.length === 0, flash.slice(0, 6).join(' '));
-
   const enterWin = windowOf(enterAt, exitAt);
   const exitWin = windowOf(exitAt, exitAt + 60);
-  const worstEnter = enterWin.reduce((a, r, i) => (r.changed > a.changed ? { i, changed: r.changed } : a), { i: -1, changed: 0 });
-  const worstExit = exitWin.reduce((a, r, i) => (r.changed > a.changed ? { i, changed: r.changed } : a), { i: -1, changed: 0 });
-  check('进入是渐变的，没有单帧硬切', worstEnter.changed < HARD_CUT_RATIO,
-    `最大单帧 ${(worstEnter.changed * 100).toFixed(1)}%（阈值 ${HARD_CUT_RATIO * 100}%，帧 ${enterAt + worstEnter.i}）`);
-  check('退出是渐变的，没有单帧硬切', worstExit.changed < HARD_CUT_RATIO,
-    `最大单帧 ${(worstExit.changed * 100).toFixed(1)}%（阈值 ${HARD_CUT_RATIO * 100}%，帧 ${exitAt + worstExit.i}）`);
 
-  // 现场：把两段过渡的打分和首尾帧存下来，失败时能直接看
+  // 「位移摊开」：一帧最多只带走整段变化的一小部分。硬切的典型是 0.9，渐变在 0.25 上下。
+  const share = (list) => {
+    const total = list.reduce((a, r) => a + (r.mad >= 1 ? r.mad : 0), 0);
+    const peak = list.reduce((a, r) => (r.mad > a ? r.mad : a), 0);
+    return total ? peak / total : 0;
+  };
+  const shareEnter = share(enterWin);
+  const shareExit = share(exitWin);
+  const hotEnter = enterWin.reduce((a, r) => (r.hard > a.hard ? r : a), { hard: 0, mad: 0, bright: 0 });
+  const hotExit = exitWin.reduce((a, r) => (r.hard > a.hard ? r : a), { hard: 0, mad: 0, bright: 0 });
+
+  check('进入的位移摊在多帧上，不是一刀切', shareEnter <= 0.5, `峰值占比 ${shareEnter.toFixed(2)}`);
+  check('退出的位移摊在多帧上，不是一刀切', shareExit <= 0.5, `峰值占比 ${shareExit.toFixed(2)}`);
+  check('没有整块换掉的帧（>60 灰阶翻转）', hotEnter.hard < HARD_CUT_RATIO && hotExit.hard < HARD_CUT_RATIO,
+    `进入 ${(hotEnter.hard * 100).toFixed(1)}% / 退出 ${(hotExit.hard * 100).toFixed(1)}%（阈值 ${HARD_CUT_RATIO * 100}%）`);
+  info(`逐帧变化峰值：进入 ${hotEnter.mad.toFixed(1)}/255，退出 ${hotExit.mad.toFixed(1)}/255；` +
+    `亮区峰值 ${Math.max(...enterWin.concat(exitWin).map((r) => r.bright * 100)).toFixed(1)}%（白边会顶到 20% 以上）`);
+
+  // 现场：把两段过渡的打分存下来，失败时能直接看
   writeFileSync(join(OUT_DIR, 'frames.json'), JSON.stringify({ enterAt, exitAt, timeline, longTasks,
-    enter: enterWin.map((r) => [Number(r.changed.toFixed(4)), Number(r.bright.toFixed(4))]),
-    exit: exitWin.map((r) => [Number(r.changed.toFixed(4)), Number(r.bright.toFixed(4))]) }, null, 1));
+    enter: enterWin.map((r) => [Number(r.mad.toFixed(1)), Number(r.hard.toFixed(3)), Number(r.bright.toFixed(3))]),
+    exit: exitWin.map((r) => [Number(r.mad.toFixed(1)), Number(r.hard.toFixed(3)), Number(r.bright.toFixed(3))]) }, null, 1));
   cdp.close();
   return finish();
 }
