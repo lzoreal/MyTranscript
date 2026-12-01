@@ -63,7 +63,7 @@ class WallpaperLogDomTests(unittest.TestCase):
                       "日志版式把大标题拿掉，屏幕上只留输出")
 
     def test_active_line_has_a_block_caret(self):
-        rule = re.search(r"\.wp-line\.active::after\{([^}]*)\}", css())
+        rule = re.search(r"\.wp-line\.active \.wp-en::after\{([^}]*)\}", css())
         self.assertIsNotNone(rule)
         self.assertIn("▌", rule.group(1))
         self.assertIn("wpCaret", rule.group(1))
@@ -116,7 +116,7 @@ class WallpaperLogThemeTests(unittest.TestCase):
 
     def test_surveillance_tunes_the_log_for_crt(self):
         theme = read(THEMES / "surveillance.css")
-        self.assertIn(".wp-line.active::after", theme)
+        self.assertIn(".wp-line.active .wp-en::after", theme)
         self.assertIn("mask-image", theme, "顶部的旧行要淡出，不能硬切一条边")
         self.assertIn(".wp-line .wp-word.pending", theme)
 
