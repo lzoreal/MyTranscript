@@ -649,6 +649,7 @@ function pinWallpaperStyle() {
   layer.dataset.wpalign = wpStyle.align;
   layer.dataset.wpshade = wpStyle.shade;
   layer.dataset.wptitle = wpStyle.title;
+  layer.dataset.wplayout = wallpaperLayout();
   document.querySelectorAll('#wpStylePanel .wps-seg').forEach(seg => {
     const key = seg.getAttribute('data-wp-key');
     seg.querySelectorAll('button').forEach(btn => {
@@ -706,6 +707,22 @@ function bindWallpaperStyle() {
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bindWallpaperStyle);
 else bindWallpaperStyle();
 
+// 壁纸开着的时候换主题 / 缩放窗口，版式得跟着重算：歌词版重排一次，日志版重新留行。
+try {
+  new MutationObserver(() => {
+    const layer = $('wallpaper');
+    if (!layer) return;
+    const next = wallpaperLayout();
+    if (layer.dataset.wplayout === next) return;
+    layer.dataset.wplayout = next;
+    wpLastKey = '';
+    if (state.wallpaper) wallpaperRefresh(false);
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+} catch (e) {}
+window.addEventListener('resize', () => {
+  if (state.wallpaper && wallpaperLayout() === 'log') fitWallpaperLog();
+});
+
 
 async function toggleWallpaperPlay() {
   try {
@@ -715,6 +732,70 @@ async function toggleWallpaperPlay() {
     showToast('播放失败：' + (err && err.message ? err.message : err), 4000);
   }
   syncWallpaperPlay();
+}
+
+/** 主题可以在自己的 CSS 里写 --wp-layout: log，壁纸模式就切成终端日志版式：
+ *  读过的行留在屏幕上占满整屏，正在读的一行贴在底部，像 tail -f 的输出。 */
+function wallpaperLayout() {
+  let v = '';
+  try { v = getComputedStyle(document.documentElement).getPropertyValue('--wp-layout'); } catch (e) { v = ''; }
+  return /log/.test(String(v || '')) ? 'log' : 'flash';
+}
+
+const WP_LOG_MAX = 48;
+
+function wpStamp(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+
+/** 日志版式按视口高度留行：从最上面开始扔，直到不再溢出。 */
+function fitWallpaperLog() {
+  const box = $('wpLog');
+  const inner = $('wpLogInner');
+  if (!box || !inner || box.hidden) return;
+  let guard = 0;
+  while (inner.childElementCount > 1 && inner.offsetHeight > box.clientHeight && guard++ < 200) {
+    inner.removeChild(inner.firstElementChild);
+  }
+}
+
+function renderWallpaperLog(ci, cues, animate) {
+  const box = $('wpLog');
+  const inner = $('wpLogInner');
+  if (!box || !inner) return;
+  const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const from = ci >= 0 ? Math.max(0, ci - WP_LOG_MAX) : 0;
+  const html = [];
+  for (let i = from; i <= ci; i++) {
+    const text = wallpaperText(cues[i]);
+    if (!text) continue;
+    const active = i === ci;
+    const en = active ? wallpaperEnMarkup(cues[i]) : esc(text);
+    const zh = active && cues[i].zh ? '<span class="wp-zh">' + esc(String(cues[i].zh)) + '</span>' : '';
+    html.push('<div class="wp-line ' + (active ? 'active' : 'past') + '" data-ci="' + i + '">' +
+      '<span class="wp-stamp">' + wpStamp(cues[i].start) + '</span>' +
+      '<div class="wp-line-body"><span class="wp-en">' + en + '</span>' + zh + '</div></div>');
+  }
+  box.hidden = false;
+  inner.innerHTML = html.length ? html.join('')
+    : '<div class="wp-line active"><span class="wp-stamp">--:--</span><div class="wp-line-body"><span class="wp-en">' +
+      esc(cues.length ? '' : '这一集没有可显示的字幕。') + '</span></div></div>';
+  wpWordIdx = -2;
+  const activeEn = inner.querySelector('.wp-line.active .wp-en');
+  wpWordSpans = activeEn ? activeEn.querySelectorAll('.wp-word') : null;
+  wpWordCue = ci;
+  wallpaperWordPaint(audio.currentTime || 0);
+  fitWallpaperLog();
+  if (animate && !reduced && wpPrevIndex >= 0 && wpPrevIndex !== ci) {
+    const activeEl = inner.querySelector('.wp-line.active');
+    const dy = Math.round((activeEl ? activeEl.offsetHeight : 24) + 2);
+    try {
+      inner.animate([{ transform: 'translateY(' + dy + 'px)' }, { transform: 'none' }],
+        { duration: 220, easing: 'cubic-bezier(.2,.9,.2,1)' });
+    } catch (e) {}
+  }
+  wpPrevIndex = ci;
 }
 
 function wallpaperRefresh(animate = true) {
@@ -737,7 +818,7 @@ function wallpaperRefresh(animate = true) {
   const codeMatch = title.match(/\bS\d+\s*E\d+\b/i);
   const cover = String(ep && ep.img || show && show.artwork || '');
   const key = [epId, ci, main, zh, title, cover, cues.length].join('|');
-  if (key === wpLastKey) return;
+  if (key === wpLastKey) { if (wallpaperLayout() === 'log') fitWallpaperLog(); return; }
   wpLastKey = key;
 
   const kicker = $('wpKicker');
@@ -746,8 +827,13 @@ function wallpaperRefresh(animate = true) {
   if (titleEl) titleEl.textContent = title;
 
   
+  const layout = wallpaperLayout();
   const lines = $('wpLines');
-  if (lines) {
+  const logBox = $('wpLog');
+  if (layout === 'log') {
+    renderWallpaperLog(ci, cues, animate);
+  } else if (lines) {
+    if (logBox) logBox.hidden = true;
     const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const prevCi = wpPrevIndex;
     const forward = prevCi < 0 || ci >= prevCi;
