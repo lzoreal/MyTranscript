@@ -41,7 +41,7 @@ def function_block(text: str, name: str, next_name: str) -> str:
 
 SCOPES = r"""
 // 4. 主题只有一个当前值：当前 id 就是内置档，或一张卡
-assert(packScopeMatches('rail', 'ledger') === true, 'rail 覆盖编辑部');
+assert(packScopeMatches('rail', 'prototype') === true, 'rail 覆盖原型');
 assert(packScopeMatches('rail', 'console') === false, 'rail 不覆盖播控台');
 assert(packScopeMatches('console', 'console') === true, '专属档匹自己');
 
@@ -54,7 +54,7 @@ const twoPacks = normalizeCustomTheme({
 });
 assert(themeStyle(twoPacks, 'ct-a').css === 'A', '当前是这张卡时要取它自己的整套 CSS');
 assert(themeStyle(twoPacks, 'ct-b').css === 'B', '另一张卡也是整套');
-assert(themeStyle(twoPacks, 'ledger').css === '', '内置档不再被「按档指针」套上别的卡');
+assert(themeStyle(twoPacks, 'prototype').css === '', '内置档不再被「按档指针」套上别的卡');
 assert(!('activeByTheme' in twoPacks), '按档指针已删除，配置里不该再有该字段');
 
 const legacyCfg = normalizeCustomTheme({ enabled: true, activeId: 'ct-a', presets: [{ id: 'ct-a', css: 'A' }] });
@@ -143,7 +143,7 @@ function setDs(theme, base, scheme, skel) {
   document.documentElement.dataset = { theme: theme, themeBase: base, scheme: scheme, skel: skel };
 }
 const SKELETON_OF = {
-  prototype: 'rail', ledger: 'rail', apple: 'rail', spotify: 'rail',
+  prototype: 'rail', apple: 'rail', spotify: 'rail',
   console: 'strip', news: 'print', plate: 'grid',
   rail: 'rail', strip: 'strip', print: 'print', grid: 'grid',
 };
@@ -165,10 +165,10 @@ assert(packs[0].active === true && packs[1].active === false, '只标当前那�
 assert(packs[0].skeleton === 'grid' && packs[1].skeleton === 'rail', '骨架跟着 scope');
 assert(packs[0].light === true && packs[1].light === false, '深浅按 --bg 判');
 
-setDs('ledger', 'ledger', 'dark', 'rail');
+setDs('spotify', 'spotify', 'dark', 'rail');
 assert(themeIsLight() === false, '深色档');
 assert(themeSkeleton() === 'rail', '竖栏骨架');
-assert(themeBase() === 'ledger', '内置档的回退目标就是它自己');
+assert(themeBase() === 'spotify', '内置档的回退目标就是它自己');
 
 setDs('', '', '', '');
 assert(themeId() === '', '空 id');
@@ -267,7 +267,7 @@ class CustomThemeTests(unittest.TestCase):
 
         page = page_text()
         ids = re.findall(r'class="swatch" data-theme="([a-z]+)"', page)
-        self.assertEqual(sorted(set(ids)), ["apple", "console", "ledger", "news", "plate", "prototype", "spotify"], "内置色板残留旧主题")
+        self.assertEqual(sorted(set(ids)), ["apple", "console", "news", "plate", "prototype", "spotify"], "内置色板残留旧主题")
         self.assertIn("themes-defaults.js", page, "页面没有加载随包主题清单")
 
         source = shell_and_theme()

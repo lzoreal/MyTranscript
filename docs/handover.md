@@ -2403,6 +2403,26 @@ spotify 全部相等（268 = 268）；news 312 = 312（该档页面内边距本�
 删后 `grep midnight|data-theme="paper"` 在 site 下只命中 `wallpaper`（无关词）。
 `tests/test_player.py` 的对比度列表同步去掉这两档。想回滚就得连配色一起写回来——
 `git revert` 比手改更稳妥。
+
+### 内置色板再砍一档：彻底删除「编辑部」ledger（2026-12-01）
+
+`ledger` 在后来的六套壁纸改造里已经只剩桌面默认色的身份，但仍是手机专属主题包的排版底座。
+这次按「彻底删除」处理：选择器、桌面 CSS、默认值、迁移表、手机底座一并换掉。
+
+- `src/skeletons/base.html`：顶栏 `.theme-pop` 与设置「浅色」两组各删一张 7 → 6；
+  内置档变为原型 / 苹果播客 / Spotify / 报纸 / 影集 / 播控台。
+- `src/player-js/05-transport-transcript-nav.js`：`THEME_NAMES` 去掉 `ledger`。
+- `13-theme.js`：`packScopeMatches('rail')`、`packScopeLabel`、`SKELETON_OF` 去掉 ledger；
+  `LIGHT_THEMES` 去掉 ledger；`lastLight` / `lastBuiltin` 初值与兜底改 `news`；
+  `REMOVED_THEME_FALLBACK` 增加 `ledger → news`，`celadon/mist/paper` 也改落 `news`；
+  手机专属包底座从 `ledger` 改 `prototype`（仍走 rail 骨架，页头 + 列表 + 网格三段）。
+- `site/player.html` 首帧预热：FALLBACK 同步，首次启动默认从 ledger 改 `news`，
+  迁移标记从 `myt-ui-ledger` 改为 `myt-ui-news`；老存档 `myt-theme='ledger'` 由迁移表落到报纸。
+- `site/player.css`：删除整档令牌块、色卡行、侧栏 token、衬线覆盖、侧栏/顶栏与播放条专属规则，
+  以及 F10 通栏组里 ledger 的那一行。`ledger-*` 只作为 DOM 类名保留，不再对应主题。
+- 生成物按顺序重建：`build_player_js.py` → `build_skeletons.py` → `build_theme_packs.py`；
+  `tests/test_custom_themes.py`、`tests/test_player.py` 已同步断言删除结果。
+
 ### 光学居中：图标与字形（2026-11-23，H·图标）
 
 症状由用户在壳内发现：首页报头的提交键（`→` 圆形按钮）里，箭头偏上约 4px；延伸排查到全站其它「单符号」控件。

@@ -860,10 +860,11 @@ class PlayerPrototypeThemeTests(unittest.TestCase):
         page = player_page()
         self.assertIn('[data-theme="prototype"]{', page)
         self.assertIn("prototype: '原型'", page)
-        self.assertIn("LIGHT_THEMES = new Set(['mist', 'prototype', 'ledger', 'apple', 'news'])", page)
+        self.assertIn("LIGHT_THEMES = new Set(['mist', 'prototype', 'apple', 'news'])", page)
         self.assertIn('data-theme="prototype"', page)
-        self.assertIn('[data-theme="ledger"]{', page)
-        self.assertIn("ledger: '编辑部'", page)
+        self.assertNotIn('[data-theme="ledger"]{', page)
+        self.assertNotIn("ledger: '编辑部'", page)
+        self.assertIn("news: '报纸'", page)
         self.assertIn('[data-theme="apple"]{', page)
         self.assertIn("apple: '苹果播客'", page)
         self.assertIn('[data-theme="spotify"]{', page)
@@ -949,7 +950,7 @@ assert.strictEqual(playTarget('ext', 'e1').ok, true);
 
 
 class PlayerThemeContrastTests(unittest.TestCase):
-    THEMES = ["brass", "forest", "oxblood", "celadon", "mist", "prototype", "ledger", "apple", "spotify"]
+    THEMES = ["brass", "forest", "oxblood", "celadon", "mist", "prototype", "apple", "spotify"]
 
     def _block(self, page, name):
         if name == "brass":
