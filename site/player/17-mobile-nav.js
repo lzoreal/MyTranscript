@@ -94,6 +94,33 @@ function renderBottomNav() {
     '<span aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-more"/></svg></span>更多</button>';
   const more = nav.querySelector('[data-mobile-more]');
   if (more) more.onclick = openMoreSheet;
+  syncMoreActive();
+}
+
+/* 「更多」是一级页：收件箱、统计、设置这些二级页现在没有自己的底栏项，
+   不高亮「更多」的话整条底栏全是灰的，看不出自己在哪里。 */
+function currentRouteName() {
+  return String(location.hash || '').replace(/^#\/?/, '').split('/')[0] || 'home';
+}
+
+function syncMoreActive() {
+  const nav = $('mobileNav');
+  if (!nav) return;
+  const page = currentRouteName();
+  const slots = bottomSlotIds();
+  const more = nav.querySelector('[data-mobile-more]');
+  if (more) {
+    const on = !slots.includes(page);
+    more.classList.toggle('active', on);
+    if (on) more.setAttribute('aria-current', 'page');
+    else more.removeAttribute('aria-current');
+  }
+  nav.querySelectorAll('button[data-route]').forEach(btn => {
+    const on = btn.dataset.route === page;
+    btn.classList.toggle('active', on);
+    if (on) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+  });
 }
 
 /* ---------- 底部 sheet ---------- */
@@ -180,7 +207,10 @@ function openMoreSheet() {
   const body = el.querySelector('#msheetBody');
   if (body) body.innerHTML = sheetHTML();
   el.hidden = false;
-  el.querySelector('.msheet-panel').scrollTop = 0;
+  // 面板本身不滚，滚的是里面的 body；上次停在插件组的话再打开会从中间开始，先归零。
+  const panel = el.querySelector('.msheet-panel');
+  if (panel) panel.scrollTop = 0;
+  if (body) body.scrollTop = 0;
   requestAnimationFrame(() => {
     document.body.classList.add('msheet-open');
     el.querySelector('[data-mobile-more]')?.setAttribute('aria-expanded', 'true');
@@ -291,6 +321,8 @@ function initMobileNav() {
   document.addEventListener('myt:settings', () => { renderNavSlots(); bindNavSlots(); paintSettingsMobile(); });
   document.addEventListener('myt:open-sheet', () => openMoreSheet());
   document.addEventListener('keydown', event => { if (event.key === 'Escape') closeMoreSheet(); });
+  // applyRoute 先跑、这里补一刀：让「更多」在二级页亮起来。
+  window.addEventListener('hashchange', () => setTimeout(syncMoreActive, 0));
   // 手机顶栏那颗「侧栏」图标原来拉开桌面抽屉，现在同样开 sheet。
   const railBtn = $('sidebarToggle');
   if (railBtn) railBtn.onclick = () => openMoreSheet();
