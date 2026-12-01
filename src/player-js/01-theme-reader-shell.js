@@ -720,7 +720,9 @@ try {
   }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 } catch (e) {}
 window.addEventListener('resize', () => {
-  if (state.wallpaper && wallpaperLayout() === 'log') fitWallpaperLog();
+  if (!state.wallpaper || wallpaperLayout() !== 'log') return;
+  clearTimeout(wpFitTimer);
+  wpFitTimer = setTimeout(() => { wpLastKey = ''; wallpaperRefresh(false); }, 160);
 });
 
 
@@ -743,6 +745,7 @@ function wallpaperLayout() {
 }
 
 const WP_LOG_MAX = 48;
+let wpFitTimer = 0;
 
 function wpStamp(sec) {
   const s = Math.max(0, Math.floor(Number(sec) || 0));
@@ -754,6 +757,7 @@ function fitWallpaperLog() {
   const box = $('wpLog');
   const inner = $('wpLogInner');
   if (!box || !inner || box.hidden) return;
+  if (box.clientHeight < 40) return;
   let guard = 0;
   while (inner.childElementCount > 1 && inner.offsetHeight > box.clientHeight && guard++ < 200) {
     inner.removeChild(inner.firstElementChild);
@@ -787,6 +791,7 @@ function renderWallpaperLog(ci, cues, animate) {
   wpWordCue = ci;
   wallpaperWordPaint(audio.currentTime || 0);
   fitWallpaperLog();
+  requestAnimationFrame(() => fitWallpaperLog());
   if (animate && !reduced && wpPrevIndex >= 0 && wpPrevIndex !== ci) {
     const activeEl = inner.querySelector('.wp-line.active');
     const dy = Math.round((activeEl ? activeEl.offsetHeight : 24) + 2);
