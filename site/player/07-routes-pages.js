@@ -3356,9 +3356,9 @@ function renderPodcast(key) {
   view.innerHTML = '<div class="page-head"><div><div class="eyebrow">' + (show.builtin ? 'BUILT-IN SHOW' : 'EXTERNAL FEED') +
     '</div><h1>' + esc(show.name) + '</h1><div class="subtitle">' + (count ? count + ' 集' : '') +
     subtitleShowSuffix(show) + '</div></div><button class="btn ghost" data-route="' + backPage + '">← 返回' + backLabel + '</button></div>' +
-    '<div class="detail-hero show-hero">' + coverHTML(show, 'pod-art') + '<div style="min-width:0;flex:1"><div class="detail-meta"><span>' +
+    '<div class="detail-hero show-hero">' + coverHTML(show, 'pod-art') + '<div class="detail-hero-main"><div class="detail-meta"><span>' +
     (show.builtin ? '内置增强 Feed' : '站外订阅') + '</span><span>' + esc(show.builtin ? '本站' : hostOf(show.feed || '')) + '</span><span>' +
-    (count ? count + ' 集' : '—') + '</span></div><div class="show-desc-wrap">' + '<div class="show-desc">' + (paraHTML(desc) || '<p>暂无简介。</p>') + '</div>' + (desc && desc.length > 260 ? '<button class="textbtn show-desc-toggle" type="button">展开简介</button>' : '') + '</div><div class="detail-actions">' +
+    (count ? count + ' 集' : '—') + '</span></div></div><div class="detail-hero-wide"><div class="show-desc-wrap">' + '<div class="show-desc">' + (paraHTML(desc) || '<p>暂无简介。</p>') + '</div>' + (desc && desc.length > 260 ? '<button class="textbtn show-desc-toggle" type="button">展开简介</button>' : '') + '</div><div class="detail-actions">' +
     (episodes[0] ? '<button class="btn primary" data-play-episode data-key="' + esc(show.slug) + '" data-ep="' + esc(episodes[0].id) + '">▶ 播放最新</button>' : '') +
     (show.local
       ? '<button class="btn ghost" data-route="local">管理本地文件</button>'
