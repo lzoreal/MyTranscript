@@ -1956,12 +1956,50 @@ removeKey / listKeys / migrateKey`）；05 的 `readJSON / writeJSON` 只是转�
 **壁纸样式开关**：`src/player-js/01-theme-reader-shell.js` 的 `pinWallpaperStyle()` 把
 `data-wpsize / data-wpalign / data-wpshade / data-wptitle` 挂在 `.wallpaper` 上。以前只有
 `folia-poster` 认这四个属性，现在七套壁纸都有契约：字号走 `--wp-active-size/--wp-side-size`，
-居中用 `[data-wpalign="center"]`，`data-wpshade="deep|plain"` 各套自翻色，`data-wptitle="off"`
-隐藏 kicker/title。改编排时别再写死字号，先接这四个变量。
+`[data-wpalign="center|right"]` 分别做居中/右对齐，`data-wpshade="deep|plain"` 各套自翻色，
+`data-wptitle="off"` 隐藏 kicker/title。改编排时别再写死字号，先接这四个变量。
 
 青瓷（`celadon`）是手机专属包（`mobileOnly:true`，CSS 只对 `[data-ui="mobile"]` 生效），
 桌面端选不到；手机端 `site/player-mobile.css` 又把 `.wallpaper` 整层 `display:none`，
 所以壁纸模式在青瓷上不可达，本轮未做。
+
+### 内置六套也拆掉共用壁纸版面（2026-12-01）
+
+上一轮只改了七套 `themes/` 壁纸包，桌面端六套内置配色（prototype / apple / spotify /
+news / plate / console）仍然共用 `site/player.css` 里的同一套版面：左侧竖条 + 左上题签 +
+左对齐字幕流。通用字号开关虽然已经补上，但逐主题的居中/关标题规则把属性写在了
+`html[data-theme="…"][data-wpalign="center"]` 上，而 `pinWallpaperStyle()` 实际把
+`data-*` 挂在 `#wallpaper` 元素上，所以这些规则永远不命中——用户报的「改了壁纸模式
+有些设置不生效」首先就是这里。现在六套各自一段 `html[data-theme="…"] .wallpaper …`，
+版面和包一样互不复用：
+
+- prototype 制图台：左栏 kicker + 标题、右栏带 `01–07` 行号的双语字幕，竖分隔线 + 稿纸网格；
+- apple 留白舞台：题签/标题/当前句全居中，浅灰紫渐变，无侧条；
+- spotify 正在播放：黑底绿电平，标题靠上，字幕压底，当前词绿色下划线；
+- news 报纸头版：双线报头居中，衬线标题，正文单栏靠上；
+- plate 展墙：照片全幅，左下展签标题，右下字幕区用径向暗场压住亮部；
+- console 硬件读数窗：绿色状态灯题签，居中标题，字幕在带上下轨的读数板里。
+
+四项开关的收口写在六套版面之后：`html .wallpaper[data-wpsize="s|l"]`、
+`[data-wpalign="left|center|right"]`、`[data-wpshade="deep|plain"]`、`[data-wptitle="off"]`。
+五个容易再踩的坑：
+
+1. `pinWallpaperStyle()` 把 `data-*` 挂在 `#wallpaper` 上，所以选择器必须是
+   `html[data-theme] .wallpaper[data-wp…]`；写成 `html[data-theme][data-wp…]` 永远不会命中。
+   `tests/test_player.py::WallpaperLayoutTests` 已锁死这一点。
+2. `.wp-body` 基础规则带 `overflow:hidden`，plate 的柔光暗场是 `::before` 超出 body 的，
+   不显式改 `overflow:visible` 会被裁成一块硬边矩形。
+3. 双语侧句中文原来吃全局 25px，7 行必溢出；内置六套已限定
+   `.wp-cue:is(.past,.future) .wp-zh` 跟 `--wp-side-size` 走。改字号先改变量。
+4. prototype 的 `01–07` 行号是 `.wp-cue::before` 绝对定位到栏左缘；`data-wptitle="off"`
+   把正文收成居中单栏后，编号会飘在整行最左。关闭标题时必须同时隐藏编号并清掉
+   `padding-left`，否则会出现一排孤立的小号数字。
+5. 右对齐不是把整个版心翻面，只把字幕行推到栏右缘；`html .wallpaper[data-wpalign="right"]
+   .wp-cue` 用 `!important` 压 padding/text-align，并连 `::before/::after` 标记一起隐藏，
+   因为壁纸包的 CSS 是后注入、权重 4,1，普通后置规则压不住。spotify / news 82/80vw 的
+   body 还额外推右（`margin-left:auto;margin-right:0`），否则右缘只停在页面中间。
+
+桌面端共 12 套主题：6 个内置配色 + 6 个桌面整版壁纸包，结构不变；青瓷仍是手机专属包。
 
 **失焦/最小化降级（2026-11-22 落地）**：`05-transport-transcript-nav.js` 的 `syncIdleDecor()`
 在 `blur/focus/visibilitychange` 时给 `<html>` 挂/摘 `.decor-idle`（判 `document.hidden || !hasFocus`）。

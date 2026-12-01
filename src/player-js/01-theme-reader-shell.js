@@ -633,7 +633,7 @@ let wpStyle = (() => {
     return {
       size: ['s', 'm', 'l'].includes(raw.size) ? raw.size : WP_STYLE_DEFAULT.size,
       lines: [3, 5, 7].includes(Number(raw.lines)) ? Number(raw.lines) : WP_STYLE_DEFAULT.lines,
-      align: ['left', 'center'].includes(raw.align) ? raw.align : WP_STYLE_DEFAULT.align,
+      align: ['left', 'center', 'right'].includes(raw.align) ? raw.align : WP_STYLE_DEFAULT.align,
       shade: ['cover', 'deep', 'plain'].includes(raw.shade) ? raw.shade : WP_STYLE_DEFAULT.shade,
       title: ['on', 'off'].includes(raw.title) ? raw.title : WP_STYLE_DEFAULT.title,
     };

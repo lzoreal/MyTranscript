@@ -546,6 +546,33 @@ class PlayerOffsetTests(unittest.TestCase):
         self.assertIn("body.classList.toggle('aligning'", page)
 
 
+class WallpaperLayoutTests(unittest.TestCase):
+    """内置六套的壁纸版面和四项样式开关必须是独立且落在 #wallpaper 的 data-* 上。"""
+
+    BUILTINS = ("prototype", "apple", "spotify", "news", "plate", "console")
+
+    def test_each_builtin_has_own_wallpaper_layout(self):
+        css = player_css()
+        for theme in self.BUILTINS:
+            self.assertRegex(css, rf'html\[data-theme="{theme}"\] \.wallpaper \.wp-content')
+
+    def test_wallpaper_style_switches_target_the_layer(self):
+        css = player_css()
+        for needle in ('html .wallpaper[data-wpsize="s"]', 'html .wallpaper[data-wpsize="l"]',
+                       'html .wallpaper[data-wpalign="center"]', 'html .wallpaper[data-wpalign="right"]',
+                       'html .wallpaper[data-wpshade="deep"]',
+                       'html .wallpaper[data-wpshade="plain"]', 'html .wallpaper[data-wptitle="off"]'):
+            self.assertIn(needle, css)
+        # data-* 挂在 #wallpaper 上，写在 html 上的选择器永远不会命中。
+        self.assertFalse(re.search(r'html\[data-theme="[a-z0-9-]+"\]\[data-wp', css))
+
+    def test_wallpaper_alignment_accepts_right(self):
+        shell = (SITE / "player" / "01-theme-reader-shell.js").read_text(encoding="utf-8")
+        self.assertIn("align: ['left', 'center', 'right'].includes(raw.align)", shell)
+        skeletons = (SITE / "skeletons-defaults.js").read_text(encoding="utf-8")
+        self.assertIn('data-wp-val=\\"right\\"', skeletons)
+
+
 class SiteIconTests(unittest.TestCase):
     def test_icon_assets_exist_and_every_page_links_them(self):
         self.assertTrue((SITE / "favicon.svg").is_file())
