@@ -1071,6 +1071,8 @@ async function setWallpaper(on) {
   }
   // 退出：帘子先把壁纸盖成纯色，窗口缩回、reader 在窗口尺寸上重排都不带字幕一起动。
   if (layer) layer.setAttribute('aria-hidden', 'true');
+  const logBox = $('wpLog');
+  if (logBox) logBox.hidden = true;
   const btn = $('wallpaperBtn');
   if (btn) btn.setAttribute('aria-pressed', 'false');
   wpLastKey = '';
