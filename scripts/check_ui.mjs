@@ -170,6 +170,8 @@ async function main() {
     const theme = document.documentElement.dataset.theme || '';
     const card = presets.find(p => p.id === theme);
     const pack = packs.find(p => 'ct-pack-' + p.slug === theme);
+    // 内置卡由 applyCustomTheme 直接注入，不再叠 custom-theme-on（只有自建卡才加）。
+    const activeBuiltin = !!(card && card.builtin);
     const ct = document.getElementById('ctStyle');
     return {
       ready: document.readyState, bodyClass: cl, theme,
@@ -181,12 +183,15 @@ async function main() {
       packRev: pack ? pack.rev : '',
       ctLen: (ct && ct.textContent || '').length,
       hasFolia: presets.some(p => p.id === 'ct-pack-folia-poster'),
+      activeBuiltin,
       viewport: [innerWidth, innerHeight],
     };
   })()`);
 
   check('document readyState=complete', base.ready === 'complete', base.ready);
-  check('body 挂上主题类', base.bodyClass.includes('custom-theme-on') && base.bodyClass.includes('on-home'),
+  check('body 主题标记正确（内置卡不叠自定义层）',
+    base.bodyClass.includes('on-home') &&
+      (base.activeBuiltin ? !base.bodyClass.includes('custom-theme-on') : base.bodyClass.includes('custom-theme-on')),
     base.bodyClass || '(空)');
   check('随包卡 6 张且均为 builtin', base.hasFolia && base.presetCount >= 6 && base.allBuiltin,
     `count=${base.presetCount} allBuiltin=${base.allBuiltin}`);
