@@ -116,10 +116,13 @@ function themeStyle(cfg, theme) {
       css: pack.css || '', html: pack.html || '', name: pack.name, from: pack.id,
       cssMobile: pack.cssMobile || builtinCssMobile(pack),
       mode: 'pack', skeleton: SKELETON_OF[skeleton] || 'rail',
+      // 内置主题包（ct-pack-* / builtin:true）与用户自建卡存在同一张表里，
+      // 但只有后者才应该受 cfg.enabled 开关控制。
+      builtin: !!pack.builtin,
     };
   }
   
-  return { css: '', html: '', name: '', from: '', mode: 'none', skeleton: '', cssMobile: '' };
+  return { css: '', html: '', name: '', from: '', mode: 'none', skeleton: '', cssMobile: '', builtin: false };
 }
 
 // 自定义主题卡是用户从内置包复制出来的，卡里只留了桌面 css；
@@ -324,7 +327,8 @@ function setTheme(id, persist = true) {
       localStorage.setItem('myt-theme-base', lastBuiltin);
     } catch (e) {}
     
-    if (pack && !cfg.enabled) writeCustomTheme({ ...cfg, enabled: true });
+    // 只有选到「用户自建卡」时才需要顺带打开注入开关；内置包的样式恒注入（见 applyCustomTheme）。
+    if (pack && !cfg.enabled && !pack.builtin) writeCustomTheme({ ...cfg, enabled: true });
     applyCustomTheme();
     renderCustomThemeGrid();
     renderThemePopPacks();
@@ -545,7 +549,10 @@ function applyCustomTheme(cfg = readCustomTheme()) {
   // 主题包的 [data-ui=mobile] 规则会把手机配色/版式改回去，所以这里直接判定为「未启用」。
   const mobileUI = document.documentElement.dataset.ui === 'mobile';
   const picked = themeStyle(cfg, current);
-  const live = !skipped && !mobileUI && !!cfg.enabled && !!(picked.css || picked.html);
+  // enabled 只管「用户自建的主题卡」；内置主题包的 CSS 必须始终注入，
+  // 否则选中内置包时整页样式会落空（此前用「选包就强制 enabled=true」绕过，反而把自定义层带了进来）。
+  const builtinCard = !!(picked.mode === 'pack' && picked.builtin);
+  const live = !skipped && !mobileUI && (builtinCard || !!cfg.enabled) && !!(picked.css || picked.html);
   const style = (() => {
     let node = $('ctStyle');
     if (!node) {
@@ -576,7 +583,7 @@ function applyCustomTheme(cfg = readCustomTheme()) {
     mount.innerHTML = html ? sanitizeCustomHtml(html) : '';
     mount.hidden = !html;
   }
-  document.body.classList.toggle('custom-theme-on', live);
+  document.body.classList.toggle('custom-theme-on', live && !builtinCard);
   document.querySelectorAll('[data-custom-preset]').forEach(card => {
     card.setAttribute('aria-checked', String(live && card.dataset.customPreset === picked.from));
   });
@@ -587,7 +594,7 @@ function applyCustomTheme(cfg = readCustomTheme()) {
   }
   const ctState = $('ctState');
   if (ctState) {
-    ctState.textContent = !cfg.enabled
+    ctState.textContent = !cfg.enabled && !builtinCard
       ? '未启用'
       : live
         ? '已切换到「' + (picked.name || '未命名主题') + '」' + (cfg.updatedAt ? ' · ' + new Date(cfg.updatedAt).toLocaleString('zh-CN', { hour12: false }) : '')
