@@ -4,7 +4,7 @@ import { coreProvider, defineCoreProvider, liveMseStop, liveUpdateMeter } from '
 import { selectEpisode } from './03-native-asr-service-worker.js';
 import { clearPluginConsent, clipNow, emitPlugin, loadShow, pluginDiagnosticsText, pluginPlayerState, refreshPluginSettings, registerStudyUiHook, reloadPlugins, smallArtwork, startLocalTranscribe, subtitlePluginOn } from './04-local-audio-plugin-host.js';
 import { BOOKMARK_KEY, LOCAL_KEY, NOTE_KEY, PREFS_KEY, absoluteUrl, addInboxItem, addToPlaylistDialog, app, applyLoudness, applyRate, applyVolume, cancelAsrModel, catalogLatest, cleanFeedTitle, cleanWord, closeDockSheet, closeWordPanel, dockSheet, downloadEpisode, ensureAudioGraph, ensurePlayerPage, episodesOf, extSlug, findBuiltinByFeed, fmtBytes, formatDate, hash32, hostOf, idxClear, importAsrModel, inboxRemove, indexAllShows, indexCurrentShow, installAsrModel, isFavorite, isPlayed, isSubscribed, navigate, notifyPlayTargetFailure, normalizeFeedUrl, offlineEntries, offlineKeyFor, offlineLabel, openAsrDir, paintAsrSoon, pickAsrModel, pickOfflineAsrModel, playOffline, playPlaylist, playTarget, purgeLocalReferences, readAllProgress, refreshAsrModels, refreshOffline, refreshShows, removeAsrModel, removeOffline, removePlaylist, renderAfterStateChange, renderDownloads, renderOfflineList, resolveOfflineRef, routeHash, saveFavorites, saveInbox, savePlayed, saveSeen, saveShowPrefs, saveSubs, seekChapter, setPlayed, setShowPref, showByKey, showPrefFor, subscribeRecord, subscribeShow, stopTranscribeAll, stopTranscribeKey, syncDockSleep, syncIndexCount, toggleChapterSheet, toggleFavorite, transcribeMissingOffline, transcribeOffline, unsubscribeKey, wordCurrentMeaning, writeJSON } from './05-transport-transcript-nav.js';
-import { ONLINE_PAGE, checkSubscriptions, copyText, coverHTML, downloadFile, ensureShowFeed, exportOpml, exportSubtitle, feedCachePut, fetchFeedText, hasFreshFeed, loadChart, loadLocalState, openOnlineDetail, parseOpml, rememberFeed, renderChartPanel, renderOnlineResults, runOnlineSearch, setChartCategory, setChartStorefront, setDiscoverTab, subscribeFromOnline } from './06-catalog-feeds-search.js';
+import { ONLINE_PAGE, checkSubscriptions, mirrorPrefsNow, copyText, coverHTML, downloadFile, ensureShowFeed, exportOpml, exportSubtitle, feedCachePut, fetchFeedText, hasFreshFeed, loadChart, loadLocalState, openOnlineDetail, parseOpml, rememberFeed, renderChartPanel, renderOnlineResults, runOnlineSearch, setChartCategory, setChartStorefront, setDiscoverTab, subscribeFromOnline } from './06-catalog-feeds-search.js';
 import { LISTEN_APPEARANCE, LISTEN_CONTINUE, addToQueue, applyRoute, importLocalFolder, openPlayerRoute, renderAutoSettings, renderBookmarks, renderDiscover, renderEcho, renderHistory, renderHome, renderInbox, renderLibrary, renderListening, renderLocal, renderNotes, renderPodcast, renderQueue, renderSearch, saveQueue, searchTab, setSearchTab } from './07-routes-pages.js';
 import { openSettingsPane, renderSidebarSettings, resetSidebarSettings, saveStudyCache, studyAddVocab, studyCache, studyChat, studyClockSeconds, studyCueBounds, studyCurrentCue, studyDueItems, studyExportCsv, studyLangName, studyMarkWord, studyOpenEpisodeSummary, studyParseJson, studyPlayRange, studyReady, studyRenderEpisode, studyRenderPractice, studyStats, studyView, studyVocab, syncThemeSwatches } from './08-study-ai.js';
 import { currentPlaylist, nextTarget, stepEpisode, syncBookmarkBtn, syncMini, toggleBookmarkCue, toggleMiniCaption } from './09-player-integration.js';
@@ -598,7 +598,19 @@ async function autoCleanup() {
 }
 
 
-function savePrefs() { writeJSON(PREFS_KEY, prefs); }
+let prefsMirrorTimer = 0;
+// 安卓的网页存储在 force-stop 时可能丢最后一次写；改设置时防抖 300ms 再往 app_data 落一份原子副本。
+// 启动期的那份由 06 的 restorePrefsMirror() 负责（恢复完再写，避免盖掉旧副本）。桌面上这步是空操作。
+function mirrorPrefs() {
+  const h = host();
+  if (!h || h.kind !== 'tauri' || document.documentElement.dataset.platform !== 'android') return;
+  clearTimeout(prefsMirrorTimer);
+  prefsMirrorTimer = setTimeout(() => { mirrorPrefsNow(); }, 300);
+}
+function savePrefs() {
+  writeJSON(PREFS_KEY, prefs);
+  mirrorPrefs();
+}
 
 defineCoreProvider('playback', { play: (key, epId, time) => defaultPlayEpisode(key, epId, time) });
 function playEpisode(key, epId, time) {

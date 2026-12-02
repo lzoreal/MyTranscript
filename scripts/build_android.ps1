@@ -75,8 +75,8 @@ if (-not (Test-Path $libcxxDst)) {
 }
 
 Push-Location $TauriDir
-# gradle 工程由 `tauri android init` 生成，清单每次可能是新的：缺 WAKE_LOCK 就补上，
-# 否则熄屏续转拿不到 PowerManager 的锁（见 src/wake_lock.rs）。
+# 清单与 MainActivity 每次 `tauri android init` 都可能被重建：WAKE_LOCK 单独补（见 src/wake_lock.rs），
+# 前台服务 / 导入桥的清单项与 Kotlin 叠加层统一交给 scripts/patch_android.py（幂等）。
 $manifest = Join-Path $AndroidDir "app\src\main\AndroidManifest.xml"
 if (Test-Path $manifest) {
     $xml = [IO.File]::ReadAllText($manifest)
@@ -86,6 +86,8 @@ if (Test-Path $manifest) {
         [IO.File]::WriteAllText($manifest, $xml, (New-Object System.Text.UTF8Encoding($false)))
     }
 }
+python (Join-Path $Repo "scripts\patch_android.py")
+if ($LASTEXITCODE -ne 0) { Pop-Location; throw "patch_android.py 失败：$LASTEXITCODE" }
 if ($Profile -eq "release") { cargo build --release --target "$Target-linux-android" --features "tauri/custom-protocol" --lib } else { cargo build --target "$Target-linux-android" --features "tauri/custom-protocol" --lib }
 $code = $LASTEXITCODE
 Pop-Location

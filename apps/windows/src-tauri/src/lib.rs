@@ -39,6 +39,8 @@ mod punct;
 mod translate;
 mod video_asr;
 #[cfg(target_os = "android")]
+mod android_bridge;
+#[cfg(target_os = "android")]
 mod wake_lock;
 #[cfg(target_os = "windows")]
 mod wasapi;
@@ -1059,6 +1061,55 @@ fn local_import_dir() -> Result<String, String> {
     }
 }
 
+/// 安卓：弹系统文件选择器（SAF）。选中的音频由 Kotlin 侧拷进 files/Import，
+/// 前端轮询 local_import_dir 拿到新文件后走既有的 local_scan 建索引。
+#[tauri::command]
+fn local_import_pick() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        crate::android_bridge::pick_audio()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Err("桌面端请用系统文件夹选择器".into())
+    }
+}
+
+/// 偏好镜像：WebView 的 localStorage 在 `am force-stop` 时可能丢掉最后一次写，
+/// 安卓上再往 app_data/prefs.json 落一份原子副本，启动时按 saved_at 比新旧补回去。
+#[tauri::command]
+fn prefs_save(app: tauri::AppHandle, json_text: String) -> Result<(), String> {
+    let value: serde_json::Value =
+        serde_json::from_str(&json_text).map_err(|e| format!("偏好不是合法 JSON：{e}"))?;
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let saved_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let payload = serde_json::json!({
+        "schema_version": 1,
+        "saved_at": saved_at,
+        "prefs": value,
+    });
+    let path = dir.join("prefs.json");
+    let tmp = dir.join("prefs.json.tmp");
+    std::fs::write(&tmp, payload.to_string()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn prefs_load(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let path = dir.join("prefs.json");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 #[tauri::command]
 fn notify(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
     use tauri_plugin_notification::NotificationExt;
@@ -1256,6 +1307,9 @@ pub fn run() {
             media_proxy::handle(ctx, req, responder)
         })
         .setup(|app| {
+            // 安卓导入桥要把「已拷进 Import」的事件推给 WebView，先把句柄存起来。
+            #[cfg(target_os = "android")]
+            crate::android_bridge::install(app.handle().clone());
             // 安卓没有 ProgramData：插件目录回落到 C:\ProgramData 会 Read-only（os error 30），
             // 整条字幕/插件链就起不来（播放页只剩「仅音频」）。这里给非 Windows 平台换到可写目录。
             if std::env::var("ProgramData").is_err() {
@@ -1389,6 +1443,9 @@ pub fn run() {
             notify,
             local_scan,
             local_import_dir,
+            local_import_pick,
+            prefs_save,
+            prefs_load,
             local_transcribe_start,
             local_diarize_status,
             local_diarize_prepare,

@@ -2907,12 +2907,15 @@ async function renderSearch(query) {
 
 
 function renderLocal() {
+  const android = document.documentElement.dataset.platform === 'android';
   const hint = $('localHint');
   if (hint) hint.textContent = app.local.length
     ? app.local.length + ' 个本地音频 · 只读本机文件'
-    : (document.documentElement.dataset.platform === 'android'
-      ? '从 Android 专用导入目录读取音频；不会上传，也不占离线目录。'
+    : (android
+      ? '点「选择音频」从手机里挑文件；也可以在文件管理器里「用其他应用打开」直接投递进来。'
       : '从本机文件夹导入音频；不会上传，也不占离线目录。');
+  const importBtn = $('localImportBtn');
+  if (importBtn) importBtn.textContent = android ? '＋ 选择音频' : '＋ 导入文件夹';
   const localBox = $('localList');
   motionFlipEnter(localBox, '.ep-row', () => {
   localBox.innerHTML = app.local.length
@@ -2924,11 +2927,67 @@ function renderLocal() {
         '<div class="ep-body"><span class="ep-title">' + esc(ep.title || ep.name) + '</span><span class="ep-sub">' +
         esc(ep.localPath || '') + ' · ' + fmtBytes(ep.size) + (ep.kind === 'video' ? ' · 视频' : '') + '</span></div>' +
         '<button class="mini-btn" data-del-local="' + esc(ep.id) + '" title="从列表移除">✕</button></div>').join('')
-    : emptyLine(document.documentElement.dataset.platform === 'android'
-      ? '还没有本地音频。点右上角「导入文件夹」，会扫描 Android/data/com.myt.transcript.desktop/files/Import。'
+    : emptyLine(android
+      ? '还没有本地音频。点右上角「选择音频」，或者在文件管理器里「用其他应用打开」。'
       : '还没有本地音频。点右上角「导入文件夹」，会递归扫描 3 层内的音频文件。');
   });
   enhanceClickableRows();
+  scheduleImportSync();
+}
+let importSyncAt = 0;
+let importSyncing = false;
+// 安卓：从文件管理器「用其他应用打开」进来的音频落在 Import 目录，
+// 进本页时顺手扫一遍，避免用户还要手动再点一次「选择音频」。
+function scheduleImportSync() {
+  if (importSyncing) return;
+  if (document.documentElement.dataset.platform !== 'android') return;
+  if (!host() || host().kind !== 'tauri') return;
+  if (Date.now() - importSyncAt < 3000) return;
+  importSyncAt = Date.now();
+  importSyncing = true;
+  setTimeout(async () => {
+    try {
+      const dir = await tauriHost().core.invoke('local_import_dir');
+      const files = await tauriHost().core.invoke('local_scan', { path: dir });
+      const added = mergeLocalFiles(files);
+      if (added > 0) showToast('已自动导入 ' + added + ' 个音频文件。', 4000);
+    } catch (e) {
+    } finally {
+      importSyncing = false;
+    }
+  }, 0);
+}
+// Kotlin 侧拷完文件会推 local-import（android_bridge.rs → ImportBridge.nativeImported），
+// 收到就立刻重扫，不用等用户退出再进本页。
+try {
+  const bridge = tauriHost();
+  if (document.documentElement.dataset.platform === 'android' && bridge && bridge.event) {
+    bridge.event.listen('local-import', () => {
+      importSyncAt = 0;
+      scheduleImportSync();
+    });
+  }
+} catch (e) {}
+function mergeLocalFiles(files) {  if (!Array.isArray(files) || !files.length) return 0;
+  const existing = new Set(app.local.map(ep => ep.localPath));
+  let added = 0;
+  files.forEach(file => {
+    if (existing.has(file.path)) return;
+    const name = String(file.name || '').replace(/\.[^.]+$/, '');
+    const video = /\.(mp4|m4v|webm|mov|mkv)$/i.test(String(file.name || ''));
+    app.local.push({
+      id: 'local-' + hash32(file.path), title: name || file.name, name: file.name,
+      localPath: file.path, size: Number(file.size) || 0, modified: Number(file.modified) || 0,
+      date: file.modified ? new Date(Number(file.modified) * 1000).toISOString() : '', duration: 0,
+      img: '', transcript: null, kind: video ? 'video' : 'audio',
+    });
+    added++;
+  });
+  if (!added) return 0;
+  writeJSON(LOCAL_KEY, app.local);
+  refreshShows();
+  renderLocal();
+  return added;
 }
 async function importLocalFolder() {
   if (!host() || typeof host().kind !== 'string' || host().kind !== 'tauri') {
@@ -2937,38 +2996,29 @@ async function importLocalFolder() {
   }
   try {
     const android = document.documentElement.dataset.platform === 'android';
-    let dir;
     if (android) {
-      dir = await tauriHost().core.invoke('local_import_dir');
-      showToast('正在扫描 Android 导入目录…', 6000);
-    } else {
-      const picked = await tauriHost().core.invoke('plugin:dialog|open', {
-        options: { directory: true, multiple: false, title: '选择本地音频文件夹' },
-      });
-      dir = Array.isArray(picked) ? picked[0] : picked;
+      const dir = await tauriHost().core.invoke('local_import_dir');
+      await tauriHost().core.invoke('local_import_pick');
+      showToast('选好音频后会自动导入，最多等 20 秒…', 8000);
+      for (let i = 0; i < 25; i++) {
+        await new Promise(resolve => setTimeout(resolve, 800));
+        let files = [];
+        try { files = await tauriHost().core.invoke('local_scan', { path: dir }); } catch (e) { continue; }
+        const added = mergeLocalFiles(files);
+        if (added > 0) { showToast('已导入 ' + added + ' 个音频文件。', 4000); return; }
+      }
+      showToast('这次没有新音频进来。', 5000);
+      return;
     }
+    const picked = await tauriHost().core.invoke('plugin:dialog|open', {
+      options: { directory: true, multiple: false, title: '选择本地音频文件夹' },
+    });
+    const dir = Array.isArray(picked) ? picked[0] : picked;
     if (!dir) return;
-    if (!android) showToast('正在扫描文件夹…', 6000);
+    showToast('正在扫描文件夹…', 6000);
     const files = await tauriHost().core.invoke('local_scan', { path: dir });
     if (!Array.isArray(files) || !files.length) { showToast('这个文件夹里没有找到音频文件。', 5000); return; }
-    const existing = new Set(app.local.map(ep => ep.localPath));
-    let added = 0;
-    files.forEach(file => {
-      if (existing.has(file.path)) return;
-      const name = String(file.name || '').replace(/\.[^.]+$/, '');
-      const video = /\.(mp4|m4v|webm|mov|mkv)$/i.test(String(file.name || ''));
-      app.local.push({
-        id: 'local-' + hash32(file.path), title: name || file.name, name: file.name,
-        localPath: file.path, size: Number(file.size) || 0, modified: Number(file.modified) || 0,
-        date: file.modified ? new Date(Number(file.modified) * 1000).toISOString() : '', duration: 0,
-        img: '', transcript: null, kind: video ? 'video' : 'audio',
-      });
-      added++;
-    });
-    writeJSON(LOCAL_KEY, app.local);
-    refreshShows();
-    renderLocal();
-    showToast('已导入 ' + added + ' 个音频文件。', 4000);
+    showToast('已导入 ' + mergeLocalFiles(files) + ' 个音频文件。', 4000);
   } catch (err) {
     showToast('导入失败：' + (err && err.message ? err.message : err), 'warn');
   }

@@ -1,4 +1,4 @@
-import { $, ASR_MODEL_DEFAULT, OFFLINE_ASR_MODEL_DEFAULT, LIVE_LEAD_DEFAULT, host, prefs, replacePrefs, setState, state } from './00-runtime.js';
+import { $, ASR_MODEL_DEFAULT, OFFLINE_ASR_MODEL_DEFAULT, LIVE_LEAD_DEFAULT, host, prefs, replacePrefs, setState, state, tauriHost } from './00-runtime.js';
 import { esc, fmt, getJson, loaderHTML, parseFeed, showToast } from './01-theme-reader-shell.js';
 import { CATALOG_TIMEOUT, coverAttrs, coverSrc, subtitlePluginOn } from './04-local-audio-plugin-host.js';
 import { AUTO_DEFAULTS, AUTO_KEY, BOOKMARK_KEY, FAV_KEY, INBOX_KEY, LOCAL_KEY, NOTE_KEY, PLAYED_KEY, PLAYLIST_KEY, PREFS_KEY, QUEUE_KEY, SEEN_KEY, SHOWPREFS_KEY, SUBS_KEY, absoluteFeed, absoluteUrl, app, applyVolume, cleanFeedTitle, findBuiltinByFeed, hash32, hostOf, navigate, normalizeFeedUrl, normalizeSidebarPrefs, plainText, readJSON, saveSubs, showByKey, syncDockSleep, writeJSON } from './05-transport-transcript-nav.js';
@@ -7,6 +7,46 @@ import { lazyFn, registerLayer } from './00-layers.js';
 const addFeedFromUrl = lazyFn('10-desktop-bridge-tail', 'addFeedFromUrl');
 const openModal = lazyFn('10-desktop-bridge-tail', 'openModal');
 const startSleepTimer = lazyFn('10-desktop-bridge-tail', 'startSleepTimer');
+
+// 安卓的网页存储在 `am force-stop` 时可能丢掉最后一次写（WebView 还没刷盘）。
+// app_data/prefs.json 是同一时刻落的原子副本，比网页存储新就把几个「下次启动要不要勾」的键补回来。
+// 只补不依赖启动期 UI 应用的键，避免异步回来把已经渲染好的开关拨乱。
+// 把当前偏好原子落到 app_data/prefs.json；桌面上是空操作。
+function mirrorPrefsNow() {
+  if (document.documentElement.dataset.platform !== 'android') return;
+  const bridge = tauriHost();
+  if (!bridge || !bridge.core) return;
+  try {
+    writeJSON(PREFS_KEY + '-saved-at', Date.now());
+    bridge.core.invoke('prefs_save', { jsonText: JSON.stringify(prefs) }).catch(() => {});
+  } catch (e) {}
+}
+
+// 返回 Promise：无论有没有补回键，resolve 后上层才允许再写镜像（否则会用内存默认值盖掉旧副本）。
+let prefsMirrorReady = Promise.resolve();
+function restorePrefsMirror() {
+  try {
+    if (document.documentElement.dataset.platform !== 'android') return Promise.resolve();
+    const bridge = tauriHost();
+    if (!bridge || !bridge.core) return Promise.resolve();
+    const localAt = Number(readJSON(PREFS_KEY + '-saved-at', 0)) || 0;
+    return Promise.resolve(bridge.core.invoke('prefs_load', {})).then(text => {
+      if (!text) return;
+      let envelope;
+      try { envelope = JSON.parse(text); } catch (e) { return; }
+      if (!envelope || (Number(envelope.saved_at) || 0) <= localAt) return;
+      const disk = envelope.prefs;
+      if (!disk || typeof disk !== 'object') return;
+      let changed = false;
+      ['localDiarize', 'localDiarizeSpeakers', 'asrModel', 'offlineAsrModel'].forEach(key => {
+        if (disk[key] !== undefined && prefs[key] !== disk[key]) { prefs[key] = disk[key]; changed = true; }
+      });
+      if (!changed) return;
+      writeJSON(PREFS_KEY, prefs);
+      writeJSON(PREFS_KEY + '-saved-at', Number(envelope.saved_at) || Date.now());
+    }).catch(() => {});
+  } catch (e) { return Promise.resolve(); }
+}
 
 
 async function loadCatalog() {
@@ -72,6 +112,9 @@ function loadLocalState() {
   app.showPrefs = readJSON(SHOWPREFS_KEY, {}) || {};
   app.local = readJSON(LOCAL_KEY, []) || [];
   replacePrefs(Object.assign({ speed: 1, autoNext: false, remember: true, liveLead: LIVE_LEAD_DEFAULT, liveMse: true, volume: 1, muted: false, asrModel: ASR_MODEL_DEFAULT, offlineAsrModel: OFFLINE_ASR_MODEL_DEFAULT, localDiarize: false, localDiarizeSpeakers: 4 }, readJSON(PREFS_KEY, {}) || {}));
+  prefsMirrorReady = restorePrefsMirror();
+  // 恢复跑完补写一份：用户一次设置都没改就强杀，下次也有副本可读。
+  prefsMirrorReady.then(() => mirrorPrefsNow()).catch(() => {});
   
   
   if (!readJSON('myt-liveMseOn', false)) {
@@ -1113,5 +1156,5 @@ function setChartCategory(category) {
   saveChartPrefs();
   loadChart(true);
 }
-export { COVER_GRADS, CHART_STORES, CHART_TTL, FEED_CACHE_TTL, ONLINE_PAGE, PODCAST_INDEX, appleChartUrl, appleGenreChartUrl, appleSearchUrl, buildOpml, catalogFields, chartSupported, checkSubscriptions, copyText, coverGrad, coverHTML, decodeXml, downloadFile, ensureChartCategories, ensureShowFeed, episodeCover, exportOpml, exportSubtitle, feedCacheFresh, feedCacheGet, feedCachePut, feedDb, feedDbPromise, feedKey, fetchAppleChart, fetchAppleGenreChart, fetchFeedText, fetchJson, findBuiltinForTitle, hasFreshFeed, initialsOf, loadCatalog, loadChart, loadLocalState, mapAppleResults, mapPodcastIndexResults, memoryFeed, mergeCatalog, mergeSearchMeta, mergeSearchResults, onlineDetailHTML, onlinePreviewSeq, onlineRowHTML, openOnlineDetail, openOnlinePreview, parseOpml, podcastIndexAuth, podcastIndexSearchUrl, rememberFeed, renderChartPanel, renderOnlineResults, resolveAppleFeeds, runOnlineSearch, searchApple, searchPodcastIndex, searchTitleKey, setChartCategory, setChartStorefront, setDiscoverTab, sha1Hex, shareCurrentCue, stamp, subscribeFromOnline, subscribedShowForFeed, syncDiscoverTabs };
-registerLayer('06-catalog-feeds-search', { COVER_GRADS, CHART_STORES, CHART_TTL, FEED_CACHE_TTL, ONLINE_PAGE, PODCAST_INDEX, appleChartUrl, appleGenreChartUrl, appleSearchUrl, buildOpml, catalogFields, chartSupported, checkSubscriptions, copyText, coverGrad, coverHTML, decodeXml, downloadFile, ensureChartCategories, ensureShowFeed, episodeCover, exportOpml, exportSubtitle, feedCacheFresh, feedCacheGet, feedCachePut, feedDb, feedDbPromise, feedKey, fetchAppleChart, fetchAppleGenreChart, fetchFeedText, fetchJson, findBuiltinForTitle, hasFreshFeed, initialsOf, loadCatalog, loadChart, loadLocalState, mapAppleResults, mapPodcastIndexResults, memoryFeed, mergeCatalog, mergeSearchMeta, mergeSearchResults, onlineDetailHTML, onlinePreviewSeq, onlineRowHTML, openOnlineDetail, openOnlinePreview, parseOpml, podcastIndexAuth, podcastIndexSearchUrl, rememberFeed, renderChartPanel, renderOnlineResults, resolveAppleFeeds, runOnlineSearch, searchApple, searchPodcastIndex, searchTitleKey, setChartCategory, setChartStorefront, setDiscoverTab, sha1Hex, shareCurrentCue, stamp, subscribeFromOnline, subscribedShowForFeed, syncDiscoverTabs });
+export { prefsMirrorReady, mirrorPrefsNow, COVER_GRADS, CHART_STORES, CHART_TTL, FEED_CACHE_TTL, ONLINE_PAGE, PODCAST_INDEX, appleChartUrl, appleGenreChartUrl, appleSearchUrl, buildOpml, catalogFields, chartSupported, checkSubscriptions, copyText, coverGrad, coverHTML, decodeXml, downloadFile, ensureChartCategories, ensureShowFeed, episodeCover, exportOpml, exportSubtitle, feedCacheFresh, feedCacheGet, feedCachePut, feedDb, feedDbPromise, feedKey, fetchAppleChart, fetchAppleGenreChart, fetchFeedText, fetchJson, findBuiltinForTitle, hasFreshFeed, initialsOf, loadCatalog, loadChart, loadLocalState, mapAppleResults, mapPodcastIndexResults, memoryFeed, mergeCatalog, mergeSearchMeta, mergeSearchResults, onlineDetailHTML, onlinePreviewSeq, onlineRowHTML, openOnlineDetail, openOnlinePreview, parseOpml, podcastIndexAuth, podcastIndexSearchUrl, rememberFeed, renderChartPanel, renderOnlineResults, resolveAppleFeeds, runOnlineSearch, searchApple, searchPodcastIndex, searchTitleKey, setChartCategory, setChartStorefront, setDiscoverTab, sha1Hex, shareCurrentCue, stamp, subscribeFromOnline, subscribedShowForFeed, syncDiscoverTabs };
+registerLayer('06-catalog-feeds-search', { prefsMirrorReady, mirrorPrefsNow, COVER_GRADS, CHART_STORES, CHART_TTL, FEED_CACHE_TTL, ONLINE_PAGE, PODCAST_INDEX, appleChartUrl, appleGenreChartUrl, appleSearchUrl, buildOpml, catalogFields, chartSupported, checkSubscriptions, copyText, coverGrad, coverHTML, decodeXml, downloadFile, ensureChartCategories, ensureShowFeed, episodeCover, exportOpml, exportSubtitle, feedCacheFresh, feedCacheGet, feedCachePut, feedDb, feedDbPromise, feedKey, fetchAppleChart, fetchAppleGenreChart, fetchFeedText, fetchJson, findBuiltinForTitle, hasFreshFeed, initialsOf, loadCatalog, loadChart, loadLocalState, mapAppleResults, mapPodcastIndexResults, memoryFeed, mergeCatalog, mergeSearchMeta, mergeSearchResults, onlineDetailHTML, onlinePreviewSeq, onlineRowHTML, openOnlineDetail, openOnlinePreview, parseOpml, podcastIndexAuth, podcastIndexSearchUrl, rememberFeed, renderChartPanel, renderOnlineResults, resolveAppleFeeds, runOnlineSearch, searchApple, searchPodcastIndex, searchTitleKey, setChartCategory, setChartStorefront, setDiscoverTab, sha1Hex, shareCurrentCue, stamp, subscribeFromOnline, subscribedShowForFeed, syncDiscoverTabs });

@@ -4,11 +4,17 @@
   "device": "MuMu Android 15 x86_64, page_size=4096, ro.product.cpu.abilist=x86_64,arm64-v8a,x86",
   "apk": {
     "path": "gen/android/app/build/outputs/apk/x86_64/release/app-x86_64-release.apk",
-    "bytes": 63221194,
-    "sha256": "88017a0c8ebcd913248bab7ec1de73bc5949806a9b3ae8ba98ba03f38f7177fa",
-    "contains": ["libsherpa-onnx-c-api.so", "libonnxruntime.so", "libc++_shared.so", "libmytranscript_desktop_lib.so"],
+    "bytes": 63253962,
+    "sha256": "0755a2d53a80ae850ea5b9b3c67af031c6cb12c63fe65effa488431304d8511a",
+    "contains": [
+      "libsherpa-onnx-c-api.so",
+      "libonnxruntime.so",
+      "libc++_shared.so",
+      "libmytranscript_desktop_lib.so"
+    ],
     "no_onnx_in_apk": true,
-    "apksigner": "verified"
+    "apksigner": "verified",
+    "built_by": "local scripts/build_android.ps1 (this round built on the host, GitHub Actions not used)"
   },
   "apk_arm64": {
     "path": "gen/android/app/build/outputs/apk/arm64/release/app-arm64-release.apk",
@@ -46,7 +52,13 @@
       "wall_minutes": 21,
       "diarize_phase_minutes": 10,
       "segments": 1294,
-      "speakers": {"S1": 297, "S2": 206, "S3": 295, "S4": 478, "None": 18},
+      "speakers": {
+        "S1": 297,
+        "S2": 206,
+        "S3": 295,
+        "S4": 478,
+        "None": 18
+      },
       "doc": "episode.diarized.wav.transcript.json",
       "screenshot": "05-speaker-labels.png"
     },
@@ -58,6 +70,11 @@
       "words": 12050,
       "chars": 60501,
       "speakers": "all None (diarization unchecked)"
+    },
+    {
+      "kind": "clip6m 6:00 smoke with foreground service",
+      "steps": "start -> notification progress 47% -> tap 停止 (service + checkpoints gone) -> rerun to completion",
+      "result": "clip6m.wav.transcript.json 29518 B, service auto-stopped"
     }
   ],
   "background": {
@@ -72,6 +89,39 @@
     "resumed_from": "35% (23:04 of 65:05) after force-stop + relaunch"
   },
   "speaker_diarization": "enabled on Android 2026-12-03; segmentation embedded (1540506 B), embedding downloaded on device 39593762 B from GitHub",
-  "known_limit": "Tauri mobile has no folder picker; P0 scans app-specific Import dir. SAF tree picker still needs a Kotlin activity-result bridge.",
-  "known_minor": "localDiarize preference lives in WebView localStorage and resets after force-stop"
+  "known_limit": "Tauri mobile still has no folder picker; the two import entries (SAF picker + external open/share) cover it.",
+  "known_minor": "Settings switches from the static HTML responded to adb taps inconsistently in MuMu this session; preferences themselves now survive force-stop via app_data/prefs.json.",
+  "foreground_service": {
+    "impl": "dataSync TranscribeService (android-overlay/kotlin + scripts/patch_android.py); startForeground(4101); progress throttled 6s; STOP action -> nativeCancel + stopSelf",
+    "dumpsys_services": "isForeground=true foregroundId=4101 types=0x00000001",
+    "notification_text": "整集转写 47% · 00:02:50 / 00:06:00, actions=1 (停止)",
+    "stop_check": "service record gone, notification gone, asr-checkpoints/ empty, UI back to 重新预转写",
+    "auto_stop": "full clip6m (6:00) run: service self-stopped, clip6m.wav.transcript.json 29518 B",
+    "traps": [
+      "Intent.setClassName needs dot form",
+      "R8 renames @JvmStatic without keep rules (NoSuchMethodError crash)"
+    ],
+    "screenshot": "08-foreground-notification.png",
+    "stop_screenshot": "09-stop-returns-idle.png"
+  },
+  "import_entries": {
+    "in_app": "SAF OpenMultipleDocuments(audio/*,video/*) -> ContentResolver copy into files/Import",
+    "external": "MainActivity VIEW/SEND intent-filter (audio/*,video/*) -> onNewIntent copy",
+    "dedupe": "same name gets 1_ prefix",
+    "refresh": "ImportBridge.markImported -> JNI nativeImported -> emit(local-import) -> local page rescan + toast",
+    "check": "picker opened DocumentsUI; 1_外来音频.wav appeared; external drops raised local list 3 -> 6 with toast 已自动导入 3 个音频文件。",
+    "screenshots": [
+      "10-saf-picker.png",
+      "07-import-auto-refresh.png"
+    ]
+  },
+  "prefs_mirror": {
+    "file": "/data/user/0/com.myt.transcript.desktop/prefs.json",
+    "bytes": 771,
+    "schema": "schema_version=1, saved_at=ms, prefs={...}; write .tmp then rename",
+    "restore": "boot compares saved_at with web-storage marker, backfills only localDiarize/localDiarizeSpeakers/asrModel/offlineAsrModel",
+    "boot_write": "after restore resolves a fresh mirror is written, so a first-run force-stop still has a copy",
+    "check": "forced copy to localDiarize=true / 3 speakers with future saved_at, relaunched, mirror itself re-wrote true/3 -> restore and re-write both work",
+    "sample": "prefs-mirror.json"
+  }
 }

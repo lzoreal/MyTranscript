@@ -44,7 +44,7 @@ libsherpa-onnx-c-api.so + libonnxruntime.so（arm64-v8a / x86_64）
 > 实施状态（2026-12-03）：P0-1 ~ P0-6 已接入并在本机 MuMu x86_64 跑通整集，详见第七节“本地 x86_64 实机验收”。
 > `android.yml` 解包 sherpa v1.13.8 的 `.so` 并在 APK 里断言；`offline_asr` 对 Android 启用；
 > 模型根走 `app_data_dir/models`；能力表拆开 `nativeAsr` 与 `localTranscribe`。
-> 本地验收只覆盖 x86_64/4 KB page 和“不勾选分人”；arm64、16 KB page、后台保活、SAF 导入仍留给 CI/真机。
+> 本地验收覆盖 x86_64/4 KB page、前台服务与通知、SAF/外部投递两条导入入口、偏好镜像；arm64 真机、16 KB 真机、OEM 后台策略仍留给 CI/真机。
 
 - [x] **P0-1 把 `.so` 打进 APK**
   - 用 sherpa-onnx 官方 Android 包，**钉 `v1.13.8`**：Rust 侧 `OfflineRecognizerConfig` 等结构体就是按这一版 C API 对齐的；换版本必须同步重核结构体，否则会读越界。`sherpa-onnx-v1.13.8-android.tar.bz2` 内含 `jniLibs/arm64-v8a/{libsherpa-onnx-c-api.so, libonnxruntime.so, libsherpa-onnx-cxx-api.so}` 等。
@@ -86,12 +86,14 @@ libsherpa-onnx-c-api.so + libonnxruntime.so（arm64-v8a / x86_64）
 
 ## 五、P1：后台与可靠性
 
-- [ ] **P1-1 前台服务**
-  - 现状（2026-12-03）：先加了 `PARTIAL_WAKE_LOCK`（`src/wake_lock.rs`，JNI 调 `PowerManager`，转写线程进出各一次）。实测熄屏（`Display State=OFF`、`mWakefulness=Asleep`）60 秒内进程 CPU 时间推进 22,340 jiffies/60s、断点文件持续更新——熄屏不再掉速。前台服务/常驻通知/停止按钮仍未做，因此“无通知的后台长任务”在部分 ROM 上仍可能被回收。
-  - Android 14+ 用 `foregroundServiceType="dataSync"`；Manifest 增加 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`、`WAKE_LOCK`、`POST_NOTIFICATIONS`（Android 13 运行时申请）。
-  - Kotlin 侧加 `TranscribeService`：常驻通知显示“正在转写第 n/N 段”，提供停止；Rust 侧通过 JNI 或 Tauri 插件桥启动/停止。
-  - `gen/android` 每次 CI 重建，Service 源码和 Manifest 补丁必须放仓库模板，由 `scripts/patch_android.py` 在 `android init` 后写入。
-  - 验收：锁屏/切后台 10 分钟任务仍推进；通知可停止；任务结束服务自动停；Android 14/15 真机不报 `ForegroundServiceStartNotAllowedException`。
+- [x] **P1-1 前台服务**
+  - 现状（2026-12-03）：先加了 `PARTIAL_WAKE_LOCK`（`src/wake_lock.rs`，JNI 调 `PowerManager`，转写线程进出各一次）。实测熄屏（`Display State=OFF`、`mWakefulness=Asleep`）60 秒内进程 CPU 时间推进 22,340 jiffies/60s、断点文件持续更新——熄屏不再掉速。随后补上前台服务 + 常驻通知 + 停止按钮（见下）。
+  - 实现：`foregroundServiceType="dataSync"`；`apps/windows/android-overlay/kotlin/TranscribeService.kt` 里 `onCreate` 即 `startForeground(4101, …)`，`ACTION_PROGRESS` 用 `EXTRA_TEXT` 更新文案，`ACTION_STOP` 先 JNI `nativeCancel()` 再 `stopSelf()`；通知 `ONGOING|NO_CLEAR|ONLY_ALERT_ONCE`、内容点回 `MainActivity`、「停止」是 `PendingIntent.getService`。Manifest 补 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`、`WAKE_LOCK`、`POST_NOTIFICATIONS`。
+  - Rust `android_bridge.rs`：`start_service()` 在转写线程开头（紧跟 `wake_lock::acquire()`），`stop_service()` 在 `match result` 之后（成功/失败/取消都收）；`progress(done,total,pct)` 挂在 `localasr.rs` 两处每秒上报块，内部 6 秒节流出“整集转写 47% · 00:02:50 / 00:06:00”。
+  - 两个必踩的坑：① `Intent.setClassName` 要 Java 点号写法（`com.myt.transcript.desktop.TranscribeService`），照 JNI 的斜杠写会 `Unable to start service … not found`；② release 走 R8，`@JvmStatic` 会被改名，必须在 `app/proguard-rules.pro` 追加 keep（`ImportBridge`/`TranscribeService`/`native <methods>`，标记 `# myt:android-bridge`），否则点按钮就 `NoSuchMethodError` 崩回桌面。
+  - `gen/android` 每次重建，Service/Kotlin 与 Manifest 补丁都在 `apps/windows/android-overlay/` + `scripts/patch_android.py`（幂等，`--check` 返回 1 表示没打进），`build_android.ps1` 在 cargo build 前调用，`android.yml` 也在编前跑一次。
+  - 验收（2026-12-03，MuMu Android 15 / x86_64）：`dumpsys activity services` 出现 `isForeground=true foregroundId=4101 types=0x00000001`；通知栏文案与进度同步（`android.text=整集转写 47% · 00:02:50 / 00:06:00`、`actions=1`）；点「停止」→ 服务记录消失、通知消失、`asr-checkpoints/` 清空、UI 回「重新预转写」；完整跑完 clip6m（6:00）服务自停、`clip6m.wav.transcript.json` 29,518 B 落盘。
+  - 仍未验：真机 OEM ROM 的后台限制／`POST_NOTIFICATIONS` 运行时申请（MuMu 默认放行，没走弹窗路径）。
 
 - [x] **P1-2 断点续转**
   - 实现：`localasr.rs` 的 `checkpoint_path/load/save`，按块写 `app_data_dir()/asr-checkpoints/<audio+size+model 哈希>.json`，原子写、成功删除、换模型不复用。
@@ -117,7 +119,11 @@ libsherpa-onnx-c-api.so + libonnxruntime.so（arm64-v8a / x86_64）
   - 验收（2026-12-03）：65:05 整集勾选 4 人 → `S1 297 / S2 206 / S3 295 / S4 478` 段，18 段落在说话人切换缝隙里仍为 `None`；正文与不开分人时逐字一致（1294 段 / 12,050 词 / 60,501 字符）；UI 每段上方显示 `S1..S4`。
   - 耗时：不开分人整集约 10 分钟；开分人（4 人 kmeans，151 块 embedding）整集约 21 分钟，其中分人阶段约 10 分钟。手机 CPU 跑 90 分钟节目会更慢，所以保持“默认关闭、用户手选”。
 - [ ] **P2-3 批量队列**：多集排队 + WorkManager 约束（充电/Wi-Fi）；长任务仍由前台服务承载，不靠普通 Worker。
-- [ ] **P2-4 文件导入**：通过系统文件选择器导入外部音频；仍只写 app_data，不申请全盘存储权限。
+- [x] **P2-4 文件导入**
+  - 实现（2026-12-03，两条入口一起开）：① 应用内「＋ 选择音频」走 SAF `ActivityResultContracts.OpenMultipleDocuments()`（`audio/*,video/*`），选中后 `ContentResolver` 拷进 `files/Import`；② Manifest 给 `MainActivity` 加 VIEW/SEND + `audio/*`、`video/*` intent-filter，支持“用其他应用打开 / 分享到”，`onNewIntent` 直接收 `content://` 或 `file://`。两条都按文件名去重（同名加 `1_` 前缀）。
+  - 只写应用自己的 `files/Import`，不申请全盘存储权限（Android 11+ 普通用户也进不去 `Android/data/`，所以两条入口是“能不能投喂音频”的必答题，不是锦上添花）。
+  - 前端：`ImportBridge.markImported()` → JNI `nativeImported(count)` → Rust `emit('local-import')` → 本地页 `importSyncAt=0; scheduleImportSync()` 自动刷新并 toast；Android 上按钮文案改成「＋ 选择音频」。
+  - 验收（2026-12-03，MuMu）：点按钮拉起 DocumentsUI（`mCurrentFocus=com.android.documentsui/.picker.PickActivity`），在「下载」选中音频后 Import 出现 `1_外来音频.wav`（去重生效）；外部投递 `第二段.wav`/`第三段.wav` 后本地页 3 → 6 个文件，toast「已自动导入 3 个音频文件。」（事件回调前列表不刷新是首版 bug，已由上面的 emit 修掉）。
 - [ ] **P2-5 模型加速**：QNN/NNAPI 作为可选后端，按 SoC 分发；参考 TaoSheng，但不要放进第一版。
 
 ## 七、CI 与验收
@@ -166,7 +172,7 @@ cargo test --bin mytranscript-desktop
 - 结果：1294 段 / 12,050 词 / 60,501 字符，`complete=true`、`engine=offline-whisper`、`model=whisper-base-en`、`native=true`；首句 `Hey sean, my name's jason.`；重复标点 0、前导横杠 0、标点前空格 0；末段时间轴到 3902.7 秒。
 - 墙钟：02:47 启动，02:56 落盘完整 JSON，约 9–10 分钟，约 6.5× 实时。
 - 未勾选“区分说话人”：`speaker` 全为 `None`；4 人选择器与入口已在 UI 显示。P0 不把分人算通过。
-- Android 系统文件夹选择器在 Tauri dialog 里仍是 `Folder picker is not implemented on mobile`，P0 改为扫描专用目录 `/storage/emulated/0/Android/data/com.myt.transcript.desktop/files/Import`；SAF 导入留 P1。
+- Android 系统文件夹选择器在 Tauri dialog 里仍是 `Folder picker is not implemented on mobile`，P0 改为扫描专用目录 `/storage/emulated/0/Android/data/com.myt.transcript.desktop/files/Import`；SAF 与外部投递两条入口已在 P2-4 补上。
 
 第二轮本机验收（2026-12-03 03:1x–04:0x，同一台 MuMu Android 15 x86_64）：
 
@@ -176,8 +182,10 @@ cargo test --bin mytranscript-desktop
 - **杀进程续转**：见 P1-2。
 - **分人**：见 P2-2，第一次在 Android 上跑通 4 人。
 - **arm64**：本机 `-Target aarch64` 出包 `app-arm64-release.apk`，sherpa aarch64 静态库来自 `sherpa-onnx-v1.13.8-android-aarch64-termux-shared.tar.bz2`（16,451,109 B，8 段 Range 下完，合并后大小与 API 报的一致）；MuMu 的 `ro.product.cpu.abilist` 含 `arm64-v8a` 但那是翻译层，arm64 只做了“能装能起”的验证，真机性能未知。
-- **已知小毛病**：`localDiarize` 这类偏好走 WebView `localStorage`，`am force-stop` 后勾选状态会回到默认（服务端断点不受影响）。要持久化得挪到 `15-store.js`，不在本轮范围。
-- **文档同步**：`docs/handover.md` 的 Android “未验证”清单（arm64 真机 / 16KB / 后台锁屏 / 分人）本轮已过期，但该文件同时有并行会话在改（海报墙/榜单），本轮没动它，下一轮统一改口径。
+- **偏好镜像（已修）**：`localDiarize` 这类偏好走 WebView `localStorage`，`am force-stop` 时最后一次写可能还没刷盘。现在改设置时另落一份原子副本 `app_data/prefs.json`（`{"schema_version":1,"saved_at":<ms>,"prefs":{…}}`，先写 `.tmp` 再 rename），启动时按 `saved_at` 比新旧、只回填 `localDiarize/localDiarizeSpeakers/asrModel/offlineAsrModel` 四个键（避免异步回来把已渲染的开关拨乱）。启动期在恢复跑完之后再补写一份，所以“一次设置都没改就强杀”也有副本。
+  - 验收（2026-12-03，MuMu）：启动后 `/data/user/0/com.myt.transcript.desktop/prefs.json` 生成（772 B）；`am force-stop` 后把副本改成 `localDiarize:true, localDiarizeSpeakers:3`、`saved_at` 拨大，重启后副本自己又写成 `localDiarize:true / speakers:3`——回填与再落盘都走通。
+  - 注意 `scripts/check_arch.py` 用正则计“网页存储直连”次数，注释里出现 `localStorage` 也会被计数（97 处是基线）。
+- **文档同步**：`docs/handover.md` 的 Android “未验证”清单本轮已按实测改写（前台服务、导入、偏好镜像转成已验证；arm64 真机 / 16 KB 真机 / OEM 后台策略仍挂未验）。
 
 ## 八、必须同步的边界
 

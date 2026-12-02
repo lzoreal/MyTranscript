@@ -3534,7 +3534,7 @@ localasr.rs → offline_asr.rs → libsherpa-onnx-c-api.so (JNI) → libonnxrunt
   `tauri.android.conf.json` 已把 `bundle.resources` 置空，避免把 Windows DLL/VAD 模型带进 APK。
 - **本地导入**：Tauri dialog 在移动端仍报 `Folder picker is not implemented on mobile`，
   Android 端 `importLocalFolder()` 改调 `local_import_dir`，扫描应用专属外部目录
-  `/storage/emulated/0/Android/data/com.myt.transcript.desktop/files/Import`；SAF 留 P1。
+  `/storage/emulated/0/Android/data/com.myt.transcript.desktop/files/Import`。
 - **本地验收（2026-12-03，MuMu Android 15 x86_64 / 4 KB page）**：
   本地 `build_android.ps1` 出 `app-x86_64-release.apk` 61.5 MB，三库齐全、无 `.onnx`、签名通过；
   安装启动无 `UnsatisfiedLinkError`。真实 SmartLess 65:05 整集跑完：1294 段 / 12,050 词 /
@@ -3543,8 +3543,24 @@ localasr.rs → offline_asr.rs → libsherpa-onnx-c-api.so (JNI) → libonnxrunt
   实测模型根是 `/data/user/0/com.myt.transcript.desktop/models`（Tauri Android 的
   `app_data_dir` 落在 data 根，不是 `files/models`），放错会卡在“准备模型…”并留下
   `decoder.onnx.part`。未勾选“区分说话人”，`speaker` 全为 `None`，4 人选择器 UI 已显示。
-- **仍未验证**：真机 arm64（仅 x86_64 模拟器）、16 KB page size 真机、后台/锁屏/杀进程续转、
-  SAF 导入与分人离线模型；正式出包仍只走 GitHub Actions。
+- **前台服务（2026-12-03 补）**：`dataSync` 型 `TranscribeService`（模板在
+  `apps/windows/android-overlay/kotlin/`，由 `scripts/patch_android.py` 幂等打进 `gen/android`）。
+  `startForeground(4101)` + 每秒文案节流（6s）+ 通知「停止」（先 `nativeCancel()` 再 `stopSelf()`）。
+  实测 `dumpsys activity services` 里 `isForeground=true foregroundId=4101 types=0x00000001`；
+  通知文案“整集转写 47% · 00:02:50 / 00:06:00”；点停止后服务/通知/断点一起收干净，UI 回
+  「重新预转写」；整集跑完服务自停。两个坑：`setClassName` 必须点号类名；release 走 R8 必须
+  keep `ImportBridge`/`TranscribeService`（否则 `NoSuchMethodError` 崩）。
+- **两条导入入口（2026-12-03 补）**：应用内「＋ 选择音频」走 SAF `OpenMultipleDocuments`；
+  另给 `MainActivity` 加 VIEW/SEND + `audio/*`、`video/*` intent-filter，支持“用其他应用打开 / 分享到”。
+  两条都拷进 `files/Import` 并 `1_` 去重；`ImportBridge.markImported()` → JNI → `emit('local-import')`
+  让本地页自动刷新（首版拷完不刷新，靠这个事件修掉）。
+- **偏好镜像（2026-12-03 补）**：改设置时另落 `app_data/prefs.json`（`schema_version/saved_at/prefs`，
+  原子写），启动按 `saved_at` 只回填 `localDiarize/localDiarizeSpeakers/asrModel/offlineAsrModel`；
+  恢复跑完再补写一份，保证首次启动、没改过设置也有副本。实测改副本为 `localDiarize:true` 后重启，
+  副本自己又落成 `true`。
+- **仍未验证**：真机 arm64（arm64 包只在 MuMu 翻译层验到“能装能起”）、16 KB page size 真机、
+  OEM ROM 的后台限制与 `POST_NOTIFICATIONS` 运行时授权弹窗；正式出包仍以 GitHub Actions 为准
+  （本轮按用户要求改成本机 `build_android.ps1` 出 x86_64 包验收）。
 
 ## Windows 桌面 UX 三处硬伤（2026-12-03）
 

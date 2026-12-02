@@ -241,6 +241,10 @@ pub fn start(
         // 安卓熄屏后 CPU 会入睡，转写只能挂着等亮屏；跑整集时持一把唤醒锁。
         #[cfg(target_os = "android")]
         crate::wake_lock::acquire();
+        // 唤醒锁只防 CPU 入睡，防不住系统按内存压力回收进程；再起一个前台服务把优先级拉高，
+        // 顺便让通知栏能看到进度、能停。
+        #[cfg(target_os = "android")]
+        crate::android_bridge::start_service("整集转写准备中…");
         let offline = is_offline_model(&model_dir);
         let engine = if offline { "offline-whisper" } else { "streaming-zipformer" };
         set(&app, |s| s.engine = engine.into());
@@ -290,6 +294,8 @@ pub fn start(
                 })
             }
         }
+        #[cfg(target_os = "android")]
+        crate::android_bridge::stop_service();
         #[cfg(target_os = "android")]
         crate::wake_lock::release();
     });
@@ -482,6 +488,16 @@ fn run(
                     s.pct = pct;
                     s.seconds = secs;
                 });
+                #[cfg(target_os = "android")]
+                crate::android_bridge::progress(
+                    secs,
+                    if src_rate > 0 {
+                        total_frames as f64 / src_rate as f64
+                    } else {
+                        0.0
+                    },
+                    pct,
+                );
             }
         }
     }
@@ -666,6 +682,16 @@ fn run_offline(
                 s.pct = pct;
                 s.seconds = secs;
             });
+            #[cfg(target_os = "android")]
+            crate::android_bridge::progress(
+                secs,
+                if src_rate > 0 {
+                    total_frames as f64 / src_rate as f64
+                } else {
+                    0.0
+                },
+                pct,
+            );
         }
     }
 
