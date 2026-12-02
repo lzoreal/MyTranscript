@@ -711,7 +711,9 @@ const TILE_MAX = 120;
 const FOLIA_COL_CAP = 48;
 const FOLIA_COLUMNS = 3;    
 
-const foliaNarrow = () => !!(window.matchMedia && window.matchMedia('(max-width: 900px)').matches);
+// 只有真正的手机宽度才退回单列平墙。桌面窄窗（800–900px 很常见）继续走三列胶片带，
+// 否则放大块只能在原地摊开：没有横向滚动就居不了中，竖向也只能沿用原来的行跨度。
+const foliaNarrow = () => !!(window.matchMedia && window.matchMedia('(max-width: 720px)').matches);
 
 function tileSlugOf(card) {
   const link = card && card.querySelector('[data-open-podcast]');
