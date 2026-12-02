@@ -3722,8 +3722,28 @@ localasr.rs → offline_asr.rs → libsherpa-onnx-c-api.so (JNI) → libonnxrunt
 速度窗口只取最近 120ms、DOM 适配在收尾时清掉 `translate` 与游标），并静态钉住「弹簧参数只有一份」。
 全量 `python tests/test_*.py` 与 `python scripts/build_player_js.py` 已跑过。
 
-**没做的**：`closeMoreSheet` 里那个 `setTimeout(… , 320)` 仍是魔法数字（CSS 用 `--dur-2`），
-本轮没动；`motionStagger` 已导出但还没有调用方，等列表入场单独一轮接。
+**第二轮补完（同日）——两处遗留都关掉了**：
+
+1. **列表入场真的接上了**。`motionStagger`（Promise 版错峰，逐个 `motionEnter`）没有删除之外的更好出路：
+   它和 CSS 的 `--in-delay` 是两套时序模型，同时留着迟早各写一遍。最终只留一套 CSS 实现：
+   19 新增 `motionFlipEnter(container, selector, mutate, options)`——先用 `motionKeyOf` 快照现有 key，
+   调 11 的 `motionFlip` 保证已有行位移连续，再只给「这次新出现且有稳定 key」的行挂 `.list-in` +
+   `--in-delay`（`enterGap` 28ms、`enterLimit` 12，超出并到最后一拍）；`animationend` 时摘掉 class 与变量。
+   没有稳定 key 的行直接跳过——那种列表每次重渲染都是全新节点，逐个播会变成整屏闪。
+   `07-routes-pages.js` 的 7 个 `.ep-row` 列表（搜索/本地/收件箱/收藏/队列/历史/书签）从 `motionFlip`
+   换成 `motionFlipEnter`，笔记卡（`.note-item`，无稳定 key）仍走原 FLIP。
+   样式在 `site/player.css` 末尾：`animation:listIn var(--motion-normal) var(--motion-ease-enter) both`
+   （`both` 让延迟期间保持起点，JS 半路挂了也不会把行留在透明）、`from{opacity:0;scale:.985}`、
+   降级环境 `animation:none`。
+2. **`320` 魔法数字下线**。`closeMoreSheet` 改成：监听 `.msheet-panel` 的 `transitionend`
+   （`target === panel` 且 `propertyName === 'transform'`）收尾，兜底定时器改成
+   `cssDurationMs('--dur-2', 300, panel) + 80`。新增 `parseDurationMs`（认 `ms` / `s` / `.24s`，
+   `NaN`、无单位、负数一律退回兜底）与 `cssDurationMs`（`getComputedStyle` 读自定义属性，
+   node / 无 DOM 时返回兜底）。以后 token 调时长，收尾跟着走，不用再改 JS。
+
+测试：`tests/test_motion_physics.py` 扩到 9 项——探针补「时长解析 7 个写法」与「无容器也要跑 mutate」
+（后者防的是动效把页面渲染吞掉），静态补「7 个列表全接入场」「keyframes 自带终态且降级关掉」
+「17 不再有 `}, 320)` 且走 transitionend + token」「错峰只留一套实现」。
 **门禁口径（同日定案）**：`check_ui.mjs` 里这条从 `>50ms` 收到 `>120ms`，并在源码里写清理由——
 longtask API 只报 >50ms 的任务，底栏换形态必然重建一次合成层（32ms 样式 + 44ms 合成），
 50ms 在这台机器上没有可达性；120ms 只用来兜住「又出现整树重算」这类新回退。

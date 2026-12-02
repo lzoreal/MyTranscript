@@ -19,6 +19,7 @@ import './14-transport.js';
 import './15-store.js';
 import './16-mobile-gestures.js';
 import './17-mobile-nav.js';
+import './19-motion-physics.js';
 import { initMobileGestures } from './16-mobile-gestures.js';
 import { initMobileNav } from './17-mobile-nav.js';
 

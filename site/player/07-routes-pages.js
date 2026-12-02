@@ -6,6 +6,7 @@ import { PLUGIN_PAGES, applySlotMounts, backfillWallArt, coverFallbackAllowed, c
 import { BACK_PAGES, LOCAL_KEY, PAGE_NAMES, QUEUE_KEY, THEME_NAMES, absoluteFeed, app, catalogLatest, epStatusBadges, episodeFilterMatch, episodesOf, firstShowKey, fmtBytes, fmtDuration, formatDate, hash32, hostOf, idxGetAll, inboxCount, isFavorite, isPlayed, isSubscribed, moduleOn, navigate, notifyPlayTargetFailure, offlineKeyFor, parseRoute, plainText, playTarget, playTargetLabel, readAllProgress, readJSON, refreshShows, renderAfterStateChange, refreshOffline, renderDownloads, renderOfflineList, renderPlaylists, returnToCue, routeHash, routeModuleAllows, showByKey, showPrefFor, syncDockBadge, syncDockSleep, syncIndexCount, syncRateSeg, writeJSON } from './05-transport-transcript-nav.js';
 import { coverHTML, ensureShowFeed, episodeCover, hasFreshFeed, memoryFeed, renderChartPanel, renderOnlineResults } from './06-catalog-feeds-search.js';
 import { motionFlip, motionReduced } from './11-motion.js';
+import { motionFlipEnter } from './19-motion-physics.js';
 import { cap } from './18-platform.js';
 
 
@@ -2898,7 +2899,7 @@ async function renderSearch(query) {
           esc(cue.text || '') + '</span>' + (cue.zh ? '<span class="ep-sub">' + esc(cue.zh) + '</span>' : '') + '</div></div>').join('');
     }
   }
-  motionFlip($('searchResults'), '.ep-row', () => {
+  motionFlipEnter($('searchResults'), '.ep-row', () => {
     $('searchResults').innerHTML = html || emptyLine('没有找到匹配结果，试试其他关键词。');
   });
   enhanceClickableRows();
@@ -2913,7 +2914,7 @@ function renderLocal() {
       ? '从 Android 专用导入目录读取音频；不会上传，也不占离线目录。'
       : '从本机文件夹导入音频；不会上传，也不占离线目录。');
   const localBox = $('localList');
-  motionFlip(localBox, '.ep-row', () => {
+  motionFlipEnter(localBox, '.ep-row', () => {
   localBox.innerHTML = app.local.length
     ? '<div class="ep-filter-row"><span class="smalltext">' + app.local.length + ' 个文件</span></div>' +
       app.local.map(ep => '<div class="ep-row" data-motion-key="' + esc(ep.id) + '" ' + (ep.kind === 'video'
@@ -3593,7 +3594,7 @@ function renderInbox() {
   const clearBtn = $('inboxClearBtn');
   if (clearBtn) clearBtn.hidden = !app.inbox.length;
   const inboxBox = $('inboxList');
-  motionFlip(inboxBox, '.ep-row', () => {
+  motionFlipEnter(inboxBox, '.ep-row', () => {
   inboxBox.innerHTML = app.inbox.length
     ? app.inbox.map(item => {
       const { show, ep } = inboxEpisode(item);
@@ -3618,7 +3619,7 @@ function renderFavorites() {
     return { showKey: key.slice(0, at), epId: key.slice(at + 1) };
   }).filter(item => item.showKey && item.epId);
   const favoriteBox = $('favoriteList');
-  motionFlip(favoriteBox, '.ep-row', () => {
+  motionFlipEnter(favoriteBox, '.ep-row', () => {
   favoriteBox.innerHTML = items.length
     ? items.map(item => {
       const target = playTarget(item.showKey, item.epId);
@@ -3648,7 +3649,7 @@ function addToQueue(show, ep) {
 function renderQueue() {
   $('queueHint').textContent = app.queue.length ? app.queue.length + ' 集待播' : '队列是空的。';
   const queueBox = $('queueList');
-  motionFlip(queueBox, '.ep-row', () => {
+  motionFlipEnter(queueBox, '.ep-row', () => {
   queueBox.innerHTML = app.queue.length
     ? app.queue.map((item, index) => {
       const target = playTarget(item.key, item.ep);
@@ -3672,7 +3673,7 @@ function renderHistory() {
     + statHTML('听完', finished, '接近结尾')
     + statHTML('最近一次', entries[0]?.[1]?.at ? new Date(entries[0][1].at).toLocaleDateString('zh-CN') : '—', '');
   const historyBox = $('historyList');
-  motionFlip(historyBox, '.ep-row', () => {
+  motionFlipEnter(historyBox, '.ep-row', () => {
   historyBox.innerHTML = entries.length
     ? entries.map(([progressId, rec]) => {
       const key = rec.key || progressId.split(':')[0];
@@ -3767,7 +3768,7 @@ function renderEcho() {
 }
 function renderBookmarks() {
   const bookmarkBox = $('bookmarkList');
-  motionFlip(bookmarkBox, '.ep-row', () => {
+  motionFlipEnter(bookmarkBox, '.ep-row', () => {
   bookmarkBox.innerHTML = app.bookmarks.length
     ? app.bookmarks.map(item => '<div class="ep-row" data-resume data-key="' + esc(item.key) + '" data-ep="' +
       esc(item.ep) + '" data-t="' + Number(item.t || 0) + '"><span class="ep-dur">' + fmt(item.t) + '</span>' +

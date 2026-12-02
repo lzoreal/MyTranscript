@@ -7,6 +7,7 @@
 import { $ } from './00-runtime.js';
 import { esc } from './01-theme-reader-shell.js';
 import { layerObject, lazyFn, registerLayer } from './00-layers.js';
+import { cssDurationMs, dragClosesSheet, fingerVelocity, motionSpringStop, motionTranslateSpring } from './19-motion-physics.js';
 
 const BOTTOM_KEY = 'myt-bottom-nav';
 const BOTTOM_SLOTS = 4;
@@ -175,31 +176,56 @@ function ensureSheet() {
 }
 
 // 只有顶部抓手可拖：面板正文要能正常上下滚动。
+// 位移走 CSS 的 translate（样式表只过渡 transform），松手交给 19-motion-physics 的弹簧，
+// 这样距离不够但甩得快的也能关，且中途再抓一次能续上而不是硬切回终点。
 function bindSheetDrag(panel, handle) {
   let startY = 0;
   let dy = 0;
   let active = false;
+  let samples = [];
+  const track = event => {
+    samples.push({ y: event.clientY, t: event.timeStamp || Date.now() });
+    if (samples.length > 12) samples.shift();
+  };
   handle.addEventListener('pointerdown', event => {
     active = true;
     startY = event.clientY;
     dy = 0;
+    samples = [];
+    track(event);
+    motionSpringStop(panel);
     panel.classList.add('dragging');
     if (handle.setPointerCapture) handle.setPointerCapture(event.pointerId);
   });
   handle.addEventListener('pointermove', event => {
     if (!active) return;
     dy = Math.max(0, event.clientY - startY);
-    panel.style.transform = 'translateY(' + dy + 'px)';
+    track(event);
+    panel.style.translate = '0 ' + dy + 'px';
   });
-  const settle = closeIt => {
+  const settle = () => {
+    if (!active) return;
+    active = false;
+    const velocity = fingerVelocity(samples);
+    const closeIt = dragClosesSheet({ distance: dy, velocity });
+    panel.classList.remove('dragging');
+    panel.style.transform = '';
+    if (closeIt) {
+      // 关闭仍走原来那条路径（transform 回 102%），translate 留着一起滑出去，
+      // hidden 之后再清，避免面板在收起途中被弹回一截。
+      closeMoreSheet();
+      return;
+    }
+    motionTranslateSpring(panel, { from: dy, to: 0, velocity });
+  };
+  handle.addEventListener('pointerup', settle);
+  handle.addEventListener('pointercancel', () => {
     if (!active) return;
     active = false;
     panel.classList.remove('dragging');
     panel.style.transform = '';
-    if (closeIt) closeMoreSheet();
-  };
-  handle.addEventListener('pointerup', () => settle(dy > 90));
-  handle.addEventListener('pointercancel', () => settle(false));
+    motionTranslateSpring(panel, { from: dy, to: 0 });
+  });
 }
 
 function openMoreSheet() {
@@ -209,7 +235,12 @@ function openMoreSheet() {
   el.hidden = false;
   // 面板本身不滚，滚的是里面的 body；上次停在插件组的话再打开会从中间开始，先归零。
   const panel = el.querySelector('.msheet-panel');
-  if (panel) panel.scrollTop = 0;
+  if (panel) {
+    panel.scrollTop = 0;
+    motionSpringStop(panel);
+    // 上次是甩下去的，translate 还留在旧位移上；不清就会一打开就是半开状态。
+    panel.style.translate = '';
+  }
   if (body) body.scrollTop = 0;
   requestAnimationFrame(() => {
     document.body.classList.add('msheet-open');
@@ -225,7 +256,26 @@ function closeMoreSheet() {
   document.body.classList.remove('msheet-open');
   const more = $('mobileMoreBtn');
   if (more) more.setAttribute('aria-expanded', 'false');
-  setTimeout(() => { if (!document.body.classList.contains('msheet-open')) el.hidden = true; }, 320);
+  const panel = el.querySelector('.msheet-panel');
+  if (!panel) { el.hidden = true; return; }
+  let closed = false;
+  const finish = () => {
+    if (closed) return;
+    closed = true;
+    panel.removeEventListener('transitionend', onEnd);
+    clearTimeout(timer);
+    if (document.body.classList.contains('msheet-open')) return;
+    el.hidden = true;
+    motionSpringStop(panel);
+    panel.style.translate = '';
+  };
+  // 收起靠 .msheet-panel 的 transform 过渡，事件到了就收尾；拿不到事件按 --dur-2 兜底，
+  // 不再写死 320 —— 那个数字只是以前拍的 300 + 20，token 一改就失配。
+  const onEnd = event => {
+    if (event.target === panel && event.propertyName === 'transform') finish();
+  };
+  panel.addEventListener('transitionend', onEnd);
+  const timer = setTimeout(finish, cssDurationMs('--dur-2', 300, panel) + 80);
 }
 
 /* ---------- 设置页：底栏槽位配置 ---------- */
