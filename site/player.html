@@ -103,28 +103,129 @@
 <script>
 /* 骨架引导：必须在 player.js（module，天然 defer）之前跑完，因为 00-runtime.js
    在模块顶层就抓 epList / transcript。放 body 末尾、不异步，才能保证节点先于绑定。
-   ?skeleton=a|b|c 是变体预览开关；没有它就是 base，行为与引入骨架之前的页面完全一致。 */
+
+   骨架归主题所有（docs/adr/0006-skeleton-belongs-to-theme.md、docs/adr/0011-theme-owns-skeleton.md）：
+   ?skeleton=a|b|c 只是开发预览开关；正式生效的是当前主题卡上的 skeleton = { id, regions }。
+   regions 按 <!--@region:…--> 整块换掉 base 再剥标记，换完自检必需锚点——
+   缺一个就整份回落到 base：宁可不像，也不白屏。换骨架要重载，setTheme 发现结构变了会自己 reload。 */
 (function () {
-  var SKELETONS = window.MYT_SKELETONS || {};
-  var id = 'base';
+  var SK = window.MYT_SKELETONS || {};
+  var META = SK.meta || {};
+  var BASE_MARKED = typeof META.baseMarked === 'string' ? META.baseMarked : '';
+  var REGIONS = Array.isArray(META.regions) ? META.regions : ['shell', 'topbar', 'home', 'reader-top', 'dock'];
+  var REQUIRED = META.requiredAnchors || {};
+  var root = document.documentElement;
+  var mount = document.getElementById('shellMount');
+
+  // s 不能少：区域体都是多行 markup，`.` 默认不跨行，加了 s 才吃得到整块。
+  function regionRe() { return /<!--@region:([a-z0-9-]+)-->(.*?)<!--@end:\1-->/gs; }
+  function strip(textValue) {
+    return String(textValue || '').replace(regionRe(), function (_, name, body) { return body; });
+  }
+  // 与 13-theme.js 的 sanitizeCustomHtml 同一套规则：骨架里只留静态标记。
+  function sanitize(html) {
+    var tpl = document.createElement('template');
+    tpl.innerHTML = String(html || '');
+    [].slice.call(tpl.content.querySelectorAll('script,iframe,object,embed,link,meta,base,form')).forEach(function (node) {
+      if (node.parentNode) node.parentNode.removeChild(node);
+    });
+    [tpl.content].concat([].slice.call(tpl.content.querySelectorAll('*'))).forEach(function (node) {
+      if (!node.attributes) return;
+      [].slice.call(node.attributes).forEach(function (attr) {
+        var name = attr.name.toLowerCase();
+        if (name.indexOf('on') === 0 || ((name === 'href' || name === 'src') && /^\s*javascript:/i.test(attr.value))) {
+          node.removeAttribute(attr.name);
+        }
+      });
+    });
+    return tpl.innerHTML;
+  }
+  function merge(marked, overrides) {
+    if (!overrides) return marked;
+    return String(marked).replace(regionRe(), function (all, name) {
+      if (!Object.prototype.hasOwnProperty.call(overrides, name)) return all;
+      var html = String(overrides[name] == null ? '' : overrides[name]).trim();
+      // 空串 = 这一块不动，别把区域清成空白
+      if (!html) return all;
+      return '<!--@region:' + name + '-->' + sanitize(html) + '<!--@end:' + name + '-->';
+    });
+  }
+  function themeCard() {
+    try {
+      var cfg = JSON.parse(localStorage.getItem('myt-theme-custom') || 'null') || {};
+      var id = String(localStorage.getItem('myt-theme') || '');
+      var list = Array.isArray(cfg.presets) ? cfg.presets : [];
+      for (var i = 0; i < list.length; i += 1) {
+        if (list[i] && String(list[i].id) === id) return list[i];
+      }
+    } catch (e) {}
+    return null;
+  }
+  // 必需锚点：先认 data-anchor，再认规范选择器（老骨架 a/b/c 没有锚点，也能过）。
+  function anchorsOk(scope) {
+    var ok = true;
+    REGIONS.forEach(function (region) {
+      (REQUIRED[region] || []).forEach(function (pair) {
+        var anchor = pair && pair[0];
+        var selector = pair && pair[1];
+        if (!anchor || !scope) return;
+        var hit = scope.querySelector('[data-anchor="' + anchor + '"]');
+        if (!hit && selector) { try { hit = scope.querySelector(selector); } catch (e) { hit = null; } }
+        if (!hit) ok = false;
+      });
+    });
+    return ok;
+  }
+
+  var preview = '';
+  var skelId = 'base';
+  var overrides = null;
   try {
     var want = new URLSearchParams(location.search).get('skeleton') || '';
-    if (SKELETONS[want]) id = want;
+    if (want && typeof SK[want] === 'string') { preview = want; skelId = want; }
   } catch (e) {}
-  var mount = document.getElementById('shellMount');
-  if (mount) mount.innerHTML = SKELETONS[id] || SKELETONS.base || '';
-  document.documentElement.dataset.skeleton = id;
-  // 变体阶段关掉自定义主题（液态玻璃这类整包重排会盖住变体自己的版面），
-  // 让变体按自己的配色被评判；base 不受影响，用户的自定义主题照旧生效。
-  window.__MYT_SKIP_CUSTOM_THEME = id !== 'base';
-  if (window.__MYT_SKIP_CUSTOM_THEME) {
+  if (!preview) {
+    var card = themeCard();
+    var spec = card && card.skeleton;
+    if (spec) {
+      if (typeof spec === 'string') skelId = spec;
+      else {
+        skelId = String(spec.id || 'base');
+        overrides = spec.regions && typeof spec.regions === 'object' ? spec.regions : null;
+      }
+      if (typeof SK[skelId] !== 'string' && !overrides) skelId = 'base';
+    }
+  }
+
+  var html;
+  if (preview) html = SK[preview];
+  else if (overrides && BASE_MARKED) html = strip(merge(BASE_MARKED, overrides));
+  else if (skelId !== 'base' && typeof SK[skelId] === 'string') html = SK[skelId];
+  else html = SK.base || (BASE_MARKED ? strip(BASE_MARKED) : '');
+
+  if (mount) mount.innerHTML = html || '';
+  if (!mount || !anchorsOk(mount)) {
+    if (mount && SK.base && mount.innerHTML !== SK.base) {
+      console.warn('[skeleton] 覆盖后缺必需锚点，已回落 base');
+      try { root.dataset.skeletonFallback = JSON.stringify({ from: skelId, regions: overrides ? Object.keys(overrides) : [] }); } catch (e) {}
+      mount.innerHTML = SK.base;
+    }
+    skelId = 'base';
+    overrides = null;
+  }
+  root.dataset.skeleton = preview || skelId;
+  root.dataset.skeletonSource = preview ? 'preview' : (overrides ? 'card' : (skelId === 'base' ? 'default' : 'card'));
+  if (overrides) root.dataset.skeletonRegions = Object.keys(overrides).sort().join(',');
+
+  // 变体预览阶段关掉自定义主题（液态玻璃这类整包重排会盖住变体版面）；
+  // 主题自带的骨架不关——它和主题出自同一个作者。
+  window.__MYT_SKIP_CUSTOM_THEME = !!preview;
+  if (preview) {
     var ct = document.getElementById('ctStyle');
     if (ct) ct.remove();
-  }
-  if (id !== 'base') {
     var link = document.createElement('link');
     link.rel = 'stylesheet';
-    link.href = 'variants/' + id + '.css';
+    link.href = 'variants/' + preview + '.css';
     document.head.appendChild(link);
   }
 })();

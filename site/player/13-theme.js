@@ -64,6 +64,8 @@ function normalizeCustomTheme(raw) {
         rev: String(item.rev || ''),
         // 只给手机形态用的主题：桌面端连卡片都不出现，避免误选后桌面没样式
         mobileOnly: !!item.mobileOnly,
+        // 结构（骨架）：{ id, regions } 或预置变体 id；null 表示跟着 base
+        skeleton: normalizePresetSkeleton(item.skeleton),
       };
     }) : [];
   const activeId = presets.some(item => item.id === base.activeId) ? String(base.activeId) : '';
@@ -110,6 +112,43 @@ const SKELETON_OF = {
   console: 'strip', news: 'print', plate: 'grid',
   rail: 'rail', strip: 'strip', print: 'print', grid: 'grid',
 };
+// 主题可以整块换骨架（docs/adr/0011-theme-owns-skeleton.md）。结构只认这五段，
+// 和 src/skeletons/base.html 的 <!--@region:--> 一一对应，别的地方换不了。
+const SKELETON_REGIONS = ['shell', 'topbar', 'home', 'reader-top', 'dock'];
+const SKELETON_IDS = ['base', 'a', 'b', 'c'];
+
+// 卡上的 skeleton 允许两种写法：'a'（直接用预置变体）或 { id, regions }（区域覆盖）。
+function normalizePresetSkeleton(value) {
+  if (!value) return null;
+  if (typeof value === 'string') {
+    const id = String(value).replace(/[^\w-]/g, '').slice(0, 16) || 'base';
+    return id === 'base' ? null : { id, regions: {} };
+  }
+  if (typeof value !== 'object') return null;
+  const id = String(value.id || 'base').replace(/[^\w-]/g, '').slice(0, 16) || 'base';
+  const regions = {};
+  if (value.regions && typeof value.regions === 'object') {
+    SKELETON_REGIONS.forEach(name => {
+      const html = value.regions[name];
+      if (typeof html === 'string' && html.trim()) regions[name] = html.slice(0, 40000);
+    });
+  }
+  if (id === 'base' && !Object.keys(regions).length) return null;
+  return { id, regions };
+}
+
+function presetSkeletonSignature(value) {
+  const spec = normalizePresetSkeleton(value);
+  if (!spec) return 'base';
+  const keys = Object.keys(spec.regions || {}).sort();
+  return String(spec.id) + (keys.length ? '+' + keys.join(',') : '');
+}
+
+// 开屏时由 site/player.html 的引导脚本写下的结构标记，用来判断「这次换皮肤要不要重载」。
+function currentSkeletonSignature() {
+  const ds = document.documentElement.dataset;
+  return String(ds.skeleton || 'base') + (ds.skeletonRegions ? '+' + ds.skeletonRegions : '');
+}
 function themeStyle(cfg, theme) {
   
   const pack = activePackForTheme(cfg, theme);
@@ -119,6 +158,7 @@ function themeStyle(cfg, theme) {
       css: pack.css || '', html: pack.html || '', name: pack.name, from: pack.id,
       cssMobile: pack.cssMobile || builtinCssMobile(pack),
       mode: 'pack', skeleton: SKELETON_OF[skeleton] || 'rail',
+      skeletonSpec: normalizePresetSkeleton(pack.skeleton),
       // 内置主题包（ct-pack-* / builtin:true）与用户自建卡存在同一张表里，
       // 但只有后者才应该受 cfg.enabled 开关控制。
       builtin: !!pack.builtin,
@@ -237,6 +277,7 @@ function rawPackById(id) {
       css: typeof item.css === 'string' ? item.css : '',
       html: typeof item.html === 'string' ? item.html : '',
       scope: String(item.scope || 'rail'),
+      skeleton: normalizePresetSkeleton(item.skeleton),
     };
   } catch (e) { return null; }
 }
@@ -332,6 +373,12 @@ function setTheme(id, persist = true) {
     
     // 只有选到「用户自建卡」时才需要顺带打开注入开关；内置包的样式恒注入（见 applyCustomTheme）。
     if (pack && !cfg.enabled && !pack.builtin) writeCustomTheme({ ...cfg, enabled: true });
+    // 结构变了就只能重载：骨架必须在 module 之前落地（ADR-0006）。先把开关和 id 写稳再 reload。
+    if (presetSkeletonSignature(pack && pack.skeleton) !== currentSkeletonSignature()) {
+      showToast('这套主题换了骨架，正在重载…');
+      setTimeout(() => { try { location.reload(); } catch (e) {} }, 260);
+      return;
+    }
     applyCustomTheme();
     renderCustomThemeGrid();
     renderThemePopPacks();
@@ -492,8 +539,10 @@ function saveCustomThemePreset(name) {
   const css = $('ctCss')?.value || '';
   const html = $('ctHtml')?.value || '';
   const cssMobile = $('ctCssMobile')?.value || '';
-  if (!css.trim() && !html.trim() && !cssMobile.trim()) {
-    showToast('先写一点 CSS 或 HTML，再存成主题卡。', 'warn');
+  const skel = readSkeletonFields();
+  if (skel === undefined) return null;
+  if (!css.trim() && !html.trim() && !cssMobile.trim() && !skel) {
+    showToast('先写一点 CSS / HTML，或者选一个结构，再存成主题卡。', 'warn');
     return null;
   }
   
@@ -507,6 +556,7 @@ function saveCustomThemePreset(name) {
     cssMobile,
     createdAt: Date.now(),
     scope,
+    skeleton: skel,
   };
   writeCustomTheme({ ...cfg, enabled: true, updatedAt: Date.now(), presets: [...cfg.presets, preset] });
   const nameInput = $('ctName');
@@ -525,6 +575,7 @@ function applyCustomThemePreset(id) {
   if ($('ctCss')) $('ctCss').value = preset.css;
   if ($('ctHtml')) $('ctHtml').value = preset.html;
   if ($('ctCssMobile')) $('ctCssMobile').value = String(preset.cssMobile || '');
+  writeSkeletonFields(preset.skeleton);
   showToast('已切换到「' + preset.name + '」。');
   return true;
 }
@@ -673,6 +724,7 @@ function syncCustomThemeEditor() {
   // 手机那格只放这张卡自己存的，不回填「从来源包继承」的那份，
   // 否则一保存就把继承层固化进卡片。
   if (mob) mob.value = own ? String(own.cssMobile || '') : '';
+  writeSkeletonFields(own ? own.skeleton : null);
   applyCustomTheme(cfg);
   renderCustomThemeGrid();
 }
@@ -686,15 +738,17 @@ function importCustomTheme(text, filename) {
   let html = '';
   let cssMobile = '';
   let name = '';
+  let skeleton = null;
   if (data && typeof data === 'object' && !Array.isArray(data)) {
     if (typeof data.css === 'string') css = data.css;
     if (typeof data.html === 'string') html = data.html;
     if (typeof data.cssMobile === 'string') cssMobile = data.cssMobile;
     if (typeof data.name === 'string') name = data.name;
+    skeleton = normalizePresetSkeleton(data.skeleton);
   } else {
     css = raw;
   }
-  if (!css.trim() && !html.trim() && !cssMobile.trim()) {
+  if (!css.trim() && !html.trim() && !cssMobile.trim() && !skeleton) {
     showToast('这个文件里没有 CSS 或 HTML。', 'warn');
     return null;
   }
@@ -710,8 +764,10 @@ function importCustomTheme(text, filename) {
     cssMobile,
     createdAt: Date.now(),
     scope: pack ? String(pack.scope || 'rail') : (SKELETON_OF[current] || 'rail'),
+    skeleton,
   };
   writeCustomTheme({ ...cfg, enabled: true, updatedAt: Date.now(), presets: [...cfg.presets, preset] });
+  writeSkeletonFields(skeleton);
   if ($('ctCss')) $('ctCss').value = css;
   if ($('ctHtml')) $('ctHtml').value = html;
   if ($('ctCssMobile')) $('ctCssMobile').value = cssMobile;
@@ -746,6 +802,7 @@ function seedDefaultThemePacks() {
       scope: String(pack.scope || 'rail'),
       rev: String(pack.rev || ''),
       mobileOnly: !!pack.mobileOnly,
+      skeleton: normalizePresetSkeleton(pack.skeleton),
     });
   });
   
@@ -806,6 +863,35 @@ function seedDefaultThemePacks() {
   renderCustomThemeGrid();
   return added.length + refreshed;
 }
+// 「结构」区：一个骨架 id + 一段区域覆盖 JSON。返回 null 表示不改结构，
+// 返回 undefined 表示输入坏了（已经弹过提示，调用方直接放弃保存）。
+function readSkeletonFields() {
+  const id = String(($('ctSkel') && $('ctSkel').value) || 'base');
+  const raw = String(($('ctRegions') && $('ctRegions').value) || '').trim();
+  const regions = {};
+  if (raw) {
+    try {
+      const obj = JSON.parse(raw);
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('应该是 {\"区域\": \"HTML\"} 这样的对象');
+      const unknown = Object.keys(obj).filter(key => SKELETON_REGIONS.indexOf(key) < 0);
+      if (unknown.length) throw new Error('没有这个区域：' + unknown.join('、'));
+      SKELETON_REGIONS.forEach(name => {
+        if (typeof obj[name] === 'string' && obj[name].trim()) regions[name] = obj[name];
+      });
+    } catch (e) {
+      showToast('结构覆盖写错了：' + (e && e.message ? e.message : e), 'warn');
+      return undefined;
+    }
+  }
+  return normalizePresetSkeleton({ id, regions }) || null;
+}
+function writeSkeletonFields(spec) {
+  const norm = normalizePresetSkeleton(spec);
+  if ($('ctSkel')) $('ctSkel').value = norm ? norm.id : 'base';
+  if ($('ctRegions')) {
+    $('ctRegions').value = norm && Object.keys(norm.regions).length ? JSON.stringify(norm.regions, null, 2) : '';
+  }
+}
 function bindCustomThemeEditor() {
   const apply = enable => {
     const cfg = readCustomTheme();
@@ -813,11 +899,14 @@ function bindCustomThemeEditor() {
     const css = $('ctCss')?.value || '';
     const html = $('ctHtml')?.value || '';
     const cssMobile = $('ctCssMobile')?.value || '';
+    const skel = readSkeletonFields();
+    if (skel === undefined) return;
     const preset = activePackForTheme(cfg, current);
     
     if (preset) {
       if (enable) {
-        const presets = cfg.presets.map(item => item.id === preset.id ? { ...item, css, html, cssMobile } : item);
+        const presets = cfg.presets.map(item => item.id === preset.id
+          ? { ...item, css, html, cssMobile, skeleton: skel } : item);
         writeCustomTheme({ ...cfg, enabled: true, presets, updatedAt: Date.now() });
         setTheme(preset.id);
         showToast('已更新「' + preset.name + '」。');
@@ -837,14 +926,14 @@ function bindCustomThemeEditor() {
       showToast('当前是' + packScopeLabel(current) + '，没有自定义样式。');
       return;
     }
-    if (!css.trim() && !html.trim() && !cssMobile.trim()) {
-      showToast('先写点 CSS 或 HTML 再保存。', 'warn');
+    if (!css.trim() && !html.trim() && !cssMobile.trim() && !skel) {
+      showToast('先写点 CSS / HTML，或者选一个结构，再保存。', 'warn');
       return;
     }
     const name = (($('ctName')?.value || '').trim() || (packScopeLabel(current) + '自写稿')).slice(0, 24);
     const card = {
       id: newCustomPresetId(), name, css, html, cssMobile,
-      createdAt: Date.now(), builtin: false, scope: String(current),
+      createdAt: Date.now(), builtin: false, scope: String(current), skeleton: skel,
     };
     writeCustomTheme({ ...cfg, enabled: true, presets: [...cfg.presets, card], updatedAt: Date.now() });
     if ($('ctName')) $('ctName').value = '';
@@ -885,7 +974,7 @@ function bindCustomThemeEditor() {
   if ($('ctCopy')) $('ctCopy').onclick = () => {
     const cfg = readCustomTheme();
     const picked = themeStyle(cfg, themeId());
-    navigator.clipboard.writeText(JSON.stringify({ css: picked.css, html: picked.html }, null, 2))
+    navigator.clipboard.writeText(JSON.stringify({ css: picked.css, html: picked.html, skeleton: picked.skeletonSpec || null }, null, 2))
       .then(() => showToast('本档配置已复制，可存成 .json 或发给别人。'))
       .catch(() => showToast('复制失败。', 'warn'));
   };
@@ -911,6 +1000,7 @@ function bindCustomThemeEditor() {
     if ($('ctCss')) $('ctCss').value = '';
     if ($('ctHtml')) $('ctHtml').value = '';
     if ($('ctName')) $('ctName').value = '';
+    writeSkeletonFields(null);
     applyCustomTheme(next);
     renderCustomThemeGrid();
     showToast('已恢复默认主题（七套随包主题保留）。');
@@ -1114,6 +1204,7 @@ export {
   renderCustomThemeGrid, sanitizeCustomHtml, saveCustomThemePreset, seedDefaultThemePacks,
   setTheme, sync, syncCustomThemeEditor, themeBase, themeBtns, themeId, themeIsLight, themePacks,
   themeSkeleton, writeCustomTheme,
+  SKELETON_REGIONS, SKELETON_IDS, normalizePresetSkeleton, presetSkeletonSignature, currentSkeletonSignature,
 };
 registerLayer('13-theme', {
   sync, isDegraded, CUSTOM_THEME_KEY, LIGHT_THEMES, REMOVED_THEME_FALLBACK,
@@ -1123,6 +1214,7 @@ registerLayer('13-theme', {
   syncCustomThemeEditor, bindCustomThemeEditor, seedDefaultThemePacks,
   importCustomTheme, saveCustomThemePreset, themeBtns,
   themeId, themeBase, themeIsLight, themeSkeleton, themePacks,
+  SKELETON_REGIONS, SKELETON_IDS, normalizePresetSkeleton, presetSkeletonSignature, currentSkeletonSignature,
 });
 
 

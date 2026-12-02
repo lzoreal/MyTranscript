@@ -3764,3 +3764,45 @@ localasr.rs → offline_asr.rs → libsherpa-onnx-c-api.so (JNI) → libonnxrunt
 longtask API 只报 >50ms 的任务，底栏换形态必然重建一次合成层（32ms 样式 + 44ms 合成），
 50ms 在这台机器上没有可达性；120ms 只用来兜住「又出现整树重算」这类新回退。
 改完 `check_ui.mjs --launch --diff` 变成 **18 通过 / 0 失败**（布局指纹与基线一致）。
+
+## 2026-12-03 · 主题自带骨架（结构不再由代码锁死）
+
+**问题**：`?skeleton=a|b|c` 在桌面壳里活不到引导脚本（实测 `location.search` 为空、`data-skeleton`
+恒为 `base`），主题卡又只有 `scope` 这个分类词；`[data-skel]` 全仓库没有 CSS 选择器，唯一的消费者
+是插件桥 `themeSkeleton()`。ADR-0006 的「骨架归主题」一直停在纸面。
+
+**改动**（对应 ADR `docs/adr/0011-theme-owns-skeleton.md`）：
+
+1. `scripts/build_skeletons.py` 除四份整骨架外多出一份 `meta`：`baseMarked`（带
+   `<!--@region:…-->` 的 base，72669 字节）、`regionsOf`、`requiredAnchors`；`REQUIRED_ANCHORS`
+   给五个区域各列锚点 + 规范选择器兜底（老变体没有 `data-anchor` 也能过），base 里缺锚点直接在
+   构建期 `SystemExit`。产物 `site/skeletons-defaults.js`：base 72476 / a 72675 / b 71918 /
+   c 73538 / meta 100526 字节。
+2. `src/skeletons/base.html` 补 14 处 `data-anchor`（sidebar / side-nav / topbar / drag-top /
+   global-search / theme-btn / settings-btn / rail-toggle / page-home / hero-search /
+   home-recommended / reader-controls / dock / seek / play-btn 落在 14 条上）；设置面板在
+   `#ctHtml` 之后新增「结构（骨架）」区：`#ctSkel`（base/a/b/c）+ `#ctRegions`（区域覆盖 JSON）。
+3. `site/player.html` 引导脚本换成「按卡取结构」：`?skeleton=` 预览 → 卡 `skeleton`（字符串或
+   `{id,regions}`）→ base；区域体先 sanitize（与 `sanitizeCustomHtml` 同规则：删
+   `script,iframe,object,embed,link,meta,base,form`、剥 `on*` 与 `javascript:`），再按标记替换、
+   剥标记；注入后自检必需锚点，缺一个就整份回落 `SK.base` 并写 `data-skeleton-fallback`。
+   写 `data-skeleton` / `data-skeleton-source` / `data-skeleton-regions`。
+4. `src/player-js/13-theme.js`：卡 schema 加 `skeleton`（`normalizePresetSkeleton` 只认五区域、
+   单块截 40000 字、`base` 且无覆盖归一为 `null`）；`themeStyle` 多返回 `skeletonSpec`；
+   `setTheme` 在落盘后比签名（`id + 排序后的区域名` vs 引导脚本写的 dataset），不同就
+   `showToast('这套主题换了骨架，正在重载…')` + 260ms `location.reload()` 并 return；
+   编辑器读写（`readSkeletonFields`/`writeSkeletonFields`，JSON 解不开直接 toast 并放弃保存）、
+   存卡/切卡/同步/导入/复制/恢复默认全部带上。
+5. `site/player.css` 补 `.ct-code.skel` / `.ct-skelrow` / `.ct-skel` / `:focus` / `.smalltext`。
+
+**验证**：`tests/test_skeletons.py` 14 项（构建可复现、meta 完整、运行时拼装 == 构建期变体、
+锚点落位、未知区域拒绝、引导脚本读卡/自检/回落/sanitize、多行区域正则、编辑器字段与导出）。
+连同 `test_player.py` 109、`test_custom_themes.py` 10、`test_arch.py`、`check_layers.py`、
+`build_player_js.py --check`、`build_skeletons.py --check` 全绿。
+
+**坑（真机踩出来的）**：`regionRe()` 一开始只写了 `/g`，区域体是多行 markup，`.` 不跨行 →
+**一块都匹配不到**，于是 `merge` 原样返回、`strip` 也没剥标记，注入的还是整份 base，只有
+`data-skeleton-regions` 写着 `home`——看起来「生效了」，其实什么都没换。加 `s` 标志后真机
+`data-skeleton-source=card`、`regions=home`、覆盖横幅出现在首页且锚点齐全；把 home 换成缺
+`#heroSearch`/`#homeRecommended` 的版本后，`data-skeleton-fallback` 落位、DOM 回到 base。
+`tests/test_skeletons.py` 的 `test_region_regex_spans_multiline` 专门钉这一条。
