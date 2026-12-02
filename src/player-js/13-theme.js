@@ -52,6 +52,9 @@ function normalizeCustomTheme(raw) {
         name: String(item.name || '自定义主题'),
         css: typeof item.css === 'string' ? item.css : '',
         html: typeof item.html === 'string' ? item.html : '',
+        // 手机端专用的一层：留空就沿用主 CSS。手机版式是独立骨架，
+        // 同一张卡在两边需要的规则往往不同，所以卡片自带第三格。
+        cssMobile: typeof item.cssMobile === 'string' ? item.cssMobile : '',
         createdAt: Number(item.createdAt) || 0,
         
         builtin: !!item.builtin || id.startsWith('ct-pack-'),
@@ -488,7 +491,8 @@ function saveCustomThemePreset(name) {
   const current = themeId();
   const css = $('ctCss')?.value || '';
   const html = $('ctHtml')?.value || '';
-  if (!css.trim() && !html.trim()) {
+  const cssMobile = $('ctCssMobile')?.value || '';
+  if (!css.trim() && !html.trim() && !cssMobile.trim()) {
     showToast('先写一点 CSS 或 HTML，再存成主题卡。', 'warn');
     return null;
   }
@@ -500,6 +504,7 @@ function saveCustomThemePreset(name) {
     name: String(name || '').trim().slice(0, 24) || '自定义 ' + (cfg.presets.length + 1),
     css,
     html,
+    cssMobile,
     createdAt: Date.now(),
     scope,
   };
@@ -519,6 +524,7 @@ function applyCustomThemePreset(id) {
   setTheme(preset.id);
   if ($('ctCss')) $('ctCss').value = preset.css;
   if ($('ctHtml')) $('ctHtml').value = preset.html;
+  if ($('ctCssMobile')) $('ctCssMobile').value = String(preset.cssMobile || '');
   showToast('已切换到「' + preset.name + '」。');
   return true;
 }
@@ -540,19 +546,73 @@ function removeCustomThemePreset(id) {
   showToast('已删除「' + preset.name + '」。');
   return true;
 }
+// 手机令牌桥：桌面包/用户 CSS 里的 --bg/--ink/--accent 是桌面词汇，
+// M-01 用的是 --surface-*/--on-surface/--primary。这里只做令牌对位（不搬选择器），
+// 让一套主题在手机上至少有正确的底色、文字色与强调色；版式永远归 M-01。
+function packVar(css, name) {
+  const hit = new RegExp('--' + name + ':\\s*([^;{}]+)').exec(String(css || ''));
+  // 包里常写 !important，搬进令牌会被当成值的一部分，这里剥掉。
+  return hit ? hit[1].replace(/!important/gi, '').trim() : '';
+}
+function mobileTokenBridge(css) {
+  const source = String(css || '');
+  const bg = packVar(source, 'bg');
+  const ink = packVar(source, 'ink');
+  const muted = packVar(source, 'muted') || packVar(source, 'meta');
+  const accent = packVar(source, 'accent');
+  const line = packVar(source, 'line');
+  if (!bg && !ink && !accent) return '';
+  const base = bg || '#101014';
+  const mix = (color, pct) => 'color-mix(in srgb, ' + color + ' ' + pct + '%, ' + base + ')';
+  const rows = [];
+  if (bg) rows.push('--bg:' + bg);
+  if (ink) {
+    rows.push('--on-surface:' + ink);
+    rows.push('--primary:' + ink);
+    rows.push('--surface-1:' + mix(ink, 4));
+    rows.push('--surface-2:' + mix(ink, 8));
+    rows.push('--surface-3:' + mix(ink, 12));
+    rows.push('--line-strong:' + mix(ink, 22));
+  }
+  if (bg) rows.push('--on-primary:' + bg);
+  if (muted) rows.push('--on-surface-variant:' + muted);
+  if (line) rows.push('--line:' + line);
+  if (accent) {
+    rows.push('--accent:' + accent);
+    rows.push('--accent-ink:' + accent);
+    rows.push('--accent-container:' + mix(accent, 16));
+  }
+  // :where() 把属性选择器的权重清零，桥只和 :root 打平（同为 0 权重），
+  // 于是同一份注入里排在后面的用户 CSS 能压过去。
+  return rows.length ? ':root:where([data-ui="mobile"]){' + rows.join(';') + '}' : '';
+}
+// 手机端的注入源。桌面包的整包 CSS 是按桌面骨架写的（侧栏、悬浮舱、六行栅格），
+// 原样搬到手机上会把 M-01 打散，所以内置包只吃它自己的手机层：
+// - mobileOnly 包（celadon）本来就是为手机写的，吃它的 css；
+// - 其余内置包吃 cssMobile（包作者手写的手机覆写）；
+// - 用户自建卡吃自己的手机 CSS（留空则沿用来源包的手机层），不拿桌面 CSS 顶。
+// 三层顺序：令牌桥 → 包/卡的手机层 →（用户卡）自写手机 CSS，后者覆盖前者。
+function mobileThemeCss(picked, mobileOnly) {
+  if (!picked || picked.mode !== 'pack') return '';
+  const parts = [mobileTokenBridge(picked.css)];
+  if (picked.builtin) parts.push(String((mobileOnly ? picked.css : picked.cssMobile) || ''));
+  else parts.push(String(picked.cssMobile || ''));
+  return parts.filter(part => String(part || '').trim()).join('\n');
+}
 function applyCustomTheme(cfg = readCustomTheme()) {
   cfg = normalizeCustomTheme(cfg);
   const current = themeId();
   
   const skipped = !!window.__MYT_SKIP_CUSTOM_THEME;
-  // 手机端不再吃任何主题卡样式：手机 UI 是一套独立设计（player-mobile.css 独占），
-  // 主题包的 [data-ui=mobile] 规则会把手机配色/版式改回去，所以这里直接判定为「未启用」。
   const mobileUI = document.documentElement.dataset.ui === 'mobile';
   const picked = themeStyle(cfg, current);
   // enabled 只管「用户自建的主题卡」；内置主题包的 CSS 必须始终注入，
   // 否则选中内置包时整页样式会落空（此前用「选包就强制 enabled=true」绕过，反而把自定义层带了进来）。
   const builtinCard = !!(picked.mode === 'pack' && picked.builtin);
-  const live = !skipped && !mobileUI && (builtinCard || !!cfg.enabled) && !!(picked.css || picked.html);
+  const enabled = builtinCard || !!cfg.enabled;
+  const mobileCss = mobileUI ? mobileThemeCss(picked, isMobileOnlyPack(picked.from || picked.id)) : '';
+  const mobileHtml = mobileUI && !builtinCard ? String(picked.html || '').trim() : '';
+  const live = !skipped && enabled && (mobileUI ? !!(mobileCss || mobileHtml) : !!(picked.css || picked.html));
   const style = (() => {
     let node = $('ctStyle');
     if (!node) {
@@ -562,8 +622,9 @@ function applyCustomTheme(cfg = readCustomTheme()) {
     }
     return node;
   })();
-  style.textContent = live ? picked.css : '';
-  // 手机形态不再注入主题卡的第二份样式（手机设计自带配色，见 player-mobile.css）。
+  // 手机端桌面样式表本来就被禁用，这里也不许留一份桌面 CSS —— 注入的样式不受 <link> 开关约束，
+  // 留着它就会和 M-01 抢同一个页面。
+  style.textContent = !mobileUI && live ? picked.css : '';
   const mobStyle = (() => {
     let node = $('ctMobileStyle');
     if (!node) {
@@ -573,13 +634,13 @@ function applyCustomTheme(cfg = readCustomTheme()) {
     }
     return node;
   })();
-  mobStyle.textContent = '';
+  mobStyle.textContent = mobileUI && live ? mobileCss : '';
   if (live && typeof CustomEvent === 'function') {
     document.dispatchEvent(new CustomEvent('myt:theme-change', { detail: { kind: 'custom', id: picked.from || '' } }));
   }
   const mount = $('customHomeMount');
   if (mount) {
-    const html = live ? String(picked.html || '').trim() : '';
+    const html = live ? (mobileUI ? mobileHtml : String(picked.html || '').trim()) : '';
     mount.innerHTML = html ? sanitizeCustomHtml(html) : '';
     mount.hidden = !html;
   }
@@ -594,20 +655,24 @@ function applyCustomTheme(cfg = readCustomTheme()) {
   }
   const ctState = $('ctState');
   if (ctState) {
-    ctState.textContent = !cfg.enabled && !builtinCard
+    ctState.textContent = !enabled
       ? '未启用'
       : live
-        ? '已切换到「' + (picked.name || '未命名主题') + '」' + (cfg.updatedAt ? ' · ' + new Date(cfg.updatedAt).toLocaleString('zh-CN', { hour12: false }) : '')
-        : '当前是内置主题';
+        ? '已切换到「' + (picked.name || '未命名主题') + '」' + (mobileUI ? ' · 手机端' : '') + (cfg.updatedAt ? ' · ' + new Date(cfg.updatedAt).toLocaleString('zh-CN', { hour12: false }) : '')
+        : mobileUI ? '这套主题没有手机样式' : '当前是内置主题';
   }
 }
 function syncCustomThemeEditor() {
   const cfg = readCustomTheme();
   const theme = themeId();
   const picked = themeStyle(cfg, theme);
-  const css = $('ctCss'), html = $('ctHtml');
+  const own = cfg.presets.find(item => item.id === theme) || null;
+  const css = $('ctCss'), html = $('ctHtml'), mob = $('ctCssMobile');
   if (css) css.value = picked.css || (css.value || '');
   if (html) html.value = picked.html || '';
+  // 手机那格只放这张卡自己存的，不回填「从来源包继承」的那份，
+  // 否则一保存就把继承层固化进卡片。
+  if (mob) mob.value = own ? String(own.cssMobile || '') : '';
   applyCustomTheme(cfg);
   renderCustomThemeGrid();
 }
@@ -619,15 +684,17 @@ function importCustomTheme(text, filename) {
   try { data = JSON.parse(raw); } catch (e) { data = null; }
   let css = '';
   let html = '';
+  let cssMobile = '';
   let name = '';
   if (data && typeof data === 'object' && !Array.isArray(data)) {
     if (typeof data.css === 'string') css = data.css;
     if (typeof data.html === 'string') html = data.html;
+    if (typeof data.cssMobile === 'string') cssMobile = data.cssMobile;
     if (typeof data.name === 'string') name = data.name;
   } else {
     css = raw;
   }
-  if (!css.trim() && !html.trim()) {
+  if (!css.trim() && !html.trim() && !cssMobile.trim()) {
     showToast('这个文件里没有 CSS 或 HTML。', 'warn');
     return null;
   }
@@ -640,12 +707,14 @@ function importCustomTheme(text, filename) {
     name: (name || fallback).trim().slice(0, 24) || '导入 ' + (cfg.presets.length + 1),
     css,
     html,
+    cssMobile,
     createdAt: Date.now(),
     scope: pack ? String(pack.scope || 'rail') : (SKELETON_OF[current] || 'rail'),
   };
   writeCustomTheme({ ...cfg, enabled: true, updatedAt: Date.now(), presets: [...cfg.presets, preset] });
   if ($('ctCss')) $('ctCss').value = css;
   if ($('ctHtml')) $('ctHtml').value = html;
+  if ($('ctCssMobile')) $('ctCssMobile').value = cssMobile;
   if ($('ctName')) $('ctName').value = '';
   setTheme(preset.id);
   showToast('已导入「' + preset.name + '」并切了过去。');
@@ -670,6 +739,7 @@ function seedDefaultThemePacks() {
       name: String(pack.name || slug).trim().slice(0, 24),
       css,
       html: String(pack.html || ''),
+      cssMobile: String(pack.cssMobile || ''),
       createdAt: Date.now(),
       builtin: true,
       
@@ -697,6 +767,13 @@ function seedDefaultThemePacks() {
       preset.html = String(pack.html || '');
       preset.name = String(pack.name || preset.name).trim().slice(0, 24) || preset.name;
       preset.rev = rev;
+      changed = true;
+    }
+    // 手机层也随包存在本地：预热脚本在 themes-defaults.js 之前跑，
+    // 拿不到包里那份 cssMobile，只能读卡片上存好的副本。
+    const packMobile = String(pack.cssMobile || '');
+    if (packMobile !== String(preset.cssMobile || '')) {
+      preset.cssMobile = packMobile;
       changed = true;
     }
     if (changed) refreshed += 1;
@@ -735,11 +812,12 @@ function bindCustomThemeEditor() {
     const current = themeId();
     const css = $('ctCss')?.value || '';
     const html = $('ctHtml')?.value || '';
+    const cssMobile = $('ctCssMobile')?.value || '';
     const preset = activePackForTheme(cfg, current);
     
     if (preset) {
       if (enable) {
-        const presets = cfg.presets.map(item => item.id === preset.id ? { ...item, css, html } : item);
+        const presets = cfg.presets.map(item => item.id === preset.id ? { ...item, css, html, cssMobile } : item);
         writeCustomTheme({ ...cfg, enabled: true, presets, updatedAt: Date.now() });
         setTheme(preset.id);
         showToast('已更新「' + preset.name + '」。');
@@ -754,17 +832,18 @@ function bindCustomThemeEditor() {
       
       if ($('ctCss')) $('ctCss').value = '';
       if ($('ctHtml')) $('ctHtml').value = '';
+      if ($('ctCssMobile')) $('ctCssMobile').value = '';
       applyCustomTheme();
       showToast('当前是' + packScopeLabel(current) + '，没有自定义样式。');
       return;
     }
-    if (!css.trim() && !html.trim()) {
+    if (!css.trim() && !html.trim() && !cssMobile.trim()) {
       showToast('先写点 CSS 或 HTML 再保存。', 'warn');
       return;
     }
     const name = (($('ctName')?.value || '').trim() || (packScopeLabel(current) + '自写稿')).slice(0, 24);
     const card = {
-      id: newCustomPresetId(), name, css, html,
+      id: newCustomPresetId(), name, css, html, cssMobile,
       createdAt: Date.now(), builtin: false, scope: String(current),
     };
     writeCustomTheme({ ...cfg, enabled: true, presets: [...cfg.presets, card], updatedAt: Date.now() });

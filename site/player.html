@@ -39,19 +39,28 @@
     if (saved && FALLBACK[saved]) saved = FALLBACK[saved];
     if (!localStorage.getItem('myt-ui-news') && (!saved || saved === 'prototype')) saved = 'news';
     document.documentElement.dataset.theme = saved || 'news';
-    /* 手机端是独立设计（player-mobile.css 独占版式与配色），不吃主题卡 CSS 的首帧注入。 */
-    if (document.documentElement.dataset.ui === 'mobile') return;
+    var mobile = document.documentElement.dataset.ui === 'mobile';
     var raw = localStorage.getItem('myt-theme-custom');
     if (!raw) return;
     var cfg = JSON.parse(raw);
-    if (!cfg || !cfg.enabled || !Array.isArray(cfg.presets)) return;
+    if (!cfg || !Array.isArray(cfg.presets)) return;
     /* 首帧注入的必须是「当前这张主题卡」的 CSS。旧逻辑注入编辑器里上一次的草稿，
        切到海报墙这类包卡时，第一帧会先把别的主题画出来，就是启动闪一下的来源。 */
     var preset = cfg.presets.find(function (item) { return item && item.id === saved; });
-    if (!preset || typeof preset.css !== 'string' || !preset.css.trim()) return;
+    if (!preset) return;
+    var css = '';
+    if (mobile) {
+      /* 手机只吃「手机层」：内置包用它自己的 cssMobile（mobileOnly 包用 css），
+         用户卡用卡上的 cssMobile；桌面 CSS 不进手机，否则会把 M-01 打散。 */
+      css = preset.builtin ? (preset.mobileOnly ? preset.css : preset.cssMobile) : preset.cssMobile;
+    } else {
+      if (!cfg.enabled && !preset.builtin) return;
+      css = preset.css;
+    }
+    if (typeof css !== 'string' || !css.trim()) return;
     var style = document.createElement('style');
-    style.id = 'ctStyle';
-    style.textContent = preset.css;
+    style.id = mobile ? 'ctMobileStyle' : 'ctStyle';
+    style.textContent = css;
     (document.head || document.documentElement).appendChild(style);
   } catch (e) {}
 })();

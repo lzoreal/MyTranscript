@@ -131,6 +131,29 @@ assert(evil[1] === '#222', '带引号的非法颜色要回退：' + evil[1]);
 assert(evil[2] === '#333', '空值要回退');
 assert(colors('').join('|') === '#111|#222|#333', '没有变量时全部回退');
 
+// 7. 手机层：内置包只吃自己的手机层，mobileOnly 包吃 css，用户卡只吃卡上的手机 CSS
+const asPack = over => Object.assign({ mode: 'pack', builtin: true, css: 'DESK', cssMobile: 'MOB', from: 'ct-pack-x', html: '' }, over || {});
+assert(mobileThemeCss(asPack(), false) === 'MOB', '普通内置包在手机上要吃 cssMobile');
+assert(mobileThemeCss(asPack(), true) === 'DESK', 'mobileOnly 包本身就是手机设计，吃 css');
+assert(mobileThemeCss({ mode: 'pack', builtin: false, css: 'DESK', cssMobile: 'MINE' }) === 'MINE', '用户卡有手机 CSS 就用它');
+assert(mobileThemeCss({ mode: 'pack', builtin: false, css: 'DESK', cssMobile: '' }) === '',
+  '用户卡没写手机 CSS 时不能拿桌面 CSS 顶上，否则整个 M-01 被打散');
+assert(mobileThemeCss({ mode: 'none' }) === '', '没选卡时手机层为空');
+assert(normalizeCustomTheme({ presets: [{ id: 'ct-1', css: 'A', cssMobile: 'M' }] }).presets[0].cssMobile === 'M',
+  '卡片的手机 CSS 要能存进配置');
+
+// 7.1 令牌桥：桌面词汇对位到 M-01 的令牌，只搬变量、不搬选择器
+const bridge = mobileTokenBridge('html[data-theme]{--bg:#0b0f1a;--ink:#eef2ff;--muted:#a9b4cc;--accent:#8fe3ff;--line:rgba(255,255,255,.13)}');
+assert(bridge.indexOf('--bg:#0b0f1a') >= 0, '底色要过桥');
+assert(bridge.indexOf('--on-surface:#eef2ff') >= 0, '文字色要对位到 on-surface');
+assert(bridge.indexOf('--accent:#8fe3ff') >= 0, '强调色要过桥');
+assert(bridge.indexOf('--surface-1:color-mix(in srgb, #eef2ff 4%, #0b0f1a)') >= 0, '面板色以底色+文字色推');
+assert(bridge.indexOf(':root:where([data-ui="mobile"])') === 0, '桥必须只作用于手机，不然桌面会被顶掉');
+assert(mobileTokenBridge('html[data-theme] .sidebar{width:20px}') === '', '没有令牌时不生成空壳');
+const packWithVars = asPack({ css: 'html[data-theme]{--bg:#05070c;--ink:#ffffff;--accent:#ff8800}' });
+assert(mobileThemeCss(packWithVars, false).indexOf('--bg:#05070c') >= 0, '包连令牌桥一起注入');
+assert(mobileThemeCss(packWithVars, false).indexOf('MOB') >= 0, '手机层仍要在桥之后');
+
 console.log('custom themes OK');
 """
 
@@ -186,7 +209,10 @@ class CustomThemeTests(unittest.TestCase):
             function_block(source, "packScopeLabel", "normalizeCustomTheme") + "\n" + \
             function_block(source, "normalizeCustomTheme", "activePackForTheme") + "\n" + \
             function_block(source, "activePackForTheme", "readCustomTheme") + "\n" + \
-            function_block(source, "customPreviewColor", "customThemeActiveName") + "\n" + SCOPES + "\n" + CASES
+            function_block(source, "customPreviewColor", "customThemeActiveName") + "\n" + \
+            source[source.index("function packVar"):source.index("function mobileThemeCss")] + "\n" + \
+            source[source.index("function mobileThemeCss"):source.index("function applyCustomTheme(cfg")] + "\n" + \
+            SCOPES + "\n" + CASES
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as fh:
             fh.write(script)
             path = fh.name
@@ -229,6 +255,29 @@ class CustomThemeTests(unittest.TestCase):
             self.assertIn("html[data-theme", css, pack.name + " 选择器必须挂 data-theme")
             self.assertNotIn("</style", css.lower(), pack.name + " CSS 夹带了标签")
             self.assertNotIn("lg-on", css, pack.name + " 依赖了插件标记")
+
+    def test_mobile_gets_its_own_layer(self):
+        """手机端不是「整片关掉」：内置包吃自己的手机层，用户卡吃卡上的手机 CSS。"""
+        source = THEME.read_text(encoding="utf-8")
+        block = source[source.index("function applyCustomTheme"):source.index("function syncCustomThemeEditor")]
+        self.assertIn("mobileThemeCss(picked", block, "手机端没有取包自己的手机层")
+        self.assertIn("mobStyle.textContent = mobileUI && live ? mobileCss : ''", block,
+                      "手机层没有注入到 ctMobileStyle")
+        self.assertIn("!mobileUI && live ? picked.css : ''", block,
+                      "手机端不能留一份桌面 CSS——注入的样式不受 <link> 开关约束")
+        self.assertNotIn("!mobileUI && (builtinCard", block, "手机端不该再被一刀切掉")
+        self.assertIn("preset.cssMobile = packMobile", source, "内置包的手机层要随包存进卡片，预热才读得到")
+
+        mobile = (ROOT / "site" / "player-mobile.css").read_text(encoding="utf-8")
+        self.assertIn(".ct-home-mount { display: block;", mobile, "手机端自定义 HTML 区块要能显示")
+        self.assertNotIn("#customHomeMount { display: none", mobile, "不该再把挂载点藏掉")
+
+        page = PAGE.read_text(encoding="utf-8")
+        self.assertIn("style.id = mobile ? 'ctMobileStyle' : 'ctStyle'", page,
+                      "首帧也要走手机层，否则换包会先闪一版默认配色")
+        skel = (ROOT / "src" / "skeletons" / "base.html").read_text(encoding="utf-8")
+        self.assertIn('id="ctCssMobile"', skel, "编辑器缺少手机 CSS 输入框")
+        self.assertIn('id="ctCssMobile"', page_text(), "运行时骨架里没有手机 CSS 输入框")
 
     def test_set_theme_reapplies_scoped_pack(self):
         """自定义样式是按档存的：切档后要按新档重取一份，不能沿用上一档，也不能一刀切全停。"""
