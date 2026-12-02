@@ -140,6 +140,11 @@ import { pause as transportPause, play as transportPlay, rate as transportRate, 
   });
 
   
+  // 迷你窗刚打开时手里没有状态：它来要一次，主窗补推一遍（含当前主题令牌）。
+  T.event.listen('myt://mini-sync', () => { try { pushMini(); } catch (e) {} });
+  // 换主题后主窗的 --bg/--accent 变了，但播放状态没变、pushMini 不会自己跑；这里跟一手。
+  document.addEventListener('myt:theme-change', () => { try { pushMini(); } catch (e) {} });
+
   T.event.listen('myt://tray', (ev) => {
     const cmd = String(ev.payload || '');
     if (cmd === 'play') { transportToggle(); }

@@ -3823,3 +3823,50 @@ longtask API 只报 >50ms 的任务，底栏换形态必然重建一次合成层
 `data-skeleton-source=card`、`regions=home`、覆盖横幅出现在首页且锚点齐全；把 home 换成缺
 `#heroSearch`/`#homeRecommended` 的版本后，`data-skeleton-fallback` 落位、DOM 回到 base。
 `tests/test_skeletons.py` 的 `test_region_regex_spans_multiline` 专门钉这一条。
+
+## 2026-12-03 · Windows UX：mini / overlay 接主题
+
+**问题**：迷你窗 `mini.html` 与字幕浮层 `overlay.html` 是独立 WebView 窗口，不加载 `player.js`，
+也就没有 `13-theme` 的主题系统。mini 只有主窗 `pushMini()` 推来的 6 个令牌，开窗那一刻没人推，
+要等下一次播放状态变化才上色；overlay 则整块写死深色（`#eceef3` / `#8d96a8` / `#56b6ff`），
+浅色主题或用户自建卡下永远是黑条。
+
+**改动**（不另造第二套主题系统，只做「读同一份令牌」的桥）：
+
+1. 新增 `site/theme-bridge.js`（独立 IIFE，不依赖 `player.js`，两窗各引一行）。它按
+   `localStorage['myt-theme']` 找主题：内置主题 `fetch('player.css')` 后抽 `[data-theme="id"]`
+   规则；用户卡 / 随包卡直接读 `localStorage['myt-theme-custom'].presets[].css`。抽令牌用
+   `/(--[\w-]+)\s*:\s*([^;{}]+)/g`（后出现覆盖先出现），只认选择器以 `]` 结尾的整块规则，
+   带后代选择器的局部规则不算主题令牌；`:root` 块单独合并。
+2. 令牌映射：`--bg / --panel / --pane / --ink / --fg / --muted / --dim / --line /
+   --accent / --accent2 / --accent-ink` 写到 `documentElement.style`，同时写
+   `data-theme` 与 `data-scheme`（`color-scheme:light` 或 bg 亮度 > 0.72 判 light）。
+   读不到 CSS 前用一份深色 FALLBACK，避免开窗闪透明。
+3. 跟随：监听 `storage`（`myt-theme` / `myt-theme-custom` / key 为 null），换主题即时 `refresh()`；
+   暴露 `window.MYT_THEME_BRIDGE = { refresh, tokensFromCss, themeBlock }` 便于排查。
+4. `mini.html`：`<title>` 后引入桥；`emit` 定义后发一次 `myt://mini-sync`，开窗主动要状态。
+   主窗 `10-desktop-bridge-tail.js` 监听 `myt://mini-sync` 与 `myt:theme-change`，两条都走
+   `pushMini()`——主窗取的是 computed style，比桥自己解析更准，二者共存时主窗推送覆盖桥的估算。
+5. `overlay.html`：引入桥后，`.bar` 底色改
+   `color-mix(in srgb, var(--bg) calc(var(--bar-alpha,.88) * 100%), transparent)`（保留一行 rgba
+   兜底）、描边 `var(--line)`、文字 `var(--ink)`；`.hint` / `.zh` 用 `var(--muted)`，`.dot` 与
+   lookup 悬停用 `var(--accent)`。`.text.err` 的 `#ff9d9d` 是错误语义，保留。
+
+**验证**（真机，装机 exe 7:12 构建）：
+
+- mini：开窗即拿到 folia 深色卡（`bg rgb(7,7,8)`、`data-scheme=dark`）；在另一窗口写
+  `myt-theme=news`，不等重开窗直接变 `rgb(250,248,243)` / `data-scheme=light`；换成临时自建卡
+  `--bg:#f5ecd7` 同样即时变 `rgb(245,236,215)`。截图 `.tmp-ux/shots/mini-news.png` /
+  `mini-card.png`（深色缩略图、浅纸底、橙红强调都在）。
+- overlay：`Page.navigate` 到 `overlay.html?alpha=0.88` 验收（Rust 没有独立开窗命令，正常只在
+  ASR 会话里建窗）。folia 下 `.bar` 为 `color(srgb .027 .027 .031 / .88)`；在 mini 里写
+  `news` 后变 `color(srgb .980 .973 .953 / .88)`、文字 `rgb(20,19,15)`、描边 `rgb(217,211,198)`、
+  `data-scheme=light`——`color-mix` + `calc` 在 WebView2 正常。截图 `overlay-light.png`。
+- 单测：新增 `tests/test_window_theme.py` 4 项（两窗都接桥；overlay 不再有硬编码色且用
+  token；mini 发 `mini-sync`、主窗有监听；node 切片验 `tokensFromCss` / `themeBlock` 的后代
+  规则排除、同主题第二段令牌合并、`color-scheme:light` 识别）。连同 `test_player.py` 109、
+  `test_custom_themes.py` 10、`test_skeletons.py` 14、`test_arch.py`、`check_layers.py` 全绿。
+
+**边界**：桥只搬颜色令牌，不搬布局/骨架/JS；主题卡能改 mini 与 overlay 的配色，但改不了它们
+的结构。`mini` 的 Tauri `background_color` 仍是写死的 `Color(22,24,29,255)`，WebView 铺满时
+看不到；将来若给窗口加圆角/内边距，要同步改成跟随主题。
