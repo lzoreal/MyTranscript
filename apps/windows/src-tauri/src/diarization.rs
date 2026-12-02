@@ -8,6 +8,11 @@ const EMB_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/s
 const EMB_SHA: &str = "f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498";
 const EMB_BYTES: u64 = 39_593_762;
 const SEG_SHA: &str = "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d";
+/// 分割模型只有 1.5 MB，直接编译进二进制：移动端读不到 APK 里的资源路径，
+/// 首次用到时从这里落盘一份，行为与桌面"随包"一致。
+/// 放 `assets/`（入库）而不是 `vendor/sherpa/`（被 .gitignore 排除），
+/// 否则干净克隆和 CI 都没有这个文件，`include_bytes!` 直接编译失败。
+const SEG_BYTES: &[u8] = include_bytes!("../assets/diarization/segmentation.onnx");
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
@@ -38,7 +43,15 @@ fn segmentation_path(app: &AppHandle) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    resource_candidates(app).into_iter().find(|p| p.is_file())
+    if let Some(p) = resource_candidates(app).into_iter().find(|p| p.is_file()) {
+        return Some(p);
+    }
+    // 资源目录不可用（Android 的 APK 资源读不到文件路径）：用编译进二进制的副本落盘。
+    let dir = data_dir(app).ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let p = dir.join("segmentation.onnx");
+    write_atomic(&p, SEG_BYTES).ok()?;
+    Some(p)
 }
 
 fn embedding_path(app: &AppHandle) -> Option<PathBuf> {

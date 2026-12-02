@@ -238,6 +238,9 @@ pub fn start(
     });
 
     std::thread::spawn(move || {
+        // 安卓熄屏后 CPU 会入睡，转写只能挂着等亮屏；跑整集时持一把唤醒锁。
+        #[cfg(target_os = "android")]
+        crate::wake_lock::acquire();
         let offline = is_offline_model(&model_dir);
         let engine = if offline { "offline-whisper" } else { "streaming-zipformer" };
         set(&app, |s| s.engine = engine.into());
@@ -287,6 +290,8 @@ pub fn start(
                 })
             }
         }
+        #[cfg(target_os = "android")]
+        crate::wake_lock::release();
     });
     Ok(())
 }
@@ -722,7 +727,7 @@ fn run_offline(
         if !diar_samples.is_empty() {
             enter_phase(app, "diarize");
             set(app, |s| s.pct = 99.0);
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "android"))]
             let result = {
                 let kmeans_mode = std::env::var("MYT_DIARIZE_KMEANS").ok();
                 let use_kmeans = match kmeans_mode.as_deref() {
@@ -771,7 +776,7 @@ fn run_offline(
                     crate::diarize::diarize(&seg_model, &emb_model, &diar_samples, 16000, diarize_speakers)
                 }
             };
-            #[cfg(not(target_os = "windows"))]
+            #[cfg(not(any(target_os = "windows", target_os = "android")))]
             let result = crate::diarize::diarize(
                 &seg_model,
                 &emb_model,
@@ -1059,7 +1064,7 @@ fn vad_model_path(app: &AppHandle) -> Option<String> {
     None
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "android"))]
 fn diarize_paths(app: &AppHandle, enabled: bool) -> Option<(String, String)> {
     if enabled {
         crate::diarization::paths(app)
@@ -1068,7 +1073,7 @@ fn diarize_paths(app: &AppHandle, enabled: bool) -> Option<(String, String)> {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "android")))]
 fn diarize_paths(_app: &AppHandle, _enabled: bool) -> Option<(String, String)> {
     None
 }

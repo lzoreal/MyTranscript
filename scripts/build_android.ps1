@@ -75,6 +75,17 @@ if (-not (Test-Path $libcxxDst)) {
 }
 
 Push-Location $TauriDir
+# gradle 工程由 `tauri android init` 生成，清单每次可能是新的：缺 WAKE_LOCK 就补上，
+# 否则熄屏续转拿不到 PowerManager 的锁（见 src/wake_lock.rs）。
+$manifest = Join-Path $AndroidDir "app\src\main\AndroidManifest.xml"
+if (Test-Path $manifest) {
+    $xml = [IO.File]::ReadAllText($manifest)
+    if ($xml -notmatch 'android\.permission\.WAKE_LOCK') {
+        $xml = $xml.Replace('<uses-permission android:name="android.permission.INTERNET" />',
+            '<uses-permission android:name="android.permission.INTERNET" />' + "`r`n    " + '<uses-permission android:name="android.permission.WAKE_LOCK" />')
+        [IO.File]::WriteAllText($manifest, $xml, (New-Object System.Text.UTF8Encoding($false)))
+    }
+}
 if ($Profile -eq "release") { cargo build --release --target "$Target-linux-android" --features "tauri/custom-protocol" --lib } else { cargo build --target "$Target-linux-android" --features "tauri/custom-protocol" --lib }
 $code = $LASTEXITCODE
 Pop-Location

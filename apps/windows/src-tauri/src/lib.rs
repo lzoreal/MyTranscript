@@ -5,13 +5,13 @@ mod asr;
 #[path = "asr_stub.rs"]
 mod asr;
 mod captions;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "android"))]
 mod diarization;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "android"))]
 mod diarize;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "android"))]
 mod diarize_gmm;
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "android")))]
 #[path = "diarize_stub.rs"]
 mod diarize;
 mod localasr;
@@ -38,6 +38,8 @@ mod punct;
 mod punct;
 mod translate;
 mod video_asr;
+#[cfg(target_os = "android")]
+mod wake_lock;
 #[cfg(target_os = "windows")]
 mod wasapi;
 #[cfg(not(target_os = "windows"))]
@@ -142,11 +144,11 @@ fn dbg_note(msg: String) {
 
 #[tauri::command]
 fn local_diarize_status(app: tauri::AppHandle) -> serde_json::Value {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "android"))]
     {
         diarization::status(&app)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         let _ = app;
         serde_json::json!({"installed": false})
@@ -155,11 +157,11 @@ fn local_diarize_status(app: tauri::AppHandle) -> serde_json::Value {
 
 #[tauri::command]
 async fn local_diarize_prepare(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "android"))]
     {
         diarization::prepare(&app).await
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         let _ = app;
         Err("当前平台不支持分人".into())

@@ -87,15 +87,15 @@ libsherpa-onnx-c-api.so + libonnxruntime.so（arm64-v8a / x86_64）
 ## 五、P1：后台与可靠性
 
 - [ ] **P1-1 前台服务**
+  - 现状（2026-12-03）：先加了 `PARTIAL_WAKE_LOCK`（`src/wake_lock.rs`，JNI 调 `PowerManager`，转写线程进出各一次）。实测熄屏（`Display State=OFF`、`mWakefulness=Asleep`）60 秒内进程 CPU 时间推进 22,340 jiffies/60s、断点文件持续更新——熄屏不再掉速。前台服务/常驻通知/停止按钮仍未做，因此“无通知的后台长任务”在部分 ROM 上仍可能被回收。
   - Android 14+ 用 `foregroundServiceType="dataSync"`；Manifest 增加 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`、`WAKE_LOCK`、`POST_NOTIFICATIONS`（Android 13 运行时申请）。
   - Kotlin 侧加 `TranscribeService`：常驻通知显示“正在转写第 n/N 段”，提供停止；Rust 侧通过 JNI 或 Tauri 插件桥启动/停止。
   - `gen/android` 每次 CI 重建，Service 源码和 Manifest 补丁必须放仓库模板，由 `scripts/patch_android.py` 在 `android init` 后写入。
   - 验收：锁屏/切后台 10 分钟任务仍推进；通知可停止；任务结束服务自动停；Android 14/15 真机不报 `ForegroundServiceStartNotAllowedException`。
 
-- [ ] **P1-2 断点续转**
-  - 按块写 checkpoint：块索引、音频哈希、模型哈希、参数、已解码文本/时间；原子写；成功后删除；取消时清理。
-  - 放 `app_data_dir()/asr-checkpoints/`，不写用户音频目录；含原文，按隐私数据处理。
-  - 验收：中途 kill 进程/被系统回收，重启从下一块继续；换模型不复用旧 checkpoint。
+- [x] **P1-2 断点续转**
+  - 实现：`localasr.rs` 的 `checkpoint_path/load/save`，按块写 `app_data_dir()/asr-checkpoints/<audio+size+model 哈希>.json`，原子写、成功删除、换模型不复用。
+  - 验收（2026-12-03，MuMu x86_64）：整集跑到 33%（`识别中 33% · 21:25`）时 `am force-stop`，断点 140,798 B 保留；重启后重按“整集预转写”，直接从 `35% · 23:04` 续跑，没有从头再来。
 
 - [ ] **P1-3 模型下载器**
   - 走 HTTPS + `reqwest`（rustls）；临时文件 + SHA-256 + 原子替换；支持断点 Range；默认仅 Wi-Fi，用户可改。
@@ -112,7 +112,10 @@ libsherpa-onnx-c-api.so + libonnxruntime.so（arm64-v8a / x86_64）
 ## 六、P2：可选增强
 
 - [ ] **P2-1 实时字幕**：装流式 zipformer 20M/69M，打开 Android `nativeAsr`，复用现有实时字幕前端；先用 20M 验证帧率/延迟。
-- [ ] **P2-2 分人**：整集转完后跑 `OfflineSpeakerDiarization`，默认关闭；手机 CPU 跑 90 分钟可能很慢，先测耗时再决定是否默认开。
+- [x] **P2-2 分人**：整集转完后跑 `OfflineSpeakerDiarization`，默认关闭。
+  - 实现：`diarize.rs` / `diarize_gmm.rs` / `diarization.rs` 的 `cfg` 从 `windows` 放宽到 `windows + android`（sherpa 的 C API 符号两个 ABI 都在）；分割模型 1.5 MB 用 `include_bytes!` 编进二进制，首次用到时落盘到 `app_data_dir()/diarization/segmentation.onnx`（Android 读不到 APK 资源路径）；说话人向量模型仍首次下载（39,593,762 B，实测在 MuMu 上从 GitHub 直连下载约 45 秒，落盘后 SHA-256 通过）。
+  - 验收（2026-12-03）：65:05 整集勾选 4 人 → `S1 297 / S2 206 / S3 295 / S4 478` 段，18 段落在说话人切换缝隙里仍为 `None`；正文与不开分人时逐字一致（1294 段 / 12,050 词 / 60,501 字符）；UI 每段上方显示 `S1..S4`。
+  - 耗时：不开分人整集约 10 分钟；开分人（4 人 kmeans，151 块 embedding）整集约 21 分钟，其中分人阶段约 10 分钟。手机 CPU 跑 90 分钟节目会更慢，所以保持“默认关闭、用户手选”。
 - [ ] **P2-3 批量队列**：多集排队 + WorkManager 约束（充电/Wi-Fi）；长任务仍由前台服务承载，不靠普通 Worker。
 - [ ] **P2-4 文件导入**：通过系统文件选择器导入外部音频；仍只写 app_data，不申请全盘存储权限。
 - [ ] **P2-5 模型加速**：QNN/NNAPI 作为可选后端，按 SoC 分发；参考 TaoSheng，但不要放进第一版。
@@ -164,6 +167,17 @@ cargo test --bin mytranscript-desktop
 - 墙钟：02:47 启动，02:56 落盘完整 JSON，约 9–10 分钟，约 6.5× 实时。
 - 未勾选“区分说话人”：`speaker` 全为 `None`；4 人选择器与入口已在 UI 显示。P0 不把分人算通过。
 - Android 系统文件夹选择器在 Tauri dialog 里仍是 `Folder picker is not implemented on mobile`，P0 改为扫描专用目录 `/storage/emulated/0/Android/data/com.myt.transcript.desktop/files/Import`；SAF 导入留 P1。
+
+第二轮本机验收（2026-12-03 03:1x–04:0x，同一台 MuMu Android 15 x86_64）：
+
+- **16 KB page size**：`llvm-readelf -l` 逐个看 `libsherpa-onnx-c-api.so`、`libonnxruntime.so`、`libc++_shared.so`、`libmytranscript_desktop_lib.so`，全部 LOAD 段 `p_align = 0x4000`（16384），静态兼容。arm64 包同样为 `0x4000`。MuMu 自身 `page_size=4096`，所以只能做静态断言，真机未验证。
+- **后台**：回桌面 50 秒，断点文件 mtime 从 03:21:30 推到 03:22:15，进程 pid 不变——切后台不掉。
+- **熄屏**：加锁前 `input keyevent 26` 后约 7 秒断点就停更；加锁后 `input keyevent 223`（真睡眠，`Display State=OFF` / `mWakefulness=Asleep`）60 秒内 utime 增 22,340 jiffies、断点照常写；`dumpsys power` 能看到 `PARTIAL_WAKE_LOCK 'MyTranscript:asr'`。注意 MuMu 的电源键不一定真睡屏，判断以 `Display State` 为准。
+- **杀进程续转**：见 P1-2。
+- **分人**：见 P2-2，第一次在 Android 上跑通 4 人。
+- **arm64**：本机 `-Target aarch64` 出包 `app-arm64-release.apk`，sherpa aarch64 静态库来自 `sherpa-onnx-v1.13.8-android-aarch64-termux-shared.tar.bz2`（16,451,109 B，8 段 Range 下完，合并后大小与 API 报的一致）；MuMu 的 `ro.product.cpu.abilist` 含 `arm64-v8a` 但那是翻译层，arm64 只做了“能装能起”的验证，真机性能未知。
+- **已知小毛病**：`localDiarize` 这类偏好走 WebView `localStorage`，`am force-stop` 后勾选状态会回到默认（服务端断点不受影响）。要持久化得挪到 `15-store.js`，不在本轮范围。
+- **文档同步**：`docs/handover.md` 的 Android “未验证”清单（arm64 真机 / 16KB / 后台锁屏 / 分人）本轮已过期，但该文件同时有并行会话在改（海报墙/榜单），本轮没动它，下一轮统一改口径。
 
 ## 八、必须同步的边界
 
