@@ -1141,15 +1141,18 @@ function bindTilePeek() {
       return;
     }
     collapseTiles(card);
-    const final = flipTile(card, () => {
+    flipTile(card, () => {
       card.classList.add('is-peek');
       applyBlockLayout(card.closest('#homeRecommended'));
       ensureTilePeek(card);
     });
-    
-    if (final) centerTileAnywhere(card, final);
-    
-    scheduleSettle(card);
+
+    // 网格布局要下一帧才提交，这一帧量到的位置是旧的：
+    // 等两帧布局稳定后一次性瞬时居中，不做平滑滑行。
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!card.isConnected || !card.classList.contains('is-peek')) return;
+      centerTileAnywhere(card, null, { instant: true });
+    }));
     
     
     if (!foliaPlane() && !card.classList.contains('is-playing-tile')) {
@@ -2130,7 +2133,7 @@ function centerTile(card, rect) {
   sc.scrollTo({
     top,
     left: Math.min(maxLeft, Math.max(0, left)),
-    behavior: reduced ? 'auto' : 'smooth'
+    behavior: reduced ? 'instant' : 'smooth'
   });
 }
 
@@ -2147,11 +2150,12 @@ function resetWallCameraShift() {
   delete plane.dataset.camShift;
   plane.style.removeProperty('transform');
 }
-function centerTileAnywhere(card, rect) {
+function centerTileAnywhere(card, rect, opts) {
   if (!card || !card.isConnected || !homeActive()) return;
   const sc = wallScroller(foliaWall() || card.closest('#homeRecommended'));
   if (!sc) { centerTile(card, rect); return; }
-  const reduced = typeof motionReduced === 'function' && motionReduced();
+  const instant = !!(opts && opts.instant);
+  const reduced = instant || (typeof motionReduced === 'function' && motionReduced());
   // 相机可能正带着上一次的纵向补偿，先归零再量位置，避免越量越偏。
   const hadShift = !!foliaPlane()?.dataset.camShift;
   resetWallCameraShift();
@@ -2175,7 +2179,7 @@ function centerTileAnywhere(card, rect) {
       sc.scrollTo({
         top: settleTop(wantTop),
         left: Math.min(maxLeft, Math.max(0, wantLeft)),
-        behavior: reduced ? 'auto' : 'smooth'
+        behavior: reduced ? 'instant' : 'smooth'
       });
       return;
     }
@@ -2192,7 +2196,7 @@ function centerTileAnywhere(card, rect) {
   sc.scrollTo({
     top: settleTop(wantTop),
     left: Math.min(maxLeft, Math.max(0, wantLeft)),
-    behavior: reduced ? 'auto' : 'smooth'
+    behavior: reduced ? 'instant' : 'smooth'
   });
 }
 
@@ -2243,21 +2247,28 @@ function bindFoliaCamera(sc) {
   });
   // 滚到顶/底时浏览器不会再派发 scroll，光靠 scroll 事件永远换不了行。
   // 这里在边界上直接吃 wheel：向上补满、向下补满，竖向循环才是真的无界。
-  sc.addEventListener('wheel', (e) => {
-    if (!homeActive() || foliaNarrow()) return;
-    if (Date.now() < foliaRecycleLock) return;
-    const bh = blockHeightOf(sc.querySelector('#homeRecommended'));
-    if (!bh) return;
-    const maxTop = sc.scrollHeight - sc.clientHeight;
-    if (maxTop <= bh) return;
-    if (e.deltaY < 0 && sc.scrollTop <= 1) {
-      foliaRecycleLock = Date.now() + 320;
-      if (rotateWallRows('up')) e.preventDefault();
-    } else if (e.deltaY > 0 && sc.scrollTop >= maxTop - 1) {
-      foliaRecycleLock = Date.now() + 320;
-      if (rotateWallRows('down')) e.preventDefault();
-    }
-  }, { passive: false });
+  if (!window.__foliaWheelBound) {
+    window.__foliaWheelBound = true;
+    // 挂在 window 上做捕获：不管指针落在卡片、留白还是滚动条上，边界都能吃住。
+    window.addEventListener('wheel', (e) => {
+      if (!homeActive() || foliaNarrow()) return;
+      const sc = document.querySelector('.main');
+      if (!sc) return;
+      const r = sc.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+      const bh = blockHeightOf(sc.querySelector('#homeRecommended'));
+      if (!bh) return;
+      const step = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? sc.clientHeight : 1);
+      const dy = e.deltaY * step;
+      const atTop = sc.scrollTop <= 2;
+      const atBottom = sc.scrollTop >= sc.scrollHeight - sc.clientHeight - 2;
+      if (!((dy < 0 && atTop) || (dy > 0 && atBottom))) return;
+      if (Date.now() < foliaRecycleLock) return;
+      foliaRecycleLock = Date.now() + 420;
+      if (dy < 0) { if (rotateWallRows('up')) e.preventDefault(); }
+      else { if (rotateWallRows('down')) e.preventDefault(); }
+    }, { passive: false, capture: true });
+  }
 }
 
 let wallDragSuppressUntil = 0;
