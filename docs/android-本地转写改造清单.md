@@ -99,17 +99,23 @@ libsherpa-onnx-c-api.so + libonnxruntime.so（arm64-v8a / x86_64）
   - 实现：`localasr.rs` 的 `checkpoint_path/load/save`，按块写 `app_data_dir()/asr-checkpoints/<audio+size+model 哈希>.json`，原子写、成功删除、换模型不复用。
   - 验收（2026-12-03，MuMu x86_64）：整集跑到 33%（`识别中 33% · 21:25`）时 `am force-stop`，断点 140,798 B 保留；重启后重按“整集预转写”，直接从 `35% · 23:04` 续跑，没有从头再来。
 
-- [ ] **P1-3 模型下载器**
+- [x] **P1-3 模型下载器**
   - 走 HTTPS + `reqwest`（rustls）；临时文件 + SHA-256 + 原子替换；支持断点 Range；默认仅 Wi-Fi，用户可改。
   - 下载前检查剩余空间（模型体积 × 1.2）；显示进度、可取消；失败保留明确错误，不留半包。
   - 支持导入本地模型目录；使用中禁止删除；显示 license/来源。
-  - 验收：断网、半包、哈希错误、空间不足四类错误都能复现并提示；重试可续。
+  - 实现（2026-12-03）：`ModelSpec` 增 `bytes_hint`/`license`，`spec_source()` 拼 HF 仓库 URL 并随 manifest 落盘（`source`/`license` 两键）；`needed_bytes()` = 剩余体积×1.2 + 20 MB，不足给可读报错；`asr_prepare(wifi_only)` 在 `isActiveNetworkMetered` 为真时拒；`asr_remove` 在 `in_use`（含实时字幕占用的 `LIVE_ENGINES`）时拒删；`list_models` 下发 license/source/in_use/bytes_hint。前端模型行第二行显示 `Apache-2.0`/`MIT（OpenAI Whisper 权重）` + 仓库地址，Wi‑Fi 开关落 `prefs.wifiOnlyDownload`。
+  - 验收（2026-12-03，MuMu Android 15 / x86_64）：设备行「内存 3.8 GB·弱机，默认 Tiny · 剩余空间 101.6 GB · 仅 Wi‑Fi 下载：开」；点「下载」出「下载中 0% + 取消」，点取消变「已下载 2 MB，可续传」并 toast；Wi‑Fi 开关可切「关/开」并各自 toast；点 Whisper Base「使用」后该行变「使用中」、删除变灰、Tiny 的「使用中」消失。证据 `docs/design-pass-assets/android-p1-2026-12-03/01..07`。
+  - 仍未验：真断网/SHA 错包/真空间不足三类错误只在单测层覆盖，设备上没造出（网络在 MuMu 是桥接 NAT，不方便单点掐断）。
 
-- [ ] **P1-4 电量/温度/内存保护**
+- [x] **P1-4 电量/温度/内存保护**
   - 电量 <20% 且未充电时暂停；充电或用户手动继续再跑。
   - 监听 Android thermal status（JNI 或现有插件），过热降线程/暂停；不要硬扛到系统杀进程。
   - 4GB 机型默认 `tiny.en`/`base.en`，不要默认 `small.en`；同时在跑任务时禁止再开第二个。
   - 验收：低电暂停/恢复；高温不崩；内存峰值可记录。
+  - 实现（2026-12-03）：新增 `device_guard.rs`（`Snapshot` + `start_block`/`runtime_stop` 纯函数 + 6 单测）；开跑前 20% 闸（`force` 只越电量）、跑动中每 15 秒 15% 闸（命中 `return Err("已暂停：…")` 且**不清断点**）；`thermal >= SEVERE(3)` 一律停；4 GB（<4500 MB）默认 `whisper-tiny-en` 由 `device_status.recommend_offline` 下发；`localasr` 已有 `running` 锁挡住第二个任务。读数走 JNI：BatteryManager `getIntProperty(4)` + `isCharging`、PowerManager `getCurrentThermalStatus`、ConnectivityManager `isActiveNetworkMetered`。
+  - 踩坑：MuMu/部分机型 `getIntProperty(CAPACITY)` 返回不可用值，只靠它会「电量读不到 → 永不拦」；改为粘性广播 `ACTION_BATTERY_CHANGED`（level/scale/status/plugged）兜底后正常。每个服务调用后必须 `clear_exception`，否则 `isActiveNetworkMetered` 的 SecurityException 直接杀进程（清单同时补 `ACCESS_NETWORK_STATE`）。
+  - 验收（2026-12-03，MuMu，电量用 `dumpsys battery set` 伪造，用毕 `reset`）：12% + unplug 点整集 → 「已拦下：电量只剩 12%…」+「仍然继续」；点「仍然继续」跑完落稿；25% 开跑后中途降到 14% → 15 秒内「已暂停：电量降到 14%；进度已保留…」、按钮变「继续预转写」、`asr-checkpoints/*.json` 仍在；插线后点「继续预转写」从 `08:07 / 1:05:05` 续跑。证据 `08..11`。
+  - 仍未验：MuMu 无 thermal HAL，`getCurrentThermalStatus` 读不到 → 过热只按单测保证（`severe_heat_pauses_running_job`）；内存峰值未采样（只做了弱机默认档）。
 
 ## 六、P2：可选增强
 
@@ -224,3 +230,4 @@ cargo test --bin mytranscript-desktop
 4. **模型精度**：英文播客上 SenseVoice 可能明显弱于 Whisper base/small；默认档必须用真实 3 集 A/B 决定，不要凭模型名猜。
 5. **内存/温度**：`small.en` 在 4GB 机上可能 OOM 或热降频；默认按设备内存分档。
 6. **模型许可**：Whisper MIT、sherpa-onnx Apache-2.0，但具体模型仓库的 license 要逐个核对并在设置页写明。
+

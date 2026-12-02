@@ -197,11 +197,20 @@ pub fn start(
     model_dir: String,
     diarize: bool,
     diarize_speakers: i32,
+    force: bool,
 ) -> Result<(), String> {
     {
         let guard = state().lock().unwrap_or_else(|e| e.into_inner());
         if guard.running {
             return Err("已经有一个整集转写在跑".into());
+        }
+    }
+    // 开跑前看电量/机身温度：低电没充电、或已经烤到 SEVERE，先别开整集。
+    // force 只越过电量一道闸（用户确认「仍然继续」），过热一律不让开。
+    if !force {
+        let snap = crate::device_guard::snapshot(None);
+        if let Some(reason) = crate::device_guard::start_block(&snap) {
+            return Err(format!("已拦下：{reason}"));
         }
     }
     let p = PathBuf::from(&audio_path);
@@ -300,6 +309,16 @@ pub fn start(
         crate::wake_lock::release();
     });
     Ok(())
+}
+
+/// 当前整集转写占着的模型 id；没在跑返回 None（删除模型前用来拦一下）。
+pub fn running_model() -> Option<String> {
+    let s = state().lock().unwrap_or_else(|e| e.into_inner());
+    if s.running {
+        Some(s.model.clone())
+    } else {
+        None
+    }
 }
 
 pub fn status() -> Value {
@@ -417,6 +436,8 @@ fn run(
     let mut packets: u64 = 0;
     let mut pending: Vec<f32> = Vec::new();
     let mut last_report = std::time::Instant::now();
+    // 电量/温度也按 15 秒节流看一次：JNI 取一次够便宜，但没必要每个秒级回报都问。
+    let mut last_guard = std::time::Instant::now();
 
     loop {
         if cancel_flag().load(Ordering::SeqCst) {
@@ -498,6 +519,14 @@ fn run(
                     },
                     pct,
                 );
+                if last_guard.elapsed().as_secs() >= 15 {
+                    last_guard = std::time::Instant::now();
+                    if let Some(reason) = crate::device_guard::runtime_stop(
+                        &crate::device_guard::snapshot(None),
+                    ) {
+                        return Err(format!("已暂停：{reason}"));
+                    }
+                }
             }
         }
     }
@@ -583,6 +612,7 @@ fn run_offline(
     let mut buf: Vec<f32> = Vec::new();
     let mut buf_start = 0.0f64;
     let mut last_report = std::time::Instant::now();
+    let mut last_guard = std::time::Instant::now();
 
     loop {
         if cancel_flag().load(Ordering::SeqCst) {
@@ -692,6 +722,15 @@ fn run_offline(
                 },
                 pct,
             );
+            if last_guard.elapsed().as_secs() >= 15 {
+                last_guard = std::time::Instant::now();
+                if let Some(reason) =
+                    crate::device_guard::runtime_stop(&crate::device_guard::snapshot(None))
+                {
+                    // 暂停不是取消：断点已经按块存好，别 cleanup，等用户充电/降温后续跑。
+                    return Err(format!("已暂停：{reason}"));
+                }
+            }
         }
     }
 

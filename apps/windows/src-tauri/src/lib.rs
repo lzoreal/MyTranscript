@@ -5,6 +5,8 @@ mod asr;
 #[path = "asr_stub.rs"]
 mod asr;
 mod captions;
+// 电量/温度/内存守门：整集转写前后看设备状态，桌面回落为不限制。
+mod device_guard;
 #[cfg(any(target_os = "windows", target_os = "android"))]
 mod diarization;
 #[cfg(any(target_os = "windows", target_os = "android"))]
@@ -177,6 +179,7 @@ fn local_transcribe_start(
     model: Option<String>,
     diarize: Option<bool>,
     diarize_speakers: Option<i32>,
+    force: Option<bool>,
 ) -> Result<(), String> {
     let id = model.unwrap_or_else(|| "whisper-base-en".to_string());
     let dir = model_dir_for(&id)?;
@@ -191,7 +194,23 @@ fn local_transcribe_start(
         dir.to_string_lossy().to_string(),
         diarize.unwrap_or(false),
         speakers,
+        force.unwrap_or(false),
     )
+}
+
+/// 设备现状（电量/充电/温度/内存/网络/剩余空间）：整集页和模型页拿它做提示与默认档位。
+#[tauri::command]
+fn device_status() -> serde_json::Value {
+    let dir = models_root().ok();
+    let snap = crate::device_guard::snapshot(dir.as_deref());
+    let mut value = snap.to_json();
+    // 4 GB 机型默认给 Tiny：加载 Small 在手机上大概率 OOM，先给能跑起来的一档。
+    value["recommend_offline"] = serde_json::json!(if snap.low_mem() {
+        "whisper-tiny-en"
+    } else {
+        "whisper-base-en"
+    });
+    value
 }
 
 #[tauri::command]
@@ -1407,6 +1426,7 @@ pub fn run() {
             plugins::plugin_import,
             plugins::plugin_example,
             models::asr_prepare,
+        device_status,
             models::asr_models,
             models::asr_remove,
             models::asr_import,

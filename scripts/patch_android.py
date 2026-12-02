@@ -42,6 +42,9 @@ PERMISSIONS = (
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
     "android.permission.POST_NOTIFICATIONS",
+    # 读 isActiveNetworkMetered（「仅 Wi‑Fi 下载」判网络类型）；没有这项会抛
+    # SecurityException 直接把进程带走，所以必须在清单里声明。
+    "android.permission.ACCESS_NETWORK_STATE",
 )
 
 SERVICE_MARK = "<!-- myt:android-fg-service -->"

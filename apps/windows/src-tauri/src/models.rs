@@ -16,7 +16,16 @@ struct ModelSpec {
     desc: &'static str,
     repo: &'static str,
     kind: &'static str,
+    /// 下载前的空间预检按它算 ×1.2，不用真去问服务器 Content-Length。
+    bytes_hint: u64,
+    /// 上游许可，界面上跟来源一起露出来，避免「这模型哪来的」说不清。
+    license: &'static str,
     files: &'static [(&'static str, &'static str)],
+}
+
+/// 模型来源（HF 仓库页），下载页和 model.json 都写这一份。
+pub fn spec_source(spec: &ModelSpec) -> String {
+    format!("https://huggingface.co/{}", spec.repo)
 }
 
 const MODELS: [ModelSpec; 7] = [
@@ -27,6 +36,8 @@ const MODELS: [ModelSpec; 7] = [
         desc: "约 41 MB · 最快，英文播客日常够用",
         repo: "csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17",
         kind: "transducer",
+        bytes_hint: 43_000_000,
+        license: "Apache-2.0",
         files: &[
             ("encoder-epoch-99-avg-1.int8.onnx", "encoder.onnx"),
             ("decoder-epoch-99-avg-1.int8.onnx", "decoder.onnx"),
@@ -41,6 +52,8 @@ const MODELS: [ModelSpec; 7] = [
         desc: "约 69 MB · 比迷你准，口音和背景噪声更稳",
         repo: "csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26",
         kind: "transducer",
+        bytes_hint: 72_000_000,
+        license: "Apache-2.0",
         files: &[
             (
                 "encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
@@ -64,6 +77,8 @@ const MODELS: [ModelSpec; 7] = [
         desc: "约 253 MB · 精度最高，机器较慢时会跟不上实时",
         repo: "csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26",
         kind: "transducer",
+        bytes_hint: 265_000_000,
+        license: "Apache-2.0",
         files: &[
             (
                 "encoder-epoch-99-avg-1-chunk-16-left-128.onnx",
@@ -87,6 +102,8 @@ const MODELS: [ModelSpec; 7] = [
         desc: "约 189 MB · 中文播客或中英混说时用",
         repo: "csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20",
         kind: "transducer",
+        bytes_hint: 198_000_000,
+        license: "Apache-2.0",
         files: &[
             ("encoder-epoch-99-avg-1.int8.onnx", "encoder.onnx"),
             ("decoder-epoch-99-avg-1.int8.onnx", "decoder.onnx"),
@@ -101,6 +118,8 @@ const MODELS: [ModelSpec; 7] = [
         desc: "约 99 MB · 整集离线，弱机/快速档",
         repo: "csukuangfj/sherpa-onnx-whisper-tiny.en",
         kind: "whisper",
+        bytes_hint: 104_000_000,
+        license: "MIT（OpenAI Whisper 权重）",
         files: &[
             ("tiny.en-encoder.int8.onnx", "encoder.onnx"),
             ("tiny.en-decoder.int8.onnx", "decoder.onnx"),
@@ -114,6 +133,8 @@ const MODELS: [ModelSpec; 7] = [
         desc: "约 153 MB · 整集离线默认，精度与速度平衡",
         repo: "csukuangfj/sherpa-onnx-whisper-base.en",
         kind: "whisper",
+        bytes_hint: 160_000_000,
+        license: "MIT（OpenAI Whisper 权重）",
         files: &[
             ("base.en-encoder.int8.onnx", "encoder.onnx"),
             ("base.en-decoder.int8.onnx", "decoder.onnx"),
@@ -127,6 +148,8 @@ const MODELS: [ModelSpec; 7] = [
         desc: "约 358 MB · 整集离线高精度，较慢",
         repo: "csukuangfj/sherpa-onnx-whisper-small.en",
         kind: "whisper",
+        bytes_hint: 375_000_000,
+        license: "MIT（OpenAI Whisper 权重）",
         files: &[
             ("small.en-encoder.int8.onnx", "encoder.onnx"),
             ("small.en-decoder.int8.onnx", "decoder.onnx"),
@@ -136,6 +159,29 @@ const MODELS: [ModelSpec; 7] = [
 ];
 
 const MODEL_MIRRORS: [&str; 2] = ["https://hf-mirror.com/", "https://huggingface.co/"];
+
+/// 实时字幕引擎正占着哪个模型：删目录前要拦一下，否则引擎手里的 onnx 被抽走会崩。
+static LIVE_ENGINES: std::sync::Mutex<Vec<(u32, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn mark_live(engine: u32, model: &str) {
+    let mut live = LIVE_ENGINES.lock().unwrap_or_else(|e| e.into_inner());
+    live.push((engine, model.to_string()));
+}
+
+fn unmark_live(engine: u32) {
+    let mut live = LIVE_ENGINES.lock().unwrap_or_else(|e| e.into_inner());
+    live.retain(|(id, _)| *id != engine);
+}
+
+/// 模型是否被占用：实时字幕开着、或整集转写正用着这一档。
+pub fn in_use(model: &str) -> bool {
+    let live = LIVE_ENGINES.lock().unwrap_or_else(|e| e.into_inner());
+    if live.iter().any(|(_, id)| id == model) {
+        return true;
+    }
+    drop(live);
+    crate::localasr::running_model().as_deref() == Some(model)
+}
 
 // 安卓没有 ProgramData，且安装目录只读；启动时由 setup 把模型根指到
 // app_data_dir/models。Windows 不设置，继续沿用 ProgramData。
@@ -245,7 +291,15 @@ pub fn migrate_legacy(app: &tauri::AppHandle) {
         }
     }
     if installed(&dir) {
-        let _ = write_model_json(&dir, "en-mini", "英文 · 迷你", "transducer");
+        let spec = spec_by_id("en-mini");
+        let _ = write_model_json(
+            &dir,
+            "en-mini",
+            "英文 · 迷你",
+            "transducer",
+            spec.map(|s| spec_source(s)).as_deref(),
+            spec.map(|s| s.license),
+        );
         let _ = std::fs::write(&marker, b"1");
     }
 }
@@ -317,16 +371,22 @@ pub fn write_model_json(
     id: &str,
     name: &str,
     kind: &str,
+    source: Option<&str>,
+    license: Option<&str>,
 ) -> Result<(), String> {
     let joiner = if kind == "transducer" {
         serde_json::json!("joiner.onnx")
     } else {
         serde_json::Value::Null
     };
+    // 来源与许可进清单：模型目录会被拷来拷去，界面上的「哪来的、什么许可」
+    // 不能只存在内存里，跟着目录走才说得清。
     let manifest = serde_json::json!({
         "id": id,
         "name": name,
         "type": kind,
+        "source": source.unwrap_or("本地导入"),
+        "license": license.unwrap_or("未知（用户自备）"),
         "files": {
             "encoder": "encoder.onnx",
             "decoder": "decoder.onnx",
@@ -487,6 +547,9 @@ pub fn list_models(app: &tauri::AppHandle) -> Result<serde_json::Value, String> 
             "kind": spec.kind,
             "custom": false, "installed": installed(&dir),
             "bytes": dir_bytes(&dir), "part": part_bytes(&dir),
+            "bytes_hint": spec.bytes_hint,
+            "license": spec.license, "source": spec_source(spec),
+            "in_use": in_use(spec.id),
         }));
     }
     let known: Vec<&str> = MODELS.iter().map(|spec| spec.id).collect();
@@ -517,6 +580,10 @@ pub fn list_models(app: &tauri::AppHandle) -> Result<serde_json::Value, String> 
                 "kind": parsed.get("type").and_then(|x| x.as_str()).unwrap_or("transducer"),
                 "installed": installed(&dir),
                 "bytes": dir_bytes(&dir), "part": part_bytes(&dir),
+                "bytes_hint": dir_bytes(&dir),
+                "license": parsed.get("license").and_then(|x| x.as_str()).unwrap_or("未知（用户自备）"),
+                "source": parsed.get("source").and_then(|x| x.as_str()).unwrap_or("本地导入"),
+                "in_use": in_use(&id),
             }));
         }
     }
@@ -536,11 +603,29 @@ pub fn part_bytes(dir: &std::path::Path) -> u64 {
     total
 }
 
+fn human_bytes(bytes: u64) -> String {
+    const MB: u64 = 1024 * 1024;
+    const GB: u64 = 1024 * MB;
+    if bytes >= GB {
+        format!("{:.1} GB", bytes as f64 / GB as f64)
+    } else {
+        format!("{} MB", bytes / MB)
+    }
+}
+
+/// 下载前预检：这一档大约还要下多少（按体积×1.2 留余量），已下的 .part 能抵掉一部分。
+fn needed_bytes(spec: &ModelSpec, dir: &std::path::Path) -> u64 {
+    let have = dir_bytes(dir) + part_bytes(dir);
+    let remain = spec.bytes_hint.saturating_sub(have);
+    remain + remain / 5 + 20 * 1024 * 1024
+}
+
 #[tauri::command]
 pub async fn asr_prepare(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     model: Option<String>,
+    wifi_only: Option<bool>,
 ) -> Result<String, String> {
     let id = model.unwrap_or_else(|| "en-mini".to_string());
     let spec = spec_by_id(&id).ok_or_else(|| format!("未知模型：{id}"))?;
@@ -551,7 +636,27 @@ pub async fn asr_prepare(
         let app = app.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || migrate_legacy(&app)).await;
     }
+    // 「仅 Wi‑Fi 下载」默认开着（安卓），桌面上没有读数就放行。
+    if wifi_only == Some(true) {
+        if let Some(true) = crate::device_guard::snapshot(None).metered {
+            return Err(
+                "当前走的是移动数据/计费网络：「仅 Wi‑Fi 下载」开着，先连 Wi‑Fi，或在模型管理页关掉这个开关再下。"
+                    .to_string(),
+            );
+        }
+    }
     let dir = model_dir_for(spec.id)?;
+    // 空间预检放在建目录之后：目录自己也要占空间，先量准所在分区。
+    let need = needed_bytes(spec, &dir);
+    if let Some(free) = crate::device_guard::free_bytes(&dir) {
+        if free < need {
+            return Err(format!(
+                "存储空间不够：这一档还要约 {}（已含 20% 余量），模型目录所在分区只剩 {}。先删掉不用的模型，或换小一档再下。",
+                human_bytes(need),
+                human_bytes(free)
+            ));
+        }
+    }
     let client = http_long();
     for (remote, local) in spec.files {
         let path = dir.join(local);
@@ -563,7 +668,14 @@ pub async fn asr_prepare(
         download_model_file(&app, &state, &client, spec, remote, local, &path).await?;
         verify_model_file(spec.id, local, &path)?;
     }
-    write_model_json(&dir, spec.id, spec.name, spec.kind)?;
+    write_model_json(
+        &dir,
+        spec.id,
+        spec.name,
+        spec.kind,
+        Some(&spec_source(spec)),
+        Some(spec.license),
+    )?;
     let _ = app.emit(
         "myt://asr-model",
         serde_json::json!({ "id": spec.id, "name": spec.name, "done": true }),
@@ -626,6 +738,12 @@ pub fn asr_remove(app: tauri::AppHandle, model: String) -> Result<(), String> {
     let dir = root.join(&model);
     if !dir.starts_with(&root) || !dir.is_dir() {
         return Err(format!("模型不存在：{model}"));
+    }
+    // 删除保护：整集转写正用着这一档、或实时字幕引擎开着它，都不许抽目录。
+    if in_use(&model) {
+        return Err(format!(
+            "「{model}」正在使用（整集转写或实时字幕在用），先切到别的模型、等任务结束再删。"
+        ));
     }
     if model == "en-mini" {
         let _ = std::fs::write(legacy_marker(&root), b"1");
@@ -755,7 +873,7 @@ pub fn asr_import(app: tauri::AppHandle, path: String) -> Result<serde_json::Val
     } else {
         "paraformer"
     };
-    write_model_json(&dest, &id, &folder, kind)?;
+    write_model_json(&dest, &id, &folder, kind, None, None)?;
     let _ = app.emit(
         "myt://asr-model",
         serde_json::json!({ "id": id, "name": folder, "done": true }),
@@ -773,6 +891,9 @@ pub fn asr_open(state: State<AppState>, model_dir: String, threads: u32) -> Resu
     *next += 1;
     let id = *next;
     state.engines.lock().map_err(|_| "锁失败")?.insert(id, engine);
+    if let Some(name) = std::path::Path::new(&model_dir).file_name() {
+        mark_live(id, &name.to_string_lossy());
+    }
     Ok(id)
 }
 
@@ -808,6 +929,7 @@ pub fn asr_reset(state: State<AppState>, id: u32) -> Result<(), String> {
 #[tauri::command]
 pub fn asr_close(state: State<AppState>, id: u32) -> Result<(), String> {
     state.engines.lock().map_err(|_| "锁失败")?.remove(&id);
+    unmark_live(id);
     Ok(())
 }
 

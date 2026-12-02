@@ -1,0 +1,55 @@
+{
+  "status": "passed",
+  "date": "2026-12-03",
+  "device": "MuMu Android 15 x86_64, MemTotal 4026916 kB (~3.8 GB, 弱机), free 101.6 GB, battery forged via `dumpsys battery set level/unplug` then reset",
+  "apk": {
+    "path": "gen/android/app/build/outputs/apk/x86_64/release/app-x86_64-release.apk",
+    "bytes": 63286730,
+    "sha256": "230d3c375854daa95fdf189df5d30bc90123610e41be091b2f03d80d7d3374bf",
+    "built_by": "local scripts/build_android.ps1 -Target x86_64 -Profile release (GitHub Actions not used)"
+  },
+  "download_preflight": {
+    "impl": "models.rs: ModelSpec{bytes_hint, license} + spec_source() -> HF repo URL; write_model_json(source, license) persists in manifest; needed_bytes = 剩余体积×1.2 + 20MB; asr_prepare(wifi_only) rejects metered; asr_remove blocked while in_use",
+    "device_line": "内存 3.8 GB·弱机，默认 Tiny · 剩余空间 101.6 GB · 电量 14% · 仅 Wi-Fi 下载：开",
+    "licenses": "zipformer 双语 = Apache-2.0 / huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20; whisper = MIT（OpenAI Whisper 权重）/ huggingface.co/csukuangfj/sherpa-onnx-whisper-*.en",
+    "wifi_toggle": "关 -> toast 已允许用移动数据下模型，注意流量。; 开 -> toast 模型只在 Wi-Fi 下下载。",
+    "download_cancel": "点下载 -> 下载中 0% + 取消; 点取消 -> 已下载 2 MB，可续传 + toast 已取消下载，进度保留，下次可续传。",
+    "in_use_guard": "切到 Whisper Base 后：Base 行 使用中、删除变灰；Tiny 行的 使用中 消失",
+    "screenshots": [
+      "01-device-readings.png",
+      "02-licenses-and-source.png",
+      "03-switch-to-base.png",
+      "04-download-progress-cancel.png",
+      "05-download-resume-tail.png",
+      "06-wifi-only-off.png",
+      "07-wifi-only-on.png"
+    ]
+  },
+  "device_guard": {
+    "impl": "device_guard.rs Snapshot{battery_pct,charging,thermal,metered,mem_total_mb,free_bytes}; start_block (20% 且未充电 / thermal>=3), runtime_stop (15%), free_bytes via fs2; localasr.rs 在 run()/run_offline() 的秒级回报块里每 15 秒查一次，命中 return Err(已暂停…) 且不清断点",
+    "readings": "电量/充电从粘性广播 ACTION_BATTERY_CHANGED（level/scale/status/plugged）读，BatteryManager.getIntProperty(CAPACITY) 作首选；MuMu 上 getIntProperty 返回不可用，首版只靠它导致电量读不到、从不拦截，加广播兜底后修复",
+    "start_block_ui": "12% + unplug 点整集预转写 -> 已拦下：电量只剩 12%，没在充电时不开整集转写… + 仍然继续 按钮",
+    "force_override": "点 仍然继续 -> 任务照常跑完并落稿（force 只越过电量，不过热）",
+    "runtime_pause": "25% 开跑 -> 中途 dumpsys battery set level 14 -> 15 秒节流命中：已暂停：电量降到 14%；进度已保留，插上充电线后点「继续预转写」。按钮变 继续预转写",
+    "checkpoint_kept": "asr-checkpoints/4d096a64cf265cd1.json 19453 B 仍在（暂停不 cleanup）",
+    "resume": "插线（set ac 1 / level 60）后点 继续预转写 -> 识别中 12% · 08:07 / 1:05:05，从断点续跑",
+    "screenshots": [
+      "08-low-battery-blocked.png",
+      "09-force-continue.png",
+      "10-runtime-pause.png",
+      "11-resume-from-checkpoint.png"
+    ]
+  },
+  "traps": [
+    "JNI 里每个系统服务调用后必须 clear_exception，否则 isActiveNetworkMetered 的 SecurityException 直接杀进程（清单需声明 ACCESS_NETWORK_STATE）",
+    "BatteryManager.getIntProperty(CAPACITY) 在模拟器上不可用，必须用 ACTION_BATTERY_CHANGED 兜底",
+    "点击代理的选择器串（10-desktop-bridge-tail.js）漏加 data 属性会让新按钮静默失效"
+  ],
+  "known_limit": "MuMu 没有真实 thermal HAL，getCurrentThermalStatus 读不到 -> thermal 为 None 按「不拦」处理，过热判据只有单测覆盖（severe_heat_pauses_running_job）；空间不足报错同样只有单测覆盖，未在设备上造出真空间瓶颈。",
+  "gates": {
+    "cargo": "64 passed / 10 ignored",
+    "python": "610 tests, 1 env error (feedparser 缺 parse)",
+    "check_layers": "OK（kernel 27 行，1054 顶层函数无重名，31 模块无环）",
+    "check_arch": "OK（平台嗅探 0，能力键 14，localStorage 97=基线）"
+  }
+}

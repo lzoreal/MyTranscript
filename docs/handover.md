@@ -3376,6 +3376,23 @@ FLIP 合成缩放也试过：能跑通（反转帧 scaleX(0.4286) + 子元素反
 - 产物：`mytranscript-android-arm64`（Actions artifact，约 9 MB zip），run 链接
   `https://github.com/lzoreal/MyTranscript/actions/workflows/android.yml`。
 
+## 安卓本地出包与 P1 验收（2026-12-03）
+
+从 P0 阶段起，安卓包按用户要求改回**本机出包 + 本机 adb 验收，不走 CI**：
+
+- 出包：`$env:CARGO_TARGET_DIR='D:\tmp\myt-android-target'; powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_android.ps1 -Target x86_64 -Profile release`，产物 `apps/windows/src-tauri/gen/android/app/build/outputs/apk/x86_64/release/app-x86_64-release.apk`（增量约 1 分钟）。
+- 装包：MuMu `127.0.0.1:16384`，`adb install -r --no-incremental <apk>`（另有 `emulator-5554`，别混用）。
+- 本轮包：63,286,730 B，`sha256 230d3c375854daa95fdf189df5d30bc90123610e41be091b2f03d80d7d3374bf`。
+
+P1 新增能力与验收（证据在 `docs/design-pass-assets/android-p1-2026-12-03/`）：
+
+- **P1-3 模型下载器**：许可证/来源落 manifest 与列表页；空间预检（体积×1.2+20 MB）；仅 Wi‑Fi（`prefs.wifiOnlyDownload`，`isActiveNetworkMetered` 判定）；使用中禁止删除（含实时字幕占用）；下载/取消/续传已在 MuMu 实测。
+- **P1-4 电量/温度/内存**：`device_guard.rs` 开跑 20% 闸、跑动 15% 闸（15 秒节流，命中 `Err("已暂停：…")` 且**保留断点**）、thermal ≥ SEVERE 停、4 GB 机型默认 Tiny；设置页设备行显示电量/内存/剩余空间。
+  - 关键坑：`BatteryManager.getIntProperty(CAPACITY)` 在模拟器上不可用，只靠它会「电量读不到 → 永不拦」，现改为粘性广播 `ACTION_BATTERY_CHANGED` 兜底；每个 JNI 服务调用后 `clear_exception`，清单补 `ACCESS_NETWORK_STATE`。
+  - 伪造电量：`adb shell dumpsys battery set level N` / `unplug`，用毕 `dumpsys battery reset`（MuMu 上 `set` 会弹一次系统「省电模式?」对话框，点「不用了」即可）。
+  - 已知限制：MuMu 无 thermal HAL，`getCurrentThermalStatus` 读不到 → 过热只按单测保证。
+
+
 ## 词级字幕只在 Tauri 壳里加载（2026-11-30 实测）
 
 `subtitleCapability()`（`src/player-js/07-routes-pages.js`）的判定顺序：

@@ -43,7 +43,7 @@ const LIVE = {
 
 const ASR_MODEL_DEFAULT = 'en-mini';
 const OFFLINE_ASR_MODEL_DEFAULT = 'whisper-base-en';
-const prefs = { speed: 1, autoNext: false, remember: true, liveLead: LIVE_LEAD_DEFAULT, liveMse: true, volume: 1, volumeCap: 1, muted: false, asrModel: ASR_MODEL_DEFAULT, offlineAsrModel: OFFLINE_ASR_MODEL_DEFAULT, localDiarize: false, localDiarizeSpeakers: 4, queueOrder: 'sequential', skipAds: false, skipLevel: 2, skipSilence: false, loudness: false, skipChapterAds: false, modules: { discover: true, search: true, local: true, inbox: true, queue: true, history: true, stats: true, favorites: true, bookmarks: true, notes: true, listening: true, video: true, transcript: true, liveAsr: true, translate: true, floatWindow: true, chapters: true, offline: true, exportShare: true, study: true } };
+const prefs = { speed: 1, autoNext: false, remember: true, liveLead: LIVE_LEAD_DEFAULT, liveMse: true, volume: 1, volumeCap: 1, muted: false, asrModel: ASR_MODEL_DEFAULT, offlineAsrModel: OFFLINE_ASR_MODEL_DEFAULT, wifiOnlyDownload: true, localDiarize: false, localDiarizeSpeakers: 4, queueOrder: 'sequential', skipAds: false, skipLevel: 2, skipSilence: false, loudness: false, skipChapterAds: false, modules: { discover: true, search: true, local: true, inbox: true, queue: true, history: true, stats: true, favorites: true, bookmarks: true, notes: true, listening: true, video: true, transcript: true, liveAsr: true, translate: true, floatWindow: true, chapters: true, offline: true, exportShare: true, study: true } };
 function replacePrefs(next) {
   const source = next && typeof next === 'object' ? next : {};
   for (const key of Object.keys(prefs)) delete prefs[key];
@@ -66,8 +66,10 @@ const LIVE_HOST = (() => {
   return {
     kind: 'tauri',
     fetchRange: (url, from, to) => call('read_range', { url, from, to }),
-    asrPrepare: model => call('asr_prepare', { model: model || 'en-mini' }),
+    asrPrepare: (model, wifiOnly) => call('asr_prepare', { model: model || 'en-mini', wifiOnly: wifiOnly !== false }),
     asrModels: () => call('asr_models', {}),
+    // 电量/温度/内存/剩余空间：模型页做提示，4 GB 机型用它换默认档。
+    deviceStatus: () => call('device_status', {}),
     asrRemove: model => call('asr_remove', { model }),
     asrImport: path => call('asr_import', { path }),
     asrCancel: model => call('asr_cancel', { model }),

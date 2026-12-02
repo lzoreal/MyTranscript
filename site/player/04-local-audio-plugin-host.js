@@ -187,7 +187,7 @@ async function exportLocalAsrDiagnostic() {
     if (msg) msg.textContent = '导出失败：' + (e && e.message ? e.message : e);
   }
 }
-async function startLocalTranscribe(path) {
+async function startLocalTranscribe(path, force) {
   const msg = $('localAsrMsg');
   const btn = document.querySelector('[data-local-asr]');
   if (!cap('localTranscribe')) {
@@ -198,10 +198,12 @@ async function startLocalTranscribe(path) {
   const model = localAsrModelId();
   const diarize = !!prefs.localDiarize;
   const diarizeSpeakers = localDiarizeSpeakersValue();
-  if (btn) { btn.disabled = true; btn.textContent = '准备模型…'; }
+  if (btn) { btn.disabled = true; btn.textContent = force ? '正在预转写…' : '准备模型…'; }
+  if (force && msg) msg.textContent = '按你的选择继续预转写…';
+  if (!force) {
   if (msg) msg.textContent = '检查离线模型（首次会下载）…';
   try {
-    if (host() && typeof host().asrPrepare === 'function') await host().asrPrepare(model);
+    if (host() && typeof host().asrPrepare === 'function') await host().asrPrepare(model, prefs.wifiOnlyDownload !== false);
     if (diarize) {
       if (msg) msg.textContent = '检查分人模型（首次下载约 40 MB）…';
       const ds = await tauriHost().core.invoke('local_diarize_status');
@@ -215,13 +217,28 @@ async function startLocalTranscribe(path) {
     if (btn) { btn.disabled = false; btn.textContent = '整集预转写'; }
     return;
   }
+  }
   if (btn) { btn.disabled = true; btn.textContent = '正在预转写…'; }
-  tauriHost().core.invoke('local_transcribe_start', { path, model, diarize, diarizeSpeakers }).catch(err => {
-    if (msg) msg.textContent = '启动失败：' + (err && err.message ? err.message : err);
+  let launchFailed = false;
+  const failStart = err => {
+    launchFailed = true;
+    const text = (err && err.message ? String(err.message) : String(err)) || '未知错误';
+    if (msg) {
+      if (/已拦下/.test(text)) {
+        // 电量闸只拦一次：用户看到理由后可以点「仍然继续」自己担着跑。
+        msg.innerHTML = esc(text) + ' <button type="button" class="btn ghost small" data-local-force="1">仍然继续</button>';
+        const forceBtn = msg.querySelector('[data-local-force]');
+        if (forceBtn) forceBtn.dataset.localForce = path;
+      } else {
+        msg.textContent = '启动失败：' + text;
+      }
+    }
     if (btn) { btn.disabled = false; btn.textContent = '整集预转写'; }
-    return;
-  });
+  };
+  tauriHost().core.invoke('local_transcribe_start', { path, model, diarize, diarizeSpeakers, force: !!force }).catch(failStart);
   const timer = setInterval(async () => {
+    // 启动就被拦下（低电/过热）时不再覆盖提示，也不去读稿。
+    if (launchFailed) { clearInterval(timer); return; }
     let st;
     try { st = await tauriHost().core.invoke('local_transcribe_status'); } catch (e) { return; }
     const pct = Math.max(0, Math.min(99, Math.round(Number(st.pct) || 0)));
@@ -244,7 +261,8 @@ async function startLocalTranscribe(path) {
           ' · ' + done + (total ? ' / ' + total : '') +
           (chunks ? ' · ' + chunks + ' 块' : '');
       } else if (st.error) {
-        msg.textContent = '失败：' + st.error;
+        // 暂停不是失败：断点在，充电/降温后接着跑。
+        msg.textContent = /^已暂停/.test(String(st.error)) ? st.error : '失败：' + st.error;
       } else {
         const chunks = Number(st.chunks) || 0;
         const engine = st.engine === 'offline-whisper' ? '离线 Whisper'
@@ -265,7 +283,8 @@ async function startLocalTranscribe(path) {
     if (st.running) return;
     clearInterval(timer);
     if (st.error) {
-      if (btn) { btn.disabled = false; btn.textContent = '重新预转写'; }
+      const paused = /^已暂停/.test(String(st.error));
+      if (btn) { btn.disabled = false; btn.textContent = paused ? '继续预转写' : '重新预转写'; }
       return;
     }
     const item = state.current;

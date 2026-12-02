@@ -111,10 +111,14 @@ function loadLocalState() {
   app.seen = readJSON(SEEN_KEY, {}) || {};
   app.showPrefs = readJSON(SHOWPREFS_KEY, {}) || {};
   app.local = readJSON(LOCAL_KEY, []) || [];
-  replacePrefs(Object.assign({ speed: 1, autoNext: false, remember: true, liveLead: LIVE_LEAD_DEFAULT, liveMse: true, volume: 1, muted: false, asrModel: ASR_MODEL_DEFAULT, offlineAsrModel: OFFLINE_ASR_MODEL_DEFAULT, localDiarize: false, localDiarizeSpeakers: 4 }, readJSON(PREFS_KEY, {}) || {}));
+  replacePrefs(Object.assign({ speed: 1, autoNext: false, remember: true, liveLead: LIVE_LEAD_DEFAULT, liveMse: true, volume: 1, muted: false, asrModel: ASR_MODEL_DEFAULT, offlineAsrModel: OFFLINE_ASR_MODEL_DEFAULT, wifiOnlyDownload: true, localDiarize: false, localDiarizeSpeakers: 4 }, readJSON(PREFS_KEY, {}) || {}));
   prefsMirrorReady = restorePrefsMirror();
   // 恢复跑完补写一份：用户一次设置都没改就强杀，下次也有副本可读。
   prefsMirrorReady.then(() => mirrorPrefsNow()).catch(() => {});
+  // 设备读数（电量/温度/内存/剩余空间）异步带回来，本地页的默认档靠它定。
+  if (host() && typeof host().deviceStatus === 'function') {
+    host().deviceStatus().then(d => { app.device = d; }).catch(() => {});
+  }
   
   
   if (!readJSON('myt-liveMseOn', false)) {
