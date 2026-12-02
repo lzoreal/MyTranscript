@@ -1602,7 +1602,10 @@ function applyBlockLayout(col) {
       card.dataset.baseX = String(s.x);
       card.dataset.baseY = String(s.y);
     });
-    const ex = block.find(c => c.classList.contains('is-peek') || c.classList.contains('is-playing-tile'));
+    // 放大态优先于在播态：否则同一 12 格里只要有正在播放的块，
+    // 点别的封面只会拿到 is-peek 而锚点被在播块占走，格子不会变成 6×6。
+    const ex = block.find(c => c.classList.contains('is-peek')) ||
+      block.find(c => c.classList.contains('is-playing-tile'));
     if (!ex || block.length < BLOCK_SLOTS) {
       block.forEach((card, i) => {
         const s = tpl[i % tpl.length];
@@ -1973,6 +1976,11 @@ function rotateWallWorld(dir) {
 
 function blockHeightOf(col) {
   if (!col) return 0;
+  // 用整列实测高度均摊到块数，别再拿 gridAutoRows 推算：
+  // 后者算 788px，实测列高 3278/4≈820px，每次换行都会错位三十多像素。
+  const n = col.querySelectorAll('.pod-card').length;
+  const blocks = Math.max(1, Math.ceil(n / BLOCK_SLOTS));
+  if (col.offsetHeight) return Math.round(col.offsetHeight / blocks);
   const cs = getComputedStyle(col);
   const row = parseFloat(cs.gridAutoRows);
   const gap = parseFloat(cs.rowGap) || 0;
@@ -1985,7 +1993,8 @@ function rotateWallRows(dir) {
   const cols = wallColumns();
   if (!cols.length) return false;
   
-  if (sc.querySelector('#homeRecommended .pod-card.is-peek')) return false;
+  // 任意一列有放大块都先禁止换行，避免把正在看的块搬走。
+  if ((foliaPlane() || sc).querySelector('.pod-card.is-peek')) return false;
   const bh = blockHeightOf(cols[0]);
   if (!bh) return false;
   const cards = [...cols[0].querySelectorAll('.pod-card')];
@@ -2128,40 +2137,34 @@ function centerTileAnywhere(card, rect) {
   const reduced = typeof motionReduced === 'function' && motionReduced();
   foliaRecycleLock = Date.now() + 900;
   let r = rect || card.getBoundingClientRect();
-  const margin = 8;
-  for (let pass = 0; pass < 3; pass++) {
+  const maxTop = () => Math.max(0, sc.scrollHeight - sc.clientHeight);
+  for (let pass = 0; pass < 4; pass++) {
     const sr = sc.getBoundingClientRect();
     const maxLeft = Math.max(0, sc.scrollWidth - sc.clientWidth);
-    const vLeft = r.left - sr.left;
-    const wantLeft = sc.scrollLeft + vLeft - Math.max(0, (sc.clientWidth - r.width) / 2);
+    const wantLeft = sc.scrollLeft + (r.left - sr.left) - Math.max(0, (sc.clientWidth - r.width) / 2);
     const wantTop = sc.scrollTop + (r.top - sr.top) - Math.max(0, (sc.clientHeight - r.height) / 2);
-    const bounded = Math.min(maxLeft, Math.max(0, wantLeft));
-    const restLeft = vLeft + (bounded - sc.scrollLeft);
-    if (wantLeft >= 0 && wantLeft <= maxLeft) {
-      sc.scrollTo({ top: wantTop, left: wantLeft, behavior: reduced ? 'auto' : 'smooth' });
+    if (wantLeft >= -1 && wantLeft <= maxLeft + 1) {
+      foliaRecycleLock = Date.now() + 900;
+      sc.scrollTo({
+        top: Math.min(maxTop(), Math.max(0, wantTop)),
+        left: Math.min(maxLeft, Math.max(0, wantLeft)),
+        behavior: reduced ? 'auto' : 'smooth'
+      });
       return;
     }
-    if (restLeft >= margin && restLeft + r.width <= sc.clientWidth - margin) {
-      sc.scrollTo({ top: wantTop, left: bounded, behavior: reduced ? 'auto' : 'smooth' });
-      return;
-    }
+    // 目标列在墙的左右两端，滚不过去：把整面墙换一列再来一次，
+    // 而不是像旧版那样退化成“只保证离边 24px”。
     if (!rotateWallWorld(wantLeft < 0 ? 'left' : 'right')) break;
-    r = card.getBoundingClientRect();   
+    r = card.getBoundingClientRect();
   }
-  
   const sr = sc.getBoundingClientRect();
   const maxLeft = Math.max(0, sc.scrollWidth - sc.clientWidth);
-  const vLeft = r.left - sr.left;
-  const vRight = vLeft + r.width;
   const wantTop = sc.scrollTop + (r.top - sr.top) - Math.max(0, (sc.clientHeight - r.height) / 2);
-  const cap = Math.max(320, Number(foliaPlane()?.dataset.blockW) || sc.clientWidth);
-  let dLeft = 0;
-  if (vLeft < 24) dLeft = Math.max(-cap, vLeft - 24);
-  else if (vRight > sc.clientWidth - 24) dLeft = Math.min(cap, vRight - (sc.clientWidth - 24));
+  const wantLeft = sc.scrollLeft + (r.left - sr.left) - Math.max(0, (sc.clientWidth - r.width) / 2);
   foliaRecycleLock = Date.now() + 900;
   sc.scrollTo({
-    top: wantTop,
-    left: Math.min(maxLeft, Math.max(0, sc.scrollLeft + dLeft)),
+    top: Math.min(maxTop(), Math.max(0, wantTop)),
+    left: Math.min(maxLeft, Math.max(0, wantLeft)),
     behavior: reduced ? 'auto' : 'smooth'
   });
 }
@@ -2193,7 +2196,7 @@ function bindFoliaCamera(sc) {
       if (!W) return;
       
       const bh = blockHeightOf(sc.querySelector('#homeRecommended'));
-      if (bh && sc.scrollHeight > sc.clientHeight + bh * 2) {
+      if (bh && sc.scrollHeight > sc.clientHeight + bh * 0.9) {
         const maxTop = sc.scrollHeight - sc.clientHeight;
         if (sc.scrollTop > maxTop - bh * 0.72) {
           foliaRecycleLock = Date.now() + 320;
@@ -2211,6 +2214,23 @@ function bindFoliaCamera(sc) {
       else if (sc.scrollLeft > max - W * 0.55) { foliaRecycleLock = Date.now() + 300; rotateWallWorld('right'); }
     });
   });
+  // 滚到顶/底时浏览器不会再派发 scroll，光靠 scroll 事件永远换不了行。
+  // 这里在边界上直接吃 wheel：向上补满、向下补满，竖向循环才是真的无界。
+  sc.addEventListener('wheel', (e) => {
+    if (!homeActive() || foliaNarrow()) return;
+    if (Date.now() < foliaRecycleLock) return;
+    const bh = blockHeightOf(sc.querySelector('#homeRecommended'));
+    if (!bh) return;
+    const maxTop = sc.scrollHeight - sc.clientHeight;
+    if (maxTop <= bh) return;
+    if (e.deltaY < 0 && sc.scrollTop <= 1) {
+      foliaRecycleLock = Date.now() + 320;
+      if (rotateWallRows('up')) e.preventDefault();
+    } else if (e.deltaY > 0 && sc.scrollTop >= maxTop - 1) {
+      foliaRecycleLock = Date.now() + 320;
+      if (rotateWallRows('down')) e.preventDefault();
+    }
+  }, { passive: false });
 }
 
 let wallDragSuppressUntil = 0;
