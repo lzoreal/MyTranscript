@@ -923,13 +923,32 @@ sync();
     const active = document.activeElement;
     return !!(el && active && el.contains(active) && active.matches(':focus-visible'));
   };
-  const showNav = () => document.body.classList.remove('nav-auto-idle');
-  const showSearch = () => document.body.classList.remove('search-auto-idle');
+  const railHintEl = () => {
+    let el = document.querySelector('.rail-hint');
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'rail-hint';
+      el.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(el);
+    }
+    return el;
+  };
+  const setRailHint = (on) => {
+    const el = railHintEl();
+    if (el.classList.contains('is-on') === !!on) return;
+    el.classList.toggle('is-on', !!on);
+  };
+  // 静置态只落在侧栏和搜索条自己身上。以前挂 body，鼠标每碰一次底栏都要把整棵树
+  // （含 144 张海报卡）的样式重算一遍，展开/收起固定要付 100ms 的 long task。
+  const navIdle = () => !!sideEl()?.classList.contains('is-idle');
+  const showNav = () => { sideEl()?.classList.remove('is-idle'); setRailHint(false); };
+  const showSearch = () => searchEl()?.classList.remove('is-idle');
+  const clearIdle = () => { showNav(); showSearch(); };
   const arm = () => {
     if (timer) clearTimeout(timer);
     timer = 0;
     if (!isFolia()) {
-      document.body.classList.remove('nav-auto-idle', 'search-auto-idle');
+      clearIdle();
       navHover = false;
       searchHover = false;
       return;
@@ -937,10 +956,11 @@ sync();
     timer = setTimeout(() => {
       timer = 0;
       if (!isFolia()) return;
-      if (!navHover && !navFocused() && !document.body.classList.contains('nav-collapsed')) {
-        document.body.classList.add('nav-auto-idle');
-      }
-      if (!searchHover && !searchFocused()) document.body.classList.add('search-auto-idle');
+      const collapsed = document.body.classList.contains('nav-collapsed');
+      const navQuiet = !navHover && !navFocused() && !collapsed;
+      if (navQuiet) sideEl()?.classList.add('is-idle');
+      setRailHint(navQuiet && document.body.classList.contains('on-home'));
+      if (!searchHover && !searchFocused()) searchEl()?.classList.add('is-idle');
     }, IDLE);
   };
   const onMove = (e) => {
@@ -953,9 +973,9 @@ sync();
     const onSide = inside(side, e, 8, 8);
     const onSearch = inside(search, e, 18, 18);
     const onHome = document.body.classList.contains('on-home');
-    const railVisible = !document.body.classList.contains('nav-auto-idle');
+    const railShown = !navIdle();
     
-    const wantRail = edgeRail || (onSide && (!onHome || railVisible));
+    const wantRail = edgeRail || (onSide && (!onHome || railShown));
     if (!document.body.classList.contains('nav-collapsed') && wantRail) {
       showNav();
       navHover = true;
@@ -975,8 +995,7 @@ sync();
   document.addEventListener('pointerdown', (e) => {
     if (!isFolia()) return;
     const onHome = document.body.classList.contains('on-home');
-    const railVisible = !document.body.classList.contains('nav-auto-idle');
-    const railHit = e.clientX <= 8 || (inside(sideEl(), e, 8, 8) && (!onHome || railVisible));
+    const railHit = e.clientX <= 8 || (inside(sideEl(), e, 8, 8) && (!onHome || !navIdle()));
     
     if (!document.body.classList.contains('nav-collapsed') && railHit) { showNav(); navHover = true; arm(); }
     if (inside(searchEl(), e, 18, 18)) { showSearch(); searchHover = true; arm(); }
@@ -1002,7 +1021,7 @@ sync();
       timer = 0;
       navHover = false;
       searchHover = false;
-      document.body.classList.remove('nav-auto-idle', 'search-auto-idle');
+      clearIdle();
     }
   };
   new MutationObserver(syncTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });

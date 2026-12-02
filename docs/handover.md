@@ -3665,3 +3665,31 @@ localasr.rs → offline_asr.rs → libsherpa-onnx-c-api.so (JNI) → libonnxrunt
 `bh*0.5` 阈值、`scrollTop = bh0`、惯性 `-=`）。其余 `test_custom_themes.py` 9 项、`check_layers.py`、
 `test_arch.py`、`build_player_js.py --check` 全过；`check_ui.mjs --launch --diff` 17 通过 / 1 失败
 （仍是那条底栏 long task `[113, 91]`，已按用户决定不修），布局指纹与基线一致。
+### 底栏 long task：把静置态从 body 挪到元素，再量一次（同日四次装机）
+
+本轮先把「鼠标一晃整篇重算」这个假设测成了反的：
+
+- 用 `PerformanceObserver(longtask)` + CDP 逐项 A/B：**给 `.pod-card` 加一个假类**、**给 `body` 加一个假类**，
+  都是 0ms 长任务；只有 `#homeRecommended` 144 卡在场时**改 `.dock` 自己的状态**才有 70–90ms。
+  所以 100ms 不是 body 的 `nav-auto-idle` 引起的，是底栏自己换形态那一下。
+- 单次 toggle 的 tracing：`UpdateLayoutTree` 32ms + `Commit` 44ms，`Layout` 只 0.7ms、`Paint` 1ms。
+  即换形态本身不贵，贵的是**第一批样式重算 + 底栏重新合成**（玻璃层/backdrop 与下层墙面一起重提交）；
+  之后的过渡帧每帧只有 1ms。
+- 关掉过渡（`transition:none!important`）仍是 72–80ms；去 backdrop、去 box-shadow、`contain:paint`
+  全都无效——说明不是某一项可关的属性，是底栏这块合成层本身的代价。
+- 实测噪声很大：同一份代码 `check_ui.mjs` 在不同跑次给出 `[113,91]`、`[78,76]`、`[49,41]`、`[113,100]`。
+  这台机器 (`1180×880` 窗口 + 144 卡墙) 上，50ms 门禁已经不是「改一个 CSS 就能过」的量级。
+
+本轮真正落地的两处结构性改动（不改视觉、语义等价）：
+
+1. **静置态挂到元素上**：`body.nav-auto-idle` / `search-auto-idle` 拆成 `.sidebar.is-idle` 与
+   `#page-home .ledger-search.is-idle`；左侧那根「唤出侧栏」提示从 `#page-home::after` 改成真实元素
+   `.rail-hint`（JS 在 13-theme 里懒建，跟随 `is-idle` 开关）。7 套主题里只有 folia 用到这两个状态。
+2. **底栏展开从 `:hover / :focus-within` 选择器改成 `.dock.is-open`**：Blink 要为
+   `body:not(.player-open) .dock:not(:hover):not(:focus-within)` 这 42 处选择器在每次 hover 进出时重算；
+   现在由 `09-player-integration.js` 的 `bindDockOpen()` 读 `matches(':hover')` / `matches(':focus-within')`
+   落一个类，语义一致（指针进出、焦点进出都覆盖），视觉验收截图 `dock-collapsed.png` / `dock-open.png` 一致。
+
+**下一步（没做完的那步）**：要让门禁真的过，得换结构而不是调属性——底栏做成「两个固定尺寸的壳
+（收起壳 / 展开壳），交叉淡入 + 位移」，两边都不改尺寸、不重建合成层；或者把玻璃面板与内容壳拆开，
+只让内层 clip。前者要动骨架里的 dock 标记，属于单独一轮。

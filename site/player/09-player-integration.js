@@ -113,9 +113,32 @@ function mobileNarrow() {
   return typeof matchMedia === 'function' && matchMedia('(max-width: 900px)').matches;
 }
 
+// 底栏展开原来是 .dock:not(:hover):not(:focus-within) 这帮选择器驱动的。鼠标一进一出，
+// Blink 要为整篇文档（含 144 张海报卡）重算这批 :not(:hover) 匹配，实测展开 47ms、收起 91ms。
+// 改成自己判状态、只在自己的 class 上落一个 is-open：变贵的只剩底栏那一小块。
+// :hover / :focus-within 只在 matches() 里读，不参与样式选择器，就不会触发全局失效。
+function bindDockOpen() {
+  if (app.dockOpenBound) return;
+  app.dockOpenBound = true;
+  const sync = () => {
+    const dock = document.querySelector('.dock');
+    if (!dock) return;
+    const open = dock.matches(':hover') || dock.matches(':focus-within');
+    if (dock.classList.contains('is-open') === open) return;
+    dock.classList.toggle('is-open', open);
+  };
+  const later = () => requestAnimationFrame(sync);
+  document.addEventListener('pointerover', later, true);
+  document.addEventListener('pointerout', later, true);
+  document.addEventListener('focusin', later, true);
+  document.addEventListener('focusout', later, true);
+  later();
+}
+
 function bindLedgerUI() {
   if (app.ledgerBound) return;
   app.ledgerBound = true;
+  bindDockOpen();
   try { setNavCollapsed(localStorage.getItem('myt-nav-collapsed') === '1', false); } catch (e) { setNavCollapsed(false, false); }
   const wide = window.innerWidth >= 1200;
   ['series', 'notes'].forEach(name => {
