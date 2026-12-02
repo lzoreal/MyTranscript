@@ -742,7 +742,7 @@ function collapseTiles(except) {
   document.querySelectorAll('#homeRecommended .pod-card.is-peek').forEach(card => {
     if (card !== except) {
       closed = true;
-      flipTile(card, () => { card.classList.remove('is-peek'); restoreTileSpan(card); });
+      flipTile(card, () => { resetWallCameraShift(); card.classList.remove('is-peek'); restoreTileSpan(card); });
     }
   });
   
@@ -1136,7 +1136,7 @@ function bindTilePeek() {
     e.stopPropagation();
     setWallCursor(card, { pan: false });
     if (card.classList.contains('is-peek')) {
-      flipTile(card, () => { card.classList.remove('is-peek'); restoreTileSpan(card); });
+      flipTile(card, () => { resetWallCameraShift(); card.classList.remove('is-peek'); restoreTileSpan(card); });
       setTimeout(schedulePlayingSync, 320);
       return;
     }
@@ -2085,18 +2085,20 @@ function settleCenter(card) {
 function nudgeCenter(card, sc, tol = 24) {
   if (!sc) sc = wallScroller(card.closest('#homeRecommended'));
   if (!sc) return false;
+  resetWallCameraShift();
   const r = card.getBoundingClientRect(), sr = sc.getBoundingClientRect();
   const dx = (r.left + r.width / 2) - (sr.left + sc.clientWidth / 2);
   const dy = (r.top + r.height / 2) - (sr.top + sc.clientHeight / 2);
   if (Math.abs(dx) <= tol && Math.abs(dy) <= tol) return false;
   const maxLeft = Math.max(0, sc.scrollWidth - sc.clientWidth);
   const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+  const wantLeft = sc.scrollLeft + dx;
+  const wantTop = sc.scrollTop + dy;
+  const left = Math.min(maxLeft, Math.max(0, wantLeft));
+  const top = Math.min(maxTop, Math.max(0, wantTop));
+  wallCameraShift(top - wantTop);
   foliaRecycleLock = Date.now() + 900;
-  sc.scrollTo({
-    left: Math.min(maxLeft, Math.max(0, sc.scrollLeft + dx)),
-    top: Math.min(maxTop, Math.max(0, sc.scrollTop + dy)),
-    behavior: 'auto'
-  });
+  sc.scrollTo({ left, top, behavior: 'smooth' });
   return true;
 }
 function scheduleSettle(card) {
@@ -2132,14 +2134,37 @@ function centerTile(card, rect) {
   });
 }
 
+function wallCameraShift(dy) {
+  const plane = foliaPlane();
+  if (!plane) return;
+  if (!dy) { resetWallCameraShift(); return; }
+  plane.dataset.camShift = String(dy);
+  plane.style.transform = 'translate3d(0,' + dy + 'px,0)';
+}
+function resetWallCameraShift() {
+  const plane = foliaPlane();
+  if (!plane) return;
+  delete plane.dataset.camShift;
+  plane.style.removeProperty('transform');
+}
 function centerTileAnywhere(card, rect) {
   if (!card || !card.isConnected || !homeActive()) return;
   const sc = wallScroller(foliaWall() || card.closest('#homeRecommended'));
   if (!sc) { centerTile(card, rect); return; }
   const reduced = typeof motionReduced === 'function' && motionReduced();
+  // 相机可能正带着上一次的纵向补偿，先归零再量位置，避免越量越偏。
+  const hadShift = !!foliaPlane()?.dataset.camShift;
+  resetWallCameraShift();
   foliaRecycleLock = Date.now() + 900;
-  let r = rect || card.getBoundingClientRect();
+  let r = (!hadShift && rect) ? rect : card.getBoundingClientRect();
   const maxTop = () => Math.max(0, sc.scrollHeight - sc.clientHeight);
+  const settleTop = (wantTop) => {
+    const top = Math.min(maxTop(), Math.max(0, wantTop));
+    // 首/末块贴在墙的两端时滚不到正中：把整面墙临时平移补足，
+    // 放大块收起时再归零，平时墙上不会留空白。
+    wallCameraShift(top - wantTop);
+    return top;
+  };
   for (let pass = 0; pass < 4; pass++) {
     const sr = sc.getBoundingClientRect();
     const maxLeft = Math.max(0, sc.scrollWidth - sc.clientWidth);
@@ -2148,7 +2173,7 @@ function centerTileAnywhere(card, rect) {
     if (wantLeft >= -1 && wantLeft <= maxLeft + 1) {
       foliaRecycleLock = Date.now() + 900;
       sc.scrollTo({
-        top: Math.min(maxTop(), Math.max(0, wantTop)),
+        top: settleTop(wantTop),
         left: Math.min(maxLeft, Math.max(0, wantLeft)),
         behavior: reduced ? 'auto' : 'smooth'
       });
@@ -2165,7 +2190,7 @@ function centerTileAnywhere(card, rect) {
   const wantLeft = sc.scrollLeft + (r.left - sr.left) - Math.max(0, (sc.clientWidth - r.width) / 2);
   foliaRecycleLock = Date.now() + 900;
   sc.scrollTo({
-    top: Math.min(maxTop(), Math.max(0, wantTop)),
+    top: settleTop(wantTop),
     left: Math.min(maxLeft, Math.max(0, wantLeft)),
     behavior: reduced ? 'auto' : 'smooth'
   });
