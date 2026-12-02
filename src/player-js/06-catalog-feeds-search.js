@@ -643,7 +643,9 @@ function onlineRowHTML(result, rank) {
   const subscribed = subscribedShowForFeed(result.feedUrl);
   const show = { key: result.feedUrl, name: result.title, artwork: result.image };
   let action;
-  if (builtin) {
+  if (!result.feedUrl) {
+    action = '<span class="pill" title="这条榜单条目没能解析出订阅地址">仅榜单</span>';
+  } else if (builtin) {
     action = '<button class="btn small primary" data-online-builtin="' + esc(builtin.slug) + '">打开增强版</button>';
   } else if (subscribed) {
     action = '<button class="btn small ghost" data-online-open="' + esc(subscribed.slug) + '">已订阅</button>';
@@ -654,7 +656,8 @@ function onlineRowHTML(result, rank) {
     hostOf(result.feedUrl)].filter(Boolean).join(' · ');
   const rankHTML = rank === undefined || rank === null ? ''
     : '<span class="chart-rank' + (Number(rank) <= 3 ? ' top' : '') + '">' + esc(String(rank)) + '</span>';
-  return '<div class="online-row" data-online-detail="' + esc(result.feedUrl) + '" role="link" tabindex="0">' + rankHTML +
+  const detailAttr = result.feedUrl ? ' data-online-detail="' + esc(result.feedUrl) + '" role="link" tabindex="0"' : '';
+  return '<div class="online-row' + (result.feedUrl ? '' : ' is-static') + '"' + detailAttr + '>' + rankHTML +
     coverHTML(show, 'online-art', 300) +
     '<div class="online-body"><span class="online-title">' + esc(result.title) + '</span>' +
     '<span class="online-sub">' + esc(meta) + '</span>' +
@@ -823,7 +826,7 @@ function appleChartUrl(storefront) {
 async function fetchAppleChart(storefront) {
   let text;
   try {
-    text = await nativeText(appleChartUrl(storefront), 20000);
+    text = await nativeText(appleChartUrl(storefront), 8000);
   } catch (err) {
     throw new Error('Apple 榜单：' + (err.message || '请求失败'), { cause: err });
   }
@@ -845,18 +848,22 @@ async function fetchAppleChart(storefront) {
     appleUrl: item.url || '',
   }));
 }
-async function resolveAppleFeeds(rows, storefront) {
+/* keepUnresolved：解析订阅地址失败时保留榜单条目本身。
+   榜单（排名/封面/作者）比 feedUrl 更稳，丢了解析不该让整张榜变空。 */
+async function resolveAppleFeeds(rows, storefront, options = {}) {
+  const keepUnresolved = options.keepUnresolved === true;
   const ids = rows.map(row => row.appleId).filter(Boolean);
   const found = new Map();
+  let lookupFailed = false;
   for (let start = 0; start < ids.length; start += 50) {
     const chunk = ids.slice(start, start + 50);
     try {
       const doc = await fetchJson('https://itunes.apple.com/lookup?id=' + chunk.join(',') +
-        '&entity=podcast&country=' + encodeURIComponent(storefront), {}, 10000);
+        '&entity=podcast&country=' + encodeURIComponent(storefront), {}, 6000);
       (Array.isArray(doc?.results) ? doc.results : []).forEach(item => {
         if (item?.feedUrl) found.set(String(item.collectionId), item);
       });
-    } catch (e) {  }
+    } catch (e) { lookupFailed = true; }
   }
   const resolved = rows.map(row => {
     const item = found.get(row.appleId);
@@ -871,8 +878,9 @@ async function resolveAppleFeeds(rows, storefront) {
       genre: item.primaryGenreName || row.genre,
       episodeCount: Number(item.trackCount) || 0,
     };
-  }).filter(row => row.feedUrl);
-  return { rows: resolved, skipped: rows.length - resolved.length };
+  }).filter(row => keepUnresolved || row.feedUrl);
+  const unresolved = resolved.filter(row => !row.feedUrl).length;
+  return { rows: resolved, skipped: rows.length - resolved.length, unresolved, lookupFailed };
 }
 function appleGenreChartUrl(storefront, genreId) {
   return 'https://itunes.apple.com/' + encodeURIComponent(storefront) +
@@ -881,7 +889,7 @@ function appleGenreChartUrl(storefront, genreId) {
 async function fetchAppleGenreChart(storefront, genreId) {
   let text;
   try {
-    text = await nativeText(appleGenreChartUrl(storefront, genreId), 20000);
+    text = await nativeText(appleGenreChartUrl(storefront, genreId), 8000);
   } catch (err) {
     throw new Error('Apple 分类榜：' + (err.message || '请求失败'), { cause: err });
   }
@@ -913,6 +921,16 @@ function ensureChartCategories() {
   if (!chart.categories.length) chart.categories = CHART_CATEGORIES;
   return chart.categories;
 }
+/* 整体读取时限：单请求超时之外还要有总预算，
+   否则「榜单读取中」会无限转下去（实测网络抖动时卡 17 秒没有任何反馈）。 */
+const CHART_DEADLINE_MS = 12000;
+function chartDeadline(promise, ms, message) {
+  let timer = 0;
+  const expiry = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, expiry]).finally(() => clearTimeout(timer));
+}
 async function loadChart(force = false) {
   ensureChartState();
   if (!chartSupported()) return;
@@ -921,34 +939,41 @@ async function loadChart(force = false) {
   const key = chartRowsKey(chart.storefront, chart.category);
   const cached = readJSON(key, null);
   if (!force && Array.isArray(cached?.rows) && cached.rows.length && Date.now() - (Number(cached.at) || 0) < CHART_TTL) {
-    Object.assign(chart, { rows: cached.rows, at: Number(cached.at) || 0, loading: false, error: '', note: '' });
+    Object.assign(chart, { rows: cached.rows, at: Number(cached.at) || 0, loading: false, error: '', note: '', stage: '' });
     renderChartPanel();
     return;
   }
   const seq = ++chart.seq;
-  Object.assign(chart, { loading: true, error: '', note: '' });
+  Object.assign(chart, { loading: true, error: '', note: '', stage: '正在读取 Apple 榜单…' });
   renderChartPanel();
   if (!chart.categories.length) ensureChartCategories();
-  try {
-    let rows;
-    let note = '';
+  const setStage = stage => {
+    if (seq !== chart.seq) return;
+    chart.stage = stage;
+    renderChartPanel();
+  };
+  const work = (async () => {
+    const storefront = chart.storefront;
+    let ranking;
     if (chart.category) {
       ensureChartCategories();
       if (!chart.categories.some(cat => cat.id === chart.category)) throw new Error('分类榜暂不可用');
-      const storefront = chart.storefront;
-      const result = await resolveAppleFeeds(
-        await fetchAppleGenreChart(storefront, chart.category), storefront);
-      rows = result.rows;
-      if (result.skipped) note = result.skipped + ' 条未能解析订阅地址，已跳过';
+      ranking = await fetchAppleGenreChart(storefront, chart.category);
     } else {
-      const storefront = chart.storefront;
-      const result = await resolveAppleFeeds(await fetchAppleChart(storefront), storefront);
-      rows = result.rows;
-      if (result.skipped) note = result.skipped + ' 条未能解析订阅地址，已跳过';
+      ranking = await fetchAppleChart(storefront);
     }
+    if (!ranking.length) throw new Error('该地区榜单暂无数据');
+    setStage('正在解析订阅地址（' + ranking.length + ' 条）…');
+    return await resolveAppleFeeds(ranking, storefront, { keepUnresolved: true });
+  })();
+  try {
+    const result = await chartDeadline(work, CHART_DEADLINE_MS, '读取超时（超过 ' + CHART_DEADLINE_MS / 1000 + ' 秒），网络较慢或该地区榜单暂不可用');
     if (seq !== chart.seq) return;
+    const rows = result.rows;
     if (!rows.length) throw new Error('榜单暂无数据');
-    Object.assign(chart, { rows, at: Date.now(), loading: false, error: '', note });
+    let note = '';
+    if (result.unresolved) note = result.unresolved + ' 条订阅地址未解析，暂时只能查看榜单';
+    Object.assign(chart, { rows, at: Date.now(), loading: false, error: '', note, stage: '' });
     writeJSON(key, { at: chart.at, rows });
   } catch (err) {
     if (seq !== chart.seq) return;
@@ -956,6 +981,7 @@ async function loadChart(force = false) {
     const hasFallback = Array.isArray(fallback?.rows) && fallback.rows.length;
     Object.assign(chart, {
       loading: false,
+      stage: '',
       rows: hasFallback ? fallback.rows : [],
       at: hasFallback ? (Number(fallback.at) || 0) : 0,
       error: (err?.message || '榜单加载失败') + (hasFallback ? '（显示上次缓存）' : ''),
@@ -1029,6 +1055,11 @@ function renderChartPanel() {
       : 'Apple Podcasts 总榜 · ' + chartStoreName(chart.storefront) + ' · 前 50');
     if (chart.at) parts.push('更新于 ' + chartUpdatedAt(chart.at));
     if (chart.note) parts.push(chart.note);
+    else {
+      /* 缓存复用的榜单不带 note，但仍会有「仅榜单」行，口径要从行本身推。 */
+      const statics = (chart.rows || []).filter(row => !row.feedUrl).length;
+      if (statics) parts.push(statics + ' 条订阅地址未解析，暂时只能查看榜单');
+    }
     meta.textContent = parts.join(' · ');
   }
   const errBox = $('chartError');
@@ -1045,12 +1076,12 @@ function renderChartPanel() {
   const box = $('chartResults');
   if (!box) return;
   if (chart.loading) {
-    box.innerHTML = '<div class="online-state">' + loaderHTML('正在读取榜单…') + '</div>';
+    box.innerHTML = '<div class="online-state">' + loaderHTML(chart.stage || '正在读取榜单…') + '</div>';
     return;
   }
   if (!chart.rows.length) {
     if (!chart.error) setTimeout(() => loadChart(false), 0);
-    box.innerHTML = '<div class="online-state">还没有榜单数据。' +
+    box.innerHTML = chart.error ? '' : '<div class="online-state">还没有榜单数据。' +
       '<div style="margin-top:10px"><button class="btn ghost small" data-retry-chart>重试</button></div></div>';
     return;
   }

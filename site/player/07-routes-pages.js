@@ -1533,7 +1533,13 @@ function shuffle(list) {
 }
 
 function blockTemplateOf(col, block) {
-  const seed = ((Number(col.dataset.wallVariant || 0) * 2654435761) + block * 40503) >>> 0;
+  // 模板必须跟着「块相位」走，不能只认块序号：竖轴换行时整块卡片会整体上移一格，
+  // 若模板仍按 0/1/2/3 取，同样的卡换个块序号就换一套尺寸，屏幕看起来像整墙重排。
+  // 让 slot = phase + 块序号，换行时 phase 同步 ±1，屏幕上每一块的形状就不会变。
+  const slots = BLOCK_TEMPLATES.length;
+  const phase = Number(col.dataset.blockPhase || 0);
+  const slot = ((block + phase) % slots + slots) % slots;
+  const seed = ((Number(col.dataset.wallVariant || 0) * 2654435761) + slot * 40503) >>> 0;
   let h = (seed ^ (seed >>> 15)) * 2246822519; h >>>= 0;
   h = (h ^ (h >>> 13)) * 3266489917; h >>>= 0;
   const tpl = BLOCK_TEMPLATES[h % BLOCK_TEMPLATES.length];
@@ -1919,6 +1925,10 @@ function setupFoliaPlane() {
     
     sc.style.scrollBehavior = 'auto';
     sc.scrollLeft = W;
+    // 竖轴也错开一格：让上下两侧都留着一块内容，开屏就看不到墙的顶边，
+    // 往下滚也有东西可回，不用等第一次换行才「接上」。
+    const bh0 = blockHeightOf(host);
+    if (bh0 && sc.scrollTop < bh0 * 0.5 && sc.scrollHeight > sc.clientHeight + bh0) sc.scrollTop = bh0;
     sc.style.scrollBehavior = '';
     sc.dataset.foliaCamera = '1';
     bindFoliaCamera(sc);
@@ -1992,14 +2002,21 @@ function blockHeightOf(col) {
   if (!col) return 0;
   // 用整列实测高度均摊到块数，别再拿 gridAutoRows 推算：
   // 后者算 788px，实测列高 3278/4≈820px，每次换行都会错位三十多像素。
+  // 但列高里含栅格底部的 128px 留白，那 128px 是给最后一次换行留的跑道，
+  // 摊到每块会多算 32px —— 换行补偿多走 32px，滚到第四次就漂满一屏黑边。
   const n = col.querySelectorAll('.pod-card').length;
   const blocks = Math.max(1, Math.ceil(n / BLOCK_SLOTS));
-  if (col.offsetHeight) return Math.round(col.offsetHeight / blocks);
+  if (col.offsetHeight) {
+    const cs = getComputedStyle(col);
+    const padT = parseFloat(cs.paddingTop) || 0;
+    const padB = parseFloat(cs.paddingBottom) || 0;
+    return Math.round((col.offsetHeight - padT - padB) / blocks);
+  }
   const cs = getComputedStyle(col);
   const row = parseFloat(cs.gridAutoRows);
   const gap = parseFloat(cs.rowGap) || 0;
   if (!row || !Number.isFinite(row)) return 0;
-  return Math.round((row + gap) * BLOCK_ROWS);
+  return Math.round((row + gap) * BLOCK_ROWS - gap);
 }
 function rotateWallRows(dir) {
   const sc = wallScroller(foliaWall());
@@ -2030,9 +2047,18 @@ function rotateWallRows(dir) {
     sc.style.scrollBehavior = prevBehavior;
     return false;
   }
+  // 块相位跟着移动方向走一格：下移后原来的第 2 块成为第 1 块，
+  // 让它的形状模板跟着过来，屏幕上就不会出现整墙重排。
+  cols.forEach(col => {
+    const phase = Number(col.dataset.blockPhase || 0) + (dir === 'down' ? 1 : -1);
+    col.dataset.blockPhase = String(((phase % 4) + 4) % 4);
+  });
   cols.forEach(col => applyBlockLayout(col));
-  
-  sc.scrollTop = Math.max(0, sc.scrollTop + (dir === 'down' ? -bh : bh));
+  const before = sc.scrollTop;
+  sc.scrollTop = Math.max(0, before + (dir === 'down' ? -bh : bh));
+  // 拖拽平移用的是 pointerdown 时的锚点，换行补偿后必须同步挪锚点，
+  // 否则下一次 pointermove 会按旧锚点把内容拽回来，底部来回抖、永远推不到头。
+  if (wallDragNudge) wallDragNudge(sc.scrollTop - before);
   sc.style.scrollBehavior = prevBehavior;
   foliaRecycleLock = Date.now() + 300;
   return true;
@@ -2210,6 +2236,7 @@ function centerTileAnywhere(card, rect, opts) {
 }
 
 let foliaRecycleLock = 0;
+let wallDragNudge = null;   // 换行补偿后同步拖拽锚点，见 rotateWallRows
 function bindFoliaCamera(sc) {
   if (!sc || sc.dataset.foliaRecycle === '1') return;
   sc.dataset.foliaRecycle = '1';
@@ -2243,7 +2270,9 @@ function bindFoliaCamera(sc) {
           rotateWallRows('down');
           return;
         }
-        if (sc.scrollTop > 0 && sc.scrollTop < bh * 0.72) {
+        // 上边界只在「真的快到顶」时补行：0.5 块以内。
+        // 原来是 0.72 块，等于从顶端滑 380px 就判到顶，一上手就被 +820 往前跳一格。
+        if (sc.scrollTop < bh * 0.5) {
           foliaRecycleLock = Date.now() + 320;
           rotateWallRows('up');
           return;
@@ -2296,6 +2325,7 @@ function bindWallDragPan(sc) {
     }, true);
   }
   let drag = null, inertia = 0, vx = 0, vy = 0;
+  wallDragNudge = (delta) => { if (drag && delta) drag.top += delta; };
   let savedBehavior = null;   
   const restoreBehavior = () => {
     if (savedBehavior === null) return;
@@ -2348,8 +2378,10 @@ function bindWallDragPan(sc) {
     const step = (now) => {
       const dt = Math.min(50, now - last);
       last = now;
-      sc.scrollLeft += px * dt / 1000;
-      sc.scrollTop += py * dt / 1000;
+      // 内容跟着手指走：手指往左上，滚动量往右下加。指针速度的符号和滚动方向相反，
+      // 直接 += 会让惯性倒着跑——每次甩手都被弹回原处，这就是竖轴「推不到底」的直接原因。
+      sc.scrollLeft -= px * dt / 1000;
+      sc.scrollTop -= py * dt / 1000;
       px *= 0.94; py *= 0.94;
       if (Math.hypot(px, py) < 40) { inertia = 0; restoreBehavior(); return; }
       inertia = requestAnimationFrame(step);

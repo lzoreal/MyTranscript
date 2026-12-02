@@ -1310,6 +1310,48 @@ assert.deepStrictEqual(ids(filterCatalogShows(shows, { transcripts: true })), ['
             self.assertIn(needle, page)
 
 
+class PlayerChartLoadTests(unittest.TestCase):
+    """榜单首屏：整体时限 + 阶段提示 + 解析失败不吞掉榜单本身。
+
+    实测网络抖一下时旧实现会转 17 秒「正在读取榜单…」，然后只剩一句
+    「还没有榜单数据」——既没说是超时，也没告诉用户能重试。
+    """
+
+    def test_load_has_a_whole_chart_deadline(self):
+        src = (ROOT / "src" / "player-js" / "06-catalog-feeds-search.js").read_text(encoding="utf-8")
+        self.assertIn("const CHART_DEADLINE_MS = 12000;", src)
+        self.assertIn("function chartDeadline(", src)
+        block = src[src.index("async function loadChart("):src.index("function syncDiscoverTabs")]
+        self.assertIn("await chartDeadline(work, CHART_DEADLINE_MS", block, "整条读取链路没有总预算")
+        self.assertIn("Promise.race([promise, expiry])", src, "整体时限不是靠 race 实现的")
+        self.assertIn("clearTimeout(timer)", src, "守时的定时器没有回收")
+
+    def test_single_requests_fail_fast(self):
+        src = (ROOT / "src" / "player-js" / "06-catalog-feeds-search.js").read_text(encoding="utf-8")
+        self.assertIn("nativeText(appleChartUrl(storefront), 8000)", src, "榜单请求超时太长，用户等不到反馈")
+        self.assertIn("nativeText(appleGenreChartUrl(storefront, genreId), 8000)", src)
+        self.assertNotIn("nativeText(appleChartUrl(storefront), 20000)", src)
+
+    def test_stage_text_and_recovery_on_lookup_failure(self):
+        src = (ROOT / "src" / "player-js" / "06-catalog-feeds-search.js").read_text(encoding="utf-8")
+        self.assertIn("正在读取 Apple 榜单…", src)
+        self.assertIn("正在解析订阅地址（", src)
+        self.assertIn("loaderHTML(chart.stage || '正在读取榜单…')", src, "加载态没有用阶段文案")
+        self.assertIn("keepUnresolved: true", src, "解析失败会把整张榜清空")
+        self.assertIn("条订阅地址未解析，暂时只能查看榜单", src)
+        self.assertIn("读取超时（超过 ' + CHART_DEADLINE_MS / 1000 + ' 秒）", src)
+
+    def test_rows_without_feed_url_are_not_clickable(self):
+        src = (ROOT / "src" / "player-js" / "06-catalog-feeds-search.js").read_text(encoding="utf-8")
+        row = src[src.index("function onlineRowHTML"):src.index("function onlineDetailHTML")]
+        self.assertIn("result.feedUrl ? ' data-online-detail=\"'", row, "没有订阅地址的行不应可点开")
+        self.assertIn("' is-static'", row)
+        self.assertIn("仅榜单", row)
+        css = (ROOT / "site" / "player.css").read_text(encoding="utf-8")
+        self.assertIn(".online-row.is-static{cursor:default}", css)
+
+
+
 class PlayerTranscriptCoverageTests(unittest.TestCase):
     HARNESS = """
 const assert = require('assert');
@@ -1836,6 +1878,32 @@ class PlayerSeamTests(unittest.TestCase):
         self.assertNotIn("document.addEventListener('hashchange'", routes)
         built = (SITE / "player" / "07-routes-pages.js").read_text(encoding="utf-8")
         self.assertIn("window.addEventListener('hashchange', () => updateLocateBtn())", built)
+
+
+    def test_folia_wall_vertical_loop_is_seamless(self):
+        """海报墙竖轴循环：换行只平移一格，不重排整墙，也不把滚动位置算错。
+
+        三个实测过的坑：模板只认块序号（换行后同卡换尺寸=整墙重排）、
+        块高把栅格底部 128px 跑道摊进每块（每次多补 32px）、拖拽锚点不跟补偿走
+        （底部来回抖、推不到底）。
+        """
+        routes = (self.parts / "07-routes-pages.js").read_text(encoding="utf-8")
+        # 模板按相位取，换行时相位同步 ±1
+        self.assertIn("const slot = ((block + phase) % slots + slots) % slots;", routes)
+        self.assertIn("col.dataset.blockPhase = String(((phase % 4) + 4) % 4);", routes)
+        # 块高要扣掉栅格底部留白，否则每换一行漂 32px
+        self.assertIn("return Math.round((col.offsetHeight - padT - padB) / blocks);", routes)
+        # 拖拽锚点跟着换行补偿同步
+        self.assertIn("wallDragNudge(sc.scrollTop - before)", routes)
+        self.assertIn("wallDragNudge = (delta) => { if (drag && delta) drag.top += delta; };", routes)
+        # 上边界只在 0.5 块内补行，且开屏竖轴错开一格，不露墙的顶边
+        self.assertIn("if (sc.scrollTop < bh * 0.5) {", routes)
+        self.assertIn("sc.scrollTop = bh0;", routes)
+        # 惯性方向与指针速度相反，写反了每次甩手都被弹回原处
+        self.assertIn("sc.scrollTop -= py * dt / 1000;", routes)
+        self.assertNotIn("sc.scrollTop += py * dt / 1000;", routes)
+        built = (SITE / "player" / "07-routes-pages.js").read_text(encoding="utf-8")
+        self.assertIn("const slot = ((block + phase) % slots + slots) % slots;", built)
 
 
 if __name__ == "__main__":

@@ -3566,3 +3566,102 @@ localasr.rs → offline_asr.rs → libsherpa-onnx-c-api.so (JNI) → libonnxrunt
 **已知未修**：`check_ui.mjs` 的「展/收过程无 long task」在这次内容下稳定报 ~100ms
 （旧 exe 同样报，A/B 换回 46px 留白也一样），是当前播放单集的大封面在 dock 展开时的绘制，
 不是这三处改动引入。下次换小封面或单独查该条时再定位。
+
+## 海报墙字幕板与榜单读取（2026-12-03 续）
+
+### 海报墙：标题不再压在封面上
+
+- **症状**：1180×880 真机截图上，6 张卡的节目名出现两份（封面自己印一份，卡片又在左下角叠一份），
+  序号角标也常压着封面里的标题字。
+- **做法**（`themes/folia-poster.css`）：`.pod-card-main` 的 `padding` 归零，序号从左上角浮块
+  改到 `.pod-card-main::before` 走文档流（accent 小字 + 16px 顶部渐隐）；标题与分类行各铺一块
+  `rgba(7,7,9,.95)` 的字幕板，封面只露在图的上半部分。
+- **两个坑**：
+  - 标题的纵向 `padding` 会让 `-webkit-line-clamp: 3` 多露出第 4 行，所以纵向留白挪到序号带
+    与分类行，标题只留左右 padding；
+  - `text-wrap: balance` 会把「The Aspiring Psychologist Podcast」断成三行等长，字幕板撑到
+    卡片一半高；改 `pretty` 后按宽度自然断行。
+- **播放态**：板顶加 3px accent 压条，右下「● 正在播放」胶囊换成半透明白描边，
+  `.pod-meta` 给右侧让 104px，分类行不会被压住。
+- **构建链**：`python scripts/build_theme_packs.py` 回写 `themes/folia-poster.json` 与
+  `site/themes-defaults.js`（rev 随之变化）→ `cargo build` → 重启；已存在的默认卡靠
+  `seedDefaultThemePacks()` 的 rev 比对刷新。
+- **验收**：`tests/test_custom_themes.py::test_folia_wall_caption_is_a_plate` 锁住字幕板底色、
+  序号回文档流、旧浮块已删除、主题包与源文件同步。
+
+### 榜单：整体时限、阶段提示、解析失败不再清空榜单
+
+- **实测**：冷启动进发现页，「正在读取榜单…」转了 17 秒，然后只剩一句「还没有榜单数据。重试」；
+  `#chartError` 里其实是 `Apple 榜单：请求超时`。原因是单请求给了 20s，整条链路没有总预算，
+  失败文案也不说是超时。
+- **改法**（`06-catalog-feeds-search.js`）：
+  - `CHART_DEADLINE_MS = 12000` + `chartDeadline()`（`Promise.race`，finally 清定时器）；
+  - 单请求 20s → 8s，lookup 10s → 6s；
+  - 加载态分两段文案：`正在读取 Apple 榜单…` / `正在解析订阅地址（50 条）…`；
+  - `resolveAppleFeeds(rows, storefront, { keepUnresolved: true })`：订阅地址解析失败也保留
+    榜单条目，行上标「仅榜单」、去掉 `data-online-detail`（不可点开）并加 `.is-static` 光标；
+  - 空态不再和错误态抢同一块：有 error 时结果区留空，错误箱给出原因 + 重试。
+- **验收**：`tests/test_player.py::PlayerChartLoadTests`（4 项）锁住总时限、单请求预算、阶段文案、
+  `keepUnresolved`、无 feedUrl 的行不可点。
+
+### 仍未修：底栏展开那一下约 100ms 的 long task
+
+按 `check_ui.mjs` 的同一动作抓了一次 DevTools trace，一次悬停里两个长任务 122ms / 92ms，
+构成是：`UpdateLayoutTree` 56ms、`IntersectionObserverController::computeIntersections` 28.7ms、
+`Commit` 116ms、`Layerize` 30ms。
+
+**触发点不是 dock 自己的动画**：鼠标移动会摘掉 `body.nav-auto-idle`（离开底栏时再加回），
+改 `<body>` 的 class 会让整墙 144 张卡（约 2000 个节点）重算样式，144 个 IntersectionObserver
+目标也会重算一次。
+
+排除过的方向（都没有稳定收益，方差 65–150ms，受机器负载影响）：去掉 dock 阴影与
+`backdrop-filter`、去掉 `clip-path` 过渡、`contain` / `content-visibility` 加在卡片上、
+整面墙 `display:none`（仍 ~65–70ms）。
+
+下一步方向：把 `nav-auto-idle` / `search-auto-idle` 这两个状态从 `<body>` 挪到真正受影响的
+元素（`.sidebar`、搜索条）上，让鼠标空闲不再触发整树样式失效——这要同时改 7 套主题的 CSS，
+单独一轮做。
+
+### 收尾：库页同口径、首页压深去掉、榜单注记从行推（同日二次装机）
+
+- **库页（`#page-library`）**：字幕板的 `padding` 原来留 `14px 14px 12px`，板子内缩像卡里套了一块黑框；
+  与首页统一为 `padding: 0`，序号带 `16px 12px 5px`、标题左右 `12px`、分类行 `2px 12px 10px`，
+  板子直接铺满卡宽。
+- **首页（`#homeRecommended`）**：`::after` 的旧重渐变（`0.04 → 0.34 → 0.96`）降到 `0 → 0.16 → 0.42`，
+  标题 `text-shadow` 归零。0.96 的黑底会把封面下半截整块吃掉，而字已经坐在板上，阴影只会发糊。
+- **榜单注记**：`writeJSON` 只存 `{at, rows}`，重启后复用缓存时 `chart.note` 是空串，但行上仍有
+  「仅榜单」——只剩标记没有解释。`renderChartPanel` 改成 `chart.note` 为空时按
+  `rows.filter(row => !row.feedUrl).length` 现算一句「N 条订阅地址未解析，暂时只能查看榜单」。
+- **验收**：`tests/test_player.py` 108 项、`tests/test_custom_themes.py` 9 项、`check_layers.py`、
+  `test_arch.py`、`build_player_js.py --check` 全过；`check_ui.mjs --launch` 16 通过 / 1 失败，
+  失败的仍是上面那条底栏 long task（`[103, 79]`）。布局基线已用 `--update-baseline` 落在
+  `.tmp-ui-audit/ui-check/layout.json`（未提交）。
+- **装机**：exe 写入时间 2026-12-03 03:51；截图 `docs/design-pass-assets/windows-ux-2026-12-03/`
+  的 `wall-home-shipped.png`、`wall-library-shipped.png`、`wall-discover-shipped.png`、
+  `wall-podcast-shipped.png`，对照 `wall-before-titles-on-art.png`（旧设计：标题压封面、双份标题）。
+### 竖轴真正闭环：海报墙「上下无限」（同日三次装机）
+
+用户问的是「为什么还不是上下无限」。实测不是动画问题，是**换行时整墙重排**，共四处：
+
+1. **模板只认块序号**：`blockTemplateOf` 的 seed 只有 `wallVariant*2654435761 + b*40503`。竖轴换行把
+   首块挪到末尾后，每一块的序号整体前移一格 → 屏幕上每块都换模板，同一张 99% Invisible 从
+   294×195 变成 589×392，视觉是「整墙重排」而不是「上移一格」。
+   改：`col.dataset.blockPhase` + `slot = ((block + phase) % slots + slots) % slots`，`rotateWallRows`
+   里 down `+1` / up `-1`，并把 `applyBlockLayout` 放到改相位**之后**。
+2. **块高算错 32px**：`blockHeightOf` 用 `col.offsetHeight / blocks`，而列高含 `#homeRecommended` 的
+   `padding: 0 0 128px` 跑道，3278/4 = 820，真实块距实测 788。每次换行多补 32px，几轮就漂满一屏。
+   改：扣 `paddingTop` / `paddingBottom` 再除。
+3. **上边界阈值过宽**：`sc.scrollTop < bh * 0.72`（≈590px），从顶端滑 380px 就被判「到顶」直接 +820。
+   改成 `bh * 0.5`；并在 `setupFoliaPlane` 开屏 `sc.scrollTop = bh0` 先错开一格，让首屏就能往上推。
+4. **拖拽惯性方向反了**：`end()` 里 `sc.scrollTop += py * dt / 1000`，而 `px/py` 是指针速度，与滚动
+   方向相反 —— 每次甩手都被弹回原处（实测连续 14 次上滑，scrollTop 只在 1000–1700 之间循环）。这是
+   「推不到底」的直接原因。改 `-=`。另：拖拽锚点 `drag.top` 在换行补偿后没有跟着修正，下一次
+   `pointermove` 会按旧锚点写回，改为模块级 `wallDragNudge(delta)` 在补偿后同步锚点。
+
+**验收**：`seamtest.mjs` 在 t=1900 触发换行（→1232）后，在场 10 张卡尺寸全不变、只整体位移 −120；
+连续拖拽 14 次 scrollTop 从 788 一路推进（1349 / 1909 / 换行 → 1678 / 1413 …），不再原地弹回；
+向上拖拽 10 次在 468–1144 之间持续换行，没有硬顶。`tests/test_player.py` **109 项**（新增
+`test_folia_wall_vertical_loop_is_seamless`，锁相位模板、块高扣 padding、`wallDragNudge`、
+`bh*0.5` 阈值、`scrollTop = bh0`、惯性 `-=`）。其余 `test_custom_themes.py` 9 项、`check_layers.py`、
+`test_arch.py`、`build_player_js.py --check` 全过；`check_ui.mjs --launch --diff` 17 通过 / 1 失败
+（仍是那条底栏 long task `[113, 91]`，已按用户决定不修），布局指纹与基线一致。

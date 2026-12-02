@@ -315,6 +315,39 @@ class CustomThemeTests(unittest.TestCase):
         self.assertIn("dataset.skel", theme, "themeSkeleton 必须读 skel")
         self.assertIn("String(preset.id || '') === current", theme, "themePacks 要标出当前卡")
 
+    def test_folia_wall_caption_is_a_plate(self):
+        """海报墙的标题要落在单独的字幕板上，不能直接压在封面图上。
+
+        封面自己就印着节目名，标题叠在图上会出现同名两份、序号角标压住封面字。
+        现在的做法：序号进字幕板（.pod-card-main::before 走文档流）、标题与分类行
+        各铺同一块近黑板色，封面只露在图的上半部分。
+        """
+        import json
+
+        css = (ROOT / "themes" / "folia-poster.css").read_text(encoding="utf-8")
+        pack = json.loads((ROOT / "themes" / "folia-poster.json").read_text(encoding="utf-8"))
+        self.assertNotIn("</style", pack["css"].lower())
+        title = css[css.index(".pod-card .pod-card-main > strong {"):]
+        title = title[:title.index("}")]
+        self.assertIn("background: rgba(7, 7, 9, 0.95);", title, "标题没有铺字幕板底色")
+        self.assertIn("padding: 0 16px;", title, "标题的纵向内边距会撑出 -webkit-line-clamp 之外的行")
+
+        meta = css[css.index(".pod-card .pod-meta {"):]
+        meta = meta[:meta.index("}")]
+        self.assertIn("background: rgba(7, 7, 9, 0.95);", meta, "分类行与标题板不同色，会露出接缝")
+
+        number = css[css.index(".pod-card .pod-card-main::before {"):]
+        number = number[:number.index("}")]
+        self.assertIn("content: counter(folia-poster", number, "序号没有渲染")
+        self.assertIn("position: relative;", number, "序号必须回到文档流里，否则会浮在封面字上")
+        self.assertIn("align-self: stretch;", number, "序号带没有铺满板宽")
+
+        self.assertNotIn("top: 14px;\n  left: 14px;", css, "旧的左上角序号浮块还在")
+
+        # 打包后的主题包要与源文件同步（build_theme_packs.py 的产物）
+        self.assertIn("counter(folia-poster", pack["css"], "themes/folia-poster.json 未重新生成")
+        self.assertIn("rgba(7, 7, 9, 0.95)", pack["css"], "themes/folia-poster.json 未重新生成")
+
     def test_theme_import_is_wired_and_theme_file_valid(self):
         import json
 
