@@ -1,6 +1,8 @@
 
+use std::io::Read;
 use std::time::Duration;
 
+use sha2::{Digest, Sha256};
 use tauri::{Manager, State};
 
 use tauri::Emitter;
@@ -13,16 +15,18 @@ struct ModelSpec {
     lang: &'static str,
     desc: &'static str,
     repo: &'static str,
+    kind: &'static str,
     files: &'static [(&'static str, &'static str)],
 }
 
-const MODELS: [ModelSpec; 4] = [
+const MODELS: [ModelSpec; 7] = [
     ModelSpec {
         id: "en-mini",
         name: "英文 · 迷你",
         lang: "en",
         desc: "约 41 MB · 最快，英文播客日常够用",
         repo: "csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17",
+        kind: "transducer",
         files: &[
             ("encoder-epoch-99-avg-1.int8.onnx", "encoder.onnx"),
             ("decoder-epoch-99-avg-1.int8.onnx", "decoder.onnx"),
@@ -36,6 +40,7 @@ const MODELS: [ModelSpec; 4] = [
         lang: "en",
         desc: "约 69 MB · 比迷你准，口音和背景噪声更稳",
         repo: "csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26",
+        kind: "transducer",
         files: &[
             (
                 "encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
@@ -58,6 +63,7 @@ const MODELS: [ModelSpec; 4] = [
         lang: "en",
         desc: "约 253 MB · 精度最高，机器较慢时会跟不上实时",
         repo: "csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26",
+        kind: "transducer",
         files: &[
             (
                 "encoder-epoch-99-avg-1-chunk-16-left-128.onnx",
@@ -80,6 +86,7 @@ const MODELS: [ModelSpec; 4] = [
         lang: "zh-en",
         desc: "约 189 MB · 中文播客或中英混说时用",
         repo: "csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20",
+        kind: "transducer",
         files: &[
             ("encoder-epoch-99-avg-1.int8.onnx", "encoder.onnx"),
             ("decoder-epoch-99-avg-1.int8.onnx", "decoder.onnx"),
@@ -87,16 +94,78 @@ const MODELS: [ModelSpec; 4] = [
             ("tokens.txt", "tokens.txt"),
         ],
     },
+    ModelSpec {
+        id: "whisper-tiny-en",
+        name: "英文 · Whisper Tiny（离线）",
+        lang: "en",
+        desc: "约 99 MB · 整集离线，弱机/快速档",
+        repo: "csukuangfj/sherpa-onnx-whisper-tiny.en",
+        kind: "whisper",
+        files: &[
+            ("tiny.en-encoder.int8.onnx", "encoder.onnx"),
+            ("tiny.en-decoder.int8.onnx", "decoder.onnx"),
+            ("tiny.en-tokens.txt", "tokens.txt"),
+        ],
+    },
+    ModelSpec {
+        id: "whisper-base-en",
+        name: "英文 · Whisper Base（离线）",
+        lang: "en",
+        desc: "约 153 MB · 整集离线默认，精度与速度平衡",
+        repo: "csukuangfj/sherpa-onnx-whisper-base.en",
+        kind: "whisper",
+        files: &[
+            ("base.en-encoder.int8.onnx", "encoder.onnx"),
+            ("base.en-decoder.int8.onnx", "decoder.onnx"),
+            ("base.en-tokens.txt", "tokens.txt"),
+        ],
+    },
+    ModelSpec {
+        id: "whisper-small-en",
+        name: "英文 · Whisper Small（离线）",
+        lang: "en",
+        desc: "约 358 MB · 整集离线高精度，较慢",
+        repo: "csukuangfj/sherpa-onnx-whisper-small.en",
+        kind: "whisper",
+        files: &[
+            ("small.en-encoder.int8.onnx", "encoder.onnx"),
+            ("small.en-decoder.int8.onnx", "decoder.onnx"),
+            ("small.en-tokens.txt", "tokens.txt"),
+        ],
+    },
 ];
 
 const MODEL_MIRRORS: [&str; 2] = ["https://hf-mirror.com/", "https://huggingface.co/"];
 
+// 安卓没有 ProgramData，且安装目录只读；启动时由 setup 把模型根指到
+// app_data_dir/models。Windows 不设置，继续沿用 ProgramData。
+static ROOT_OVERRIDE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
-pub fn models_root() -> Result<std::path::PathBuf, String> {
+pub fn set_root(path: std::path::PathBuf) {
+    let _ = ROOT_OVERRIDE.set(path);
+}
+
+#[cfg(target_os = "windows")]
+fn default_models_root() -> Option<std::path::PathBuf> {
     let program_data = std::env::var("ProgramData")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| std::path::PathBuf::from("C:\\ProgramData"));
-    let root = program_data.join("MyTranscript").join("models");
+    Some(program_data.join("MyTranscript").join("models"))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn default_models_root() -> Option<std::path::PathBuf> {
+    None
+}
+
+pub fn models_root() -> Result<std::path::PathBuf, String> {
+    let root = if let Some(root) = ROOT_OVERRIDE.get() {
+        root.clone()
+    } else if let Some(root) = default_models_root() {
+        root
+    } else {
+        return Err("模型目录尚未初始化（缺少 app_data_dir）".into());
+    };
     if !root.to_string_lossy().is_ascii() {
         return Err(format!("模型目录路径含非 ASCII 字符：{}", root.display()));
     }
@@ -181,17 +250,89 @@ pub fn migrate_legacy(app: &tauri::AppHandle) {
     }
 }
 
+fn expected_sha256(id: &str, local: &str) -> Option<&'static str> {
+    match (id, local) {
+        ("whisper-tiny-en", "encoder.onnx") => {
+            Some("0ce578b827c94a961aacb8fa14b02f096504b337e5c94be37c36238cbe3e8bc6")
+        }
+        ("whisper-tiny-en", "decoder.onnx") => {
+            Some("06c0e6ff6348d427e51839219d1c886c18cfdf411e629e33f5e1679bff9c1527")
+        }
+        ("whisper-tiny-en", "tokens.txt") => {
+            Some("306cd27f03c1a714eca7108e03d66b7dc042abe8c258b44c199a7ed9838dd930")
+        }
+        ("whisper-base-en", "encoder.onnx") => {
+            Some("ef6b936f4c9b1d90a3b68634b60c4ed8576b26172b33c2535ec0e933c9edb823")
+        }
+        ("whisper-base-en", "decoder.onnx") => {
+            Some("f7162ad6db2dbef16cfaeaa7f945b9d7dd9c1b8d472f6aca82f2273d185e4d41")
+        }
+        ("whisper-base-en", "tokens.txt") => {
+            Some("306cd27f03c1a714eca7108e03d66b7dc042abe8c258b44c199a7ed9838dd930")
+        }
+        ("whisper-small-en", "encoder.onnx") => {
+            Some("8bdac288f369aa94ee2194059238c465ed82ea9d47ee8fa4a8c0a891873e462f")
+        }
+        ("whisper-small-en", "decoder.onnx") => {
+            Some("710ccf890e10f3faa15f51ec346081a2723c9f3adb6e4da81c6573a5a6f877fb")
+        }
+        ("whisper-small-en", "tokens.txt") => {
+            Some("306cd27f03c1a714eca7108e03d66b7dc042abe8c258b44c199a7ed9838dd930")
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn sha256_of(path: &std::path::Path) -> Result<String, String> {
+    let mut file = std::fs::File::open(path).map_err(|e| format!("读取文件失败：{e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| format!("读取文件失败：{e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn verify_model_file(id: &str, local: &str, path: &std::path::Path) -> Result<(), String> {
+    let Some(expected) = expected_sha256(id, local) else {
+        return Ok(());
+    };
+    let got = sha256_of(path)?;
+    if got != expected {
+        let _ = std::fs::remove_file(path);
+        return Err(format!(
+            "模型文件校验失败：{}（期望 {expected}，实际 {got}，已删除，重试会重新下载）",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 pub fn write_model_json(
     dir: &std::path::Path,
     id: &str,
     name: &str,
     kind: &str,
 ) -> Result<(), String> {
+    let joiner = if kind == "transducer" {
+        serde_json::json!("joiner.onnx")
+    } else {
+        serde_json::Value::Null
+    };
     let manifest = serde_json::json!({
         "id": id,
         "name": name,
         "type": kind,
-        "files": { "encoder": "encoder.onnx", "decoder": "decoder.onnx", "joiner": "joiner.onnx" },
+        "files": {
+            "encoder": "encoder.onnx",
+            "decoder": "decoder.onnx",
+            "joiner": joiner,
+            "tokens": "tokens.txt"
+        },
     });
     std::fs::write(dir.join("model.json"), manifest.to_string())
         .map_err(|e| format!("写模型清单失败：{e}"))
@@ -343,6 +484,7 @@ pub fn list_models(app: &tauri::AppHandle) -> Result<serde_json::Value, String> 
         let dir = root.join(spec.id);
         items.push(serde_json::json!({
             "id": spec.id, "name": spec.name, "lang": spec.lang, "desc": spec.desc,
+            "kind": spec.kind,
             "custom": false, "installed": installed(&dir),
             "bytes": dir_bytes(&dir), "part": part_bytes(&dir),
         }));
@@ -372,6 +514,7 @@ pub fn list_models(app: &tauri::AppHandle) -> Result<serde_json::Value, String> 
             items.push(serde_json::json!({
                 "id": id, "name": name, "lang": "custom",
                 "desc": "本地导入", "custom": true,
+                "kind": parsed.get("type").and_then(|x| x.as_str()).unwrap_or("transducer"),
                 "installed": installed(&dir),
                 "bytes": dir_bytes(&dir), "part": part_bytes(&dir),
             }));
@@ -414,11 +557,13 @@ pub async fn asr_prepare(
         let path = dir.join(local);
         let ok = std::fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false);
         if ok {
+            verify_model_file(spec.id, local, &path)?;
             continue;
         }
         download_model_file(&app, &state, &client, spec, remote, local, &path).await?;
+        verify_model_file(spec.id, local, &path)?;
     }
-    write_model_json(&dir, spec.id, spec.name, "transducer")?;
+    write_model_json(&dir, spec.id, spec.name, spec.kind)?;
     let _ = app.emit(
         "myt://asr-model",
         serde_json::json!({ "id": spec.id, "name": spec.name, "done": true }),
@@ -620,6 +765,9 @@ pub fn asr_import(app: tauri::AppHandle, path: String) -> Result<serde_json::Val
 
 #[tauri::command]
 pub fn asr_open(state: State<AppState>, model_dir: String, threads: u32) -> Result<u32, String> {
+    if crate::offline_asr::is_offline_model(&model_dir) {
+        return Err("这是离线整集模型，不能用于实时字幕；请选择流式模型。".to_string());
+    }
     let engine = asr::Asr::new(&model_dir, threads as i32)?;
     let mut next = state.next_id.lock().map_err(|_| "锁失败")?;
     *next += 1;
@@ -661,4 +809,37 @@ pub fn asr_reset(state: State<AppState>, id: u32) -> Result<(), String> {
 pub fn asr_close(state: State<AppState>, id: u32) -> Result<(), String> {
     state.engines.lock().map_err(|_| "锁失败")?.remove(&id);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha256_of_matches_known_digest() {
+        let path = std::env::temp_dir().join(format!("myt-sha-{}.txt", std::process::id()));
+        std::fs::write(&path, b"abc").unwrap();
+        let got = sha256_of(&path).unwrap();
+        assert_eq!(
+            got,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn only_known_whisper_files_are_pinned() {
+        assert!(expected_sha256("whisper-base-en", "encoder.onnx").is_some());
+        assert!(expected_sha256("whisper-small-en", "tokens.txt").is_some());
+        assert!(expected_sha256("en-mini", "encoder.onnx").is_none());
+    }
+
+    #[test]
+    fn verify_model_file_deletes_a_bad_file() {
+        let path = std::env::temp_dir().join(format!("myt-bad-model-{}.onnx", std::process::id()));
+        std::fs::write(&path, b"not the real model").unwrap();
+        let err = verify_model_file("whisper-base-en", "encoder.onnx", &path).unwrap_err();
+        assert!(err.contains("校验失败"), "{err}");
+        assert!(!path.exists());
+    }
 }

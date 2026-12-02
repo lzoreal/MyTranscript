@@ -1811,10 +1811,31 @@ class PlayerSeamTests(unittest.TestCase):
         self.assertNotIn("@import", mob_css)
         self.assertIn("padding-bottom: calc(var(--nav-h) + var(--safe-b) + 92px)", mob_css)
         self.assertIn("body.player-open #readerTop", mob_css)
+        # 设置页在手机上一次只显示一组：芯片即标签页，非 active 的分组必须被隐藏
+        self.assertIn("#page-settings .settings-pane { display: none; margin: 0; }", mob_css)
+        self.assertIn("#page-settings .settings-pane.active { display: block; }", mob_css)
+        mob_nav = (SITE / "player" / "17-mobile-nav.js").read_text(encoding="utf-8")
+        self.assertIn("function switchSettingsPane", mob_nav)
+        self.assertIn("function syncSettingsChips", mob_nav)
         self.assertIn("document.body.classList.contains('player-open')", self.sw)
         self.assertIn("win.startDragging()", self.sw)
         self.assertIn("Math.hypot(dx, dy) < 8", self.sw)
         self.assertIn("document.getElementById('readerTop')", self.sw)
+
+
+    def test_desktop_ux_hard_edges(self):
+        """桌面端三处硬伤：设置芯片条重复、底部被 dock 压住、定位胶囊离开首页不消失。"""
+        css = player_css()
+        routes = (self.parts / "07-routes-pages.js").read_text(encoding="utf-8")
+        # 芯片条是手机专用；桌面已有左侧分组菜单，不渲染第二套导航
+        self.assertIn(".settings-anchors{display:none}", css)
+        # 悬浮 dock 高 49 + 离底 20；页面留白要能整个托住它
+        self.assertIn("padding:26px 0 100px", css)
+        # hashchange 只在 window 上派发，挂 document 收不到，胶囊会留在别的页面压住卡片标题
+        self.assertIn("window.addEventListener('hashchange', () => updateLocateBtn())", routes)
+        self.assertNotIn("document.addEventListener('hashchange'", routes)
+        built = (SITE / "player" / "07-routes-pages.js").read_text(encoding="utf-8")
+        self.assertIn("window.addEventListener('hashchange', () => updateLocateBtn())", built)
 
 
 if __name__ == "__main__":

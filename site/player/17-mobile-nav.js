@@ -262,13 +262,84 @@ function bindNavSlots() {
   if (reset) reset.onclick = () => resetBottomSlots();
 }
 
-/* ---------- 设置页：手机整页化（分组卡片 + 锚点条） ---------- */
+/* ---------- 设置页：手机一次只显示一组（顶部芯片就是切换器） ----------
+   12 个分组全摊在一页里要滚很久；芯片因此从"锚点跳转"升级成真正的标签页，
+   同一时刻只有 .settings-pane.active 可见，其余由 CSS 隐藏。
+   切换沿用桌面那套 openSettingsPane：点隐藏的 #settingsMenu 按钮即可，
+   连插件里「字幕与阅读设置」这种深链也会被同一条路径激活。 */
 
 const SETTINGS_PANE_NAMES = {
   play: '播放设置', modules: '模块开关', nav: '底栏', sidebar: '侧边栏', study: 'AI 接口',
   models: '模型管理', plugins: '插件', reader: '文字稿与字幕', theme: '外观与主题',
   auto: '订阅自动化', rss: 'RSS 与订阅', data: '数据管理', about: '关于',
 };
+
+let settingsPaneObserver = null;
+
+function paneKeyOf(pane) {
+  return String(pane && pane.id || '').replace(/^pane-/, '');
+}
+
+function syncSettingsChips(page, key) {
+  if (!page) return;
+  const active = key || paneKeyOf(page.querySelector('.settings-pane.active'));
+  page.querySelectorAll('[data-settings-anchor]').forEach(chip => {
+    const on = chip.dataset.settingsAnchor === active;
+    chip.classList.toggle('active', on);
+    chip.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+}
+
+function ensureActivePane(page) {
+  if (page.querySelector('.settings-pane.active')) return;
+  const first = page.querySelector('.settings-pane');
+  if (!first) return;
+  first.classList.add('active');
+  const menu = $('settingsMenu');
+  const key = paneKeyOf(first);
+  if (menu) menu.querySelectorAll('[data-pane]').forEach(btn => btn.classList.toggle('active', btn.dataset.pane === key));
+}
+
+function switchSettingsPane(page, key) {
+  /* 先把芯片状态摆好再切组：openSettingsPane 里会挂插件设置面板，插件没就位时它可能抛错，
+     抛在这一步之后芯片就停在上一组了。分组名本身还写在面板顶部（.settings-gtitle），
+     芯片条横向可滑，所以不强行把它滚到中间（WebView2 上横向赋值会被切组重排冲掉）。 */
+  syncSettingsChips(page, key);
+  const menu = $('settingsMenu');
+  const btn = menu && menu.querySelector('[data-pane="' + key + '"]');
+  if (btn) {
+    try { btn.click(); } catch (err) {
+      page.querySelectorAll('.settings-pane').forEach(pane => pane.classList.toggle('active', pane.id === 'pane-' + key));
+    }
+  } else {
+    page.querySelectorAll('.settings-pane').forEach(pane => pane.classList.toggle('active', pane.id === 'pane-' + key));
+  }
+  syncSettingsChips(page);
+  centerActiveChip(page, key);
+  if (page.scrollIntoView) page.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+
+/* 芯片条横向滚动：切组会重排面板，切完那一拍设 scrollLeft 会被布局改写回 0，
+   所以在下一帧和稍后再各摆一次（幂等，不带动画）。 */
+function centerActiveChip(page, key) {
+  const place = () => {
+    const anchors = page.querySelector('.settings-anchors');
+    const chip = page.querySelector('[data-settings-anchor="' + key + '"]');
+    if (!anchors || !chip) return;
+    if (anchors.scrollWidth <= anchors.clientWidth) return;
+    anchors.scrollLeft = Math.max(0, chip.offsetLeft - (anchors.clientWidth - chip.offsetWidth) / 2);
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(place);
+  setTimeout(place, 260);
+}
+
+function observeSettingsPanes(page) {
+  const menu = $('settingsMenu');
+  if (!menu || settingsPaneObserver) return;
+  if (typeof MutationObserver !== 'function') return;
+  settingsPaneObserver = new MutationObserver(() => syncSettingsChips(page));
+  settingsPaneObserver.observe(menu, { subtree: true, attributes: true, attributeFilter: ['class'] });
+}
 
 function paintSettingsMobile() {
   const page = $('page-settings');
@@ -290,9 +361,11 @@ function paintSettingsMobile() {
   if (!anchors) {
     anchors = document.createElement('div');
     anchors.className = 'settings-anchors';
+    anchors.setAttribute('role', 'tablist');
     anchors.innerHTML = panes.map(pane => {
-      const key = pane.id.replace(/^pane-/, '');
-      return '<button type="button" data-settings-anchor="' + key + '">' + esc(SETTINGS_PANE_NAMES[key] || key) + '</button>';
+      const key = paneKeyOf(pane);
+      return '<button type="button" role="tab" aria-selected="false" data-settings-anchor="' + key + '">' +
+        esc(SETTINGS_PANE_NAMES[key] || key) + '</button>';
     }).join('');
     const layout = page.querySelector('.settings-layout');
     if (layout) layout.parentNode.insertBefore(anchors, layout);
@@ -300,10 +373,12 @@ function paintSettingsMobile() {
     anchors.onclick = event => {
       const chip = event.target.closest('[data-settings-anchor]');
       if (!chip) return;
-      const target = $('pane-' + chip.dataset.settingsAnchor);
-      if (target) target.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      switchSettingsPane(page, chip.dataset.settingsAnchor);
     };
   }
+  ensureActivePane(page);
+  syncSettingsChips(page);
+  observeSettingsPanes(page);
 }
 
 /* ---------- 挂载 ---------- */

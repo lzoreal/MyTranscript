@@ -29,14 +29,50 @@ $env:ANDROID_HOME = $Sdk
 $env:ANDROID_SDK_ROOT = $Sdk
 $env:NDK_HOME = $Ndk
 $env:JAVA_HOME = $Jdk
-$env:CARGO_TARGET_DIR = Join-Path $Repo "target"
+if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $Repo "target" }
 
 $NdkBin = Join-Path $Ndk "toolchains\llvm\prebuilt\windows-x86_64\bin"
 $env:CC_aarch64_linux_android = Join-Path $NdkBin "aarch64-linux-android24-clang.cmd"
 $env:CXX_aarch64_linux_android = Join-Path $NdkBin "aarch64-linux-android24-clang++.cmd"
 $env:AR_aarch64_linux_android = Join-Path $NdkBin "llvm-ar.exe"
 $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = $env:CC_aarch64_linux_android
+$env:CC_x86_64_linux_android = Join-Path $NdkBin "x86_64-linux-android24-clang.cmd"
+$env:CXX_x86_64_linux_android = Join-Path $NdkBin "x86_64-linux-android24-clang++.cmd"
+$env:AR_x86_64_linux_android = Join-Path $NdkBin "llvm-ar.exe"
+$env:CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER = $env:CC_x86_64_linux_android
 $env:PATH = "$NdkBin;$env:PATH"
+
+$targetAbi = switch ($Target) {
+    "aarch64" { "arm64-v8a" }
+    "armv7" { "armeabi-v7a" }
+    "i686" { "x86" }
+    "x86_64" { "x86_64" }
+}
+$libcxxTriple = switch ($Target) {
+    "aarch64" { "aarch64-linux-android" }
+    "armv7" { "arm-linux-androideabi" }
+    "i686" { "i686-linux-android" }
+    "x86_64" { "x86_64-linux-android" }
+}
+$jniDir = Join-Path $AndroidDir "app\src\main\jniLibs\$targetAbi"
+$vendorDir = Join-Path $TauriDir "vendor\sherpa-android\$targetAbi"
+New-Item -ItemType Directory -Force -Path $jniDir | Out-Null
+foreach ($name in @("libsherpa-onnx-c-api.so", "libonnxruntime.so")) {
+    $dst = Join-Path $jniDir $name
+    if (-not (Test-Path $dst)) {
+        $candidate = Join-Path $vendorDir $name
+        if (-not (Test-Path $candidate)) {
+            throw "缺少 $name：先下载 sherpa-onnx v1.13.8 Android 包并解到 $vendorDir"
+        }
+        Copy-Item $candidate $dst -Force
+    }
+}
+$libcxx = Join-Path $Ndk "toolchains\llvm\prebuilt\windows-x86_64\sysroot\usr\lib\$libcxxTriple\libc++_shared.so"
+$libcxxDst = Join-Path $jniDir "libc++_shared.so"
+if (-not (Test-Path $libcxxDst)) {
+    if (-not (Test-Path $libcxx)) { throw "NDK 缺少 libc++_shared.so：$libcxx" }
+    Copy-Item $libcxx $libcxxDst -Force
+}
 
 Push-Location $TauriDir
 if ($Profile -eq "release") { cargo build --release --target "$Target-linux-android" --features "tauri/custom-protocol" --lib } else { cargo build --target "$Target-linux-android" --features "tauri/custom-protocol" --lib }

@@ -1,4 +1,4 @@
-import { $, LIVE, audio, box, host, listBox, prefs, setState, state, tauriHost } from './00-runtime.js';
+import { $, LIVE, audio, box, host, listBox, localDiarizeSpeakersValue, prefs, setState, state, tauriHost } from './00-runtime.js';
 import { applyCustomTheme, applyReader, closeTypeSheet, cuesFromJson, directAudioUrl, emptyLine, esc, fmt, getJson, loaderHTML, parseFeed, pluginPageKey, readCustomTheme, reader, rebuildCues, renderCustomThemeGrid, saveProgress, seekTo, showToast, statHTML, status, studyNormText, syncCustomThemeEditor, syncJumpPill, writeCustomTheme } from './01-theme-reader-shell.js';
 import { CORE_PROVIDER_NAMES, coreProvider, coreProviderOwner, defineCoreProvider, registerCoreProvider, releaseCoreProviders, syncLiveLeadSelect } from './02-live-caption-wasm.js';
 import { applyEpisodeData, liveDisable, liveEnable, mergeAdRanges, sanitizeAdRanges, selectEpisode, studyAdRangesFromData, studyApplyAiAdRanges } from './03-native-asr-service-worker.js';
@@ -116,7 +116,8 @@ const studyCache = layerObject('08-study-ai', 'studyCache');
 
 
 function localAsrAvailable() {
-  return cap('nativeAsr');
+  // 整集/精听走离线引擎；nativeAsr 只表示流式实时，两者不能混用。
+  return cap('localTranscribe');
 }
 function applyLocalDoc(item, doc) {
   const built = cuesFromJson(doc);
@@ -145,15 +146,48 @@ async function openLocalTranscript(item, seq) {
   } catch (e) {
     
   }
+  const diarizeSpeakers = localDiarizeSpeakersValue();
   box.innerHTML = '<div class="empty"><div>这一集还没有文字稿。</div>' +
     '<div class="smalltext" style="margin:8px 0 12px">可以用本机模型「' + esc(asrModelName(localAsrModelId())) + '」整集预转写，跑完就存到音频旁边，下次直接读。</div>' +
+    '<div class="smalltext" style="display:flex;align-items:center;gap:8px;justify-content:center;flex-wrap:wrap;margin:0 0 10px">' +
+    '<label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="localDiarize" ' + (prefs.localDiarize ? 'checked' : '') + '> 区分说话人（实验，首次下载约 40 MB）</label>' +
+    '<select id="localDiarizeSpeakers" class="smalltext" style="padding:2px 6px;border-radius:6px" title="自动用 0.99 阈值，长节目可能过分裂；默认 4 人，可手动覆盖">' +
+    '<option value="0"' + (diarizeSpeakers === 0 ? ' selected' : '') + '>自动（实验）</option>' +
+    '<option value="2"' + (diarizeSpeakers === 2 ? ' selected' : '') + '>2 人</option>' +
+    '<option value="3"' + (diarizeSpeakers === 3 ? ' selected' : '') + '>3 人</option>' +
+    '<option value="4"' + (diarizeSpeakers === 4 ? ' selected' : '') + '>4 人</option>' +
+    '</select></div>' +
     '<button class="btn primary small" data-local-asr="' + esc(item.localPath) + '">整集预转写</button>' +
     '<div id="localAsrBarWrap" style="display:none;height:4px;border-radius:99px;background:var(--hover);margin:12px auto 0;max-width:320px;overflow:hidden">' +
     '<i id="localAsrBar" style="display:block;height:100%;width:0;background:var(--accent);transition:width .25s linear"></i></div>' +
-    '<div class="smalltext" id="localAsrMsg" style="margin-top:10px"></div></div>';
+    '<div class="smalltext" id="localAsrMsg" style="margin-top:10px"></div>' +
+    '<button class="btn ghost small" id="localAsrDiagBtn" style="margin-top:8px">导出诊断</button></div>';
+  const diagBtn = $('localAsrDiagBtn');
+  if (diagBtn) diagBtn.onclick = exportLocalAsrDiagnostic;
+  const diarize = $('localDiarize');
+  if (diarize) diarize.onchange = () => {
+    prefs.localDiarize = !!diarize.checked;
+    savePrefs();
+  };
+  const speakers = $('localDiarizeSpeakers');
+  if (speakers) speakers.onchange = () => {
+    prefs.localDiarizeSpeakers = Number(speakers.value) || 0;
+    savePrefs();
+  };
   status('这一集还没有文字稿，可整集预转写。', 'warn');
 }
-function startLocalTranscribe(path) {
+
+async function exportLocalAsrDiagnostic() {
+  const msg = $('localAsrMsg');
+  if (msg) msg.textContent = '正在导出诊断…';
+  try {
+    const path = await tauriHost().core.invoke('local_transcribe_diagnostic');
+    if (msg) msg.textContent = '诊断已导出：' + path;
+  } catch (e) {
+    if (msg) msg.textContent = '导出失败：' + (e && e.message ? e.message : e);
+  }
+}
+async function startLocalTranscribe(path) {
   const msg = $('localAsrMsg');
   const btn = document.querySelector('[data-local-asr]');
   if (!cap('localTranscribe')) {
@@ -162,8 +196,27 @@ function startLocalTranscribe(path) {
     return;
   }
   const model = localAsrModelId();
+  const diarize = !!prefs.localDiarize;
+  const diarizeSpeakers = localDiarizeSpeakersValue();
+  if (btn) { btn.disabled = true; btn.textContent = '准备模型…'; }
+  if (msg) msg.textContent = '检查离线模型（首次会下载）…';
+  try {
+    if (host() && typeof host().asrPrepare === 'function') await host().asrPrepare(model);
+    if (diarize) {
+      if (msg) msg.textContent = '检查分人模型（首次下载约 40 MB）…';
+      const ds = await tauriHost().core.invoke('local_diarize_status');
+      if (!ds || !ds.installed) {
+        if (msg) msg.textContent = '正在下载分人模型，请稍候…';
+        await tauriHost().core.invoke('local_diarize_prepare');
+      }
+    }
+  } catch (err) {
+    if (msg) msg.textContent = '模型准备失败：' + (err && err.message ? err.message : err);
+    if (btn) { btn.disabled = false; btn.textContent = '整集预转写'; }
+    return;
+  }
   if (btn) { btn.disabled = true; btn.textContent = '正在预转写…'; }
-  tauriHost().core.invoke('local_transcribe_start', { path, model }).catch(err => {
+  tauriHost().core.invoke('local_transcribe_start', { path, model, diarize, diarizeSpeakers }).catch(err => {
     if (msg) msg.textContent = '启动失败：' + (err && err.message ? err.message : err);
     if (btn) { btn.disabled = false; btn.textContent = '整集预转写'; }
     return;
@@ -180,12 +233,33 @@ function startLocalTranscribe(path) {
       if (st.running) {
         const done = fmt(Math.round(Number(st.seconds) || 0));
         const total = Number(st.total) > 0 ? fmt(Math.round(Number(st.total))) : '';
-        msg.textContent = (st.phase === 'load' ? '加载模型…' : (st.phase === 'decode' ? '解码中 ' : '识别中 ')) + pct + '%' +
-          ' · ' + done + (total ? ' / ' + total : '');
+        const chunks = Number(st.chunks) || 0;
+        const phaseText = st.phase === 'load' ? '加载模型…'
+          : st.phase === 'decode' ? '解码中'
+          : st.phase === 'punct' ? '标点断句'
+          : st.phase === 'diarize' ? '划分说话人'
+          : st.phase === 'align' ? '对齐时间'
+          : '识别中';
+        msg.textContent = phaseText + ' ' + pct + '%' +
+          ' · ' + done + (total ? ' / ' + total : '') +
+          (chunks ? ' · ' + chunks + ' 块' : '');
       } else if (st.error) {
         msg.textContent = '失败：' + st.error;
       } else {
-        msg.textContent = '转写完成，正在加载…';
+        const chunks = Number(st.chunks) || 0;
+        const engine = st.engine === 'offline-whisper' ? '离线 Whisper'
+          : st.engine === 'streaming-zipformer' ? '流式 zipformer' : '';
+        const model = st.model ? String(st.model) : '';
+        const provider = st.provider ? String(st.provider).toUpperCase() : '';
+        const threads = Number(st.threads) || 0;
+        const elapsed = Number(st.totalMs) > 0 ? Math.round(Number(st.totalMs) / 1000) + ' 秒' : '';
+        const bits = ['转写完成'];
+        if (engine) bits.push(engine);
+        if (model) bits.push(model);
+        if (provider) bits.push(provider + (threads ? ' · ' + threads + ' 线程' : ''));
+        if (chunks) bits.push(chunks + ' 块');
+        if (elapsed) bits.push(elapsed);
+        msg.textContent = bits.join(' · ') + '，正在加载…';
       }
     }
     if (st.running) return;
@@ -245,6 +319,10 @@ async function clipRun(startSec, endSec, panel, btn, onRetry) {
   let doc;
   let unlisten = null;
   try {
+    if (host() && typeof host().asrPrepare === 'function') {
+      note('检查离线模型（首次会下载）…');
+      await host().asrPrepare(model);
+    }
     if (target.remoteUrl) {
       
       if (tauriHost().event && tauriHost().event.listen) {

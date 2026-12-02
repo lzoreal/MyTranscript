@@ -14,6 +14,8 @@ fn link_sherpa() {
     println!("cargo:rerun-if-changed=vendor/sherpa");
 
     // 把运行期 DLL 拷到 target/{debug,release} 旁边（cargo run 直接能找到）。
+    // 升级 vendor 后必须覆盖旧副本；只判断“目标不存在”会继续用旧 DLL，
+    // 新 C API 结构体和旧 DLL 混用会在 Create 时直接访问冲突。
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let mut target = out.clone();
     while let Some(parent) = target.parent() {
@@ -23,13 +25,71 @@ fn link_sherpa() {
         }
         target = parent.to_path_buf();
     }
+    let mut dirs = vec![target.clone()];
+    let deps = target.join("deps");
+    if deps.is_dir() {
+        dirs.push(deps);
+    }
     for dll in ["sherpa-onnx-c-api.dll", "onnxruntime.dll", "onnxruntime_providers_shared.dll"] {
         let src = if bin_dir.join(dll).exists() { bin_dir.join(dll) } else { lib_dir.join(dll) };
-        let dst = target.join(dll);
-        if src.exists() && !dst.exists() {
-            let _ = fs::copy(&src, &dst);
+        if !src.exists() {
+            continue;
+        }
+        for dir in &dirs {
+            let dst = dir.join(dll);
+            let stale = match (fs::metadata(&src), fs::metadata(&dst)) {
+                (Ok(s), Ok(d)) => s.len() != d.len() || s.modified().ok() > d.modified().ok(),
+                _ => true,
+            };
+            if stale {
+                let _ = fs::copy(&src, &dst);
+            }
         }
     }
+    let vad = vendor.join("silero_vad.onnx");
+    if vad.exists() {
+        let _ = fs::copy(&vad, target.join("silero_vad.onnx"));
+    }
+    let seg = vendor.join("diarization/segmentation.onnx");
+    if seg.exists() {
+        let dir = target.join("diarization");
+        let _ = fs::create_dir_all(&dir);
+        let _ = fs::copy(&seg, dir.join("segmentation.onnx"));
+    }
+}
+
+/// Android 链接 sherpa-onnx 的 arm64/x86_64 .so。CI 在 `android init`
+/// 之后把官方包解到 `vendor/sherpa-android/<abi>`，同一份再拷进 jniLibs。
+/// 本地没有这层目录时给出明确报错，避免悄悄编出一个没有识别引擎的 APK。
+fn link_sherpa_android() {
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let abi = match arch.as_str() {
+        "aarch64" => "arm64-v8a",
+        "x86_64" => "x86_64",
+        other => panic!("Android 不支持的 ABI: {other}"),
+    };
+    let candidates = [
+        manifest.join("vendor/sherpa-android").join(abi),
+        manifest.join("gen/android/app/src/main/jniLibs").join(abi),
+    ];
+    let lib_dir = candidates
+        .iter()
+        .find(|dir| dir.join("libsherpa-onnx-c-api.so").is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "Android 缺 sherpa-onnx .so（{abi}）。先下载 sherpa-onnx v1.13.8 android 包并解到 {}",
+                candidates[0].display()
+            )
+        });
+    println!("cargo:rustc-link-search=native={}", lib_dir.display());
+    println!("cargo:rustc-link-lib=dylib=sherpa-onnx-c-api");
+    // libsherpa-onnx-c-api.so 的 NEEDED 含 onnxruntime，显式链上避免
+    // NDK 链接器把未解析符号留到运行期。
+    if lib_dir.join("libonnxruntime.so").is_file() {
+        println!("cargo:rustc-link-lib=dylib=onnxruntime");
+    }
+    println!("cargo:rerun-if-changed={}", lib_dir.display());
 }
 
 /// 把 builtin-plugins 下的文本文件编进二进制：安卓没有可写的安装目录，
@@ -72,6 +132,9 @@ fn embed_plugins() {
 fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         link_sherpa();
+    }
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        link_sherpa_android();
     }
     // 内置插件与站点资源不是 Rust 源，Tauri 的资源嵌入不会自动跟随改动；
     // 必须显式声明，否则只改 kernel.js/view.css 时 cargo 会复用旧的打包资源。

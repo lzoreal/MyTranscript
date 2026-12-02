@@ -774,9 +774,10 @@ WASM 单线程还要背 COOP/COEP。桌面壳把这两件事同时绕开：字�
   `AppState{engines: Mutex<HashMap<u32, Asr>>, next_id}`。
 - `src/asr.rs` 手写 `#[repr(C)]` FFI。`sherpa-rs` 在 crates.io 只封装离线模型、没有 streaming
   模块，`sherpa-rs-sys` 的 build.rs 又强制 bindgen（本机无 libclang），所以直接对着
-  `c-api.h`（v1.12.15）写结构体和签名：16 kHz/80 维、`num_threads`、`provider=cpu`、
+  `c-api.h`（v1.13.8）写结构体和签名：16 kHz/80 维、`num_threads`、`provider=cpu`、
   `model_type=zipformer`、`enable_endpoint=0`、`greedy_search`。
-- `build.rs` 链接 `vendor/sherpa/lib` 并把 3 个 DLL 拷到 `target/{debug,release}`。
+- `build.rs` 链接 `vendor/sherpa/lib` 并把 3 个 DLL 拷到 `target/{debug,release}`（源文件更新就覆盖，
+  不再只判断目标是否存在）；升级 DLL 后旧副本会导致新结构体/旧 C API 混用，直接访问冲突。
 - `tauri.conf.json`：`frontendDist="../../../site"`（直接用仓库 site，不复制副本），
   窗口 x=60/y=40 固定位置（GUI 联调时坐标可复算），`withGlobalTauri=true`。
 - 页面侧只加了宿主桥：`LIVE_HOST` 从 `window.__TAURI__.core.invoke` 包出
@@ -832,7 +833,8 @@ WASM 单线程还要背 COOP/COEP。桌面壳把这两件事同时绕开：字�
 | 整集下载时 raw.githubusercontent 返回 503，音频已下但文字稿失败 | `saveOfflineTranscript` 首次失败会用 `transcriptMirror()` 的 jsDelivr 地址重试；仍失败则保留音频，离线列表显示「仅音频 · 可补字幕」，点「＋ 字幕」重试 |
 | 迷你窗显示「未在播放」但其实在播 | 多半是**两个 app 实例**各自开了一个迷你窗（重叠），你看到的是没在播的那个。排查前先 `Get-Process mytranscript-desktop` 清干净。通道本身可用 `MYT_DEBUG=1` 验证：日志里应出现主窗推送 + 迷你窗 `state {…}` |
 | 识别器创建失败、日志说 `tokens.txt does not exist` 但文件在 | sherpa 用 `std::ifstream` 判存在，路径含非 ASCII（用户名「游梦」）就挂；模型固定放 `%ProgramData%\MyTranscript\sherpa-en-20M`，旧 `app_data` 目录自动搬 |
-| 第一次下 DLL 得 404 | v1.12.15 的 Windows 资产名是 `sherpa-onnx-v1.12.15-win-x64-shared-no-tts.tar.bz2`（带 `-no-tts`） |
+| 第一次下 DLL 得 404 | v1.13.8 的 Windows 资产名是 `sherpa-onnx-v1.13.8-win-x64-shared-MD-Release-no-tts.tar.bz2`（带 `-MD-Release-no-tts`） |
+| 升级 sherpa 后分人 `Create` 报 `0xc0000005` | 两个原因叠在一起：① `target` 里旧 `sherpa-onnx-c-api.dll` 没被覆盖；② `System32\onnxruntime.dll` 1.17.1 抢先加载，新版 C API 请求 ORT API 28 失败。必须把新版 3 个 DLL 放到 exe 同目录，`cargo test` 还要放 `deps` |
 | HF 直连下模型超时 | 改 `hf-mirror.com` + `curl -L --retry 5` |
 | 壳里报「这个音频不是 MP3」 | 这集 ID3v2.4 里嵌了 3000×3000 PNG 封面（APIC 帧约 1,364,202 B），128 KB 探针到不了第一帧。`liveProbeAudio` 改成 128 KB→2 MB→8 MB 递进取窗口，并把“连续两帧都对上”才算帧边界 |
 | 发行版启动报 `WebView2 error 0x800700AA 请求的资源在使用中` / `os error 5` | exe 所在目录是**低完整性级别**（`icacls` 显示 `Mandatory Label\Low Mandatory Level:(NW)`）。本仓库 `D:\MyTranscript` 被沙箱写成 Low IL，从那里启动的进程也是 Low IL，WebView2 不肯建环境；解压到桌面/下载目录（Medium）即正常 |
@@ -1340,10 +1342,37 @@ model / endpoint 存在 study 引擎设置里，宿主读 `studyEngine().setting
   sherpa 特征队列只留开头，10 分钟音频也只出 10 秒。整集转写线程数取
   `available_parallelism`（上限 8），实测 22 分钟音频 **44 秒**（约 30× 实时）。
 
+## 桌面壳：离线整集 Whisper（2026-12-02）
+
+上面的"复用 en-mini 流式模型"只适用于历史版本；从这一版起，实时字幕和整集预转写拆成两套模型：
+
+- 实时字幕仍走 `asr.rs` 的流式 zipformer（四档），`asr_open` 会拒绝 `model.json.type=whisper` 的离线模型。
+- 整集预转写改走 `offline_asr.rs` 的 sherpa-onnx `OfflineRecognizer`，模型是
+  `csukuangfj/sherpa-onnx-whisper-{tiny,base,small}.en` 的 int8 encoder/decoder + tokens，
+  本地重命名为 `encoder.onnx` / `decoder.onnx` / `tokens.txt`，`model.json.type=whisper`。
+- 切块：24～30 秒窗口，50 ms RMS 找最安静点，1 秒重叠；没有引入 Silero VAD。
+- Whisper 离线 JSON 的 `timestamps` 目前为空；`localasr::fallback_token_times` 先用 50 ms 能量 VAD 找说话区，再按 token 字符权重只摊到说话区里，跳过首尾静音；没有可靠说话区时退回整块均摊。保证词级 JSON 单调，但不是 Silero VAD/强制对齐级别的稳定词时间。
+- Silero VAD：`vad.rs` + `silero_vad.onnx` 已随包并启用。随包 sherpa-onnx v1.12.15 的 `Detected` 实测固定滞后 1 秒，`regions()` 已统一减 1 秒再加 0.05 秒边界余量；3 秒 tone 真模型测试通过。模型缺失/失败/空区域时回退能量 VAD。
+- 分人：`diarize.rs` 已接 `OfflineSpeakerDiarization`（pyannote segmentation 3.0 + 3D-Speaker + FastClustering）。自动人数走 `num_clusters=-1` + `threshold=0.99`：随包 v1.12.15 在 10 分钟片段出 15 人；最新 Python 绑定同片段 4 人，但 90 分钟整集 0.99 出 13 人、0.999 仍 11 人。升级 v1.13.8 并接 `compute_confidence` 后，10 分钟自动仍 15 人、90 分钟仍 13 人；置信度是聚类后的逐段质量分，不参与选簇，过滤不能解决过分裂。UI 默认 4 人，自动仅实验项，保留 2/3/4 手动覆盖；`prefs.localDiarizeSpeakers` 0=自动、2～8=显式，命令参数 `diarizeSpeakers` 同义。分割模型随包；embedding 39.59 MB 首次在 UI 开关打开时下载、校验 SHA-256 后原子落盘。`prefs.localDiarize` 控制 `local_transcribe_start(diarize)`，句级 segment 按最大重叠写 `speaker:"S1"/"S2"/...`。全音频常驻 16k mono，90 分钟约 345 MB；旧 2 人实测耗时 1,233 秒、峰值内存 683 MB（560/547 段、583 次切换），样本实为 4 人，仅作性能参考。另有 `diarize_gmm.rs` 实验分支（`MYT_DIARIZE_GMM_BIC=1`）：1.2 秒窗重提 embedding、PCA 8 维、满协方差 GMM + BIC；10 分钟选 K=4，90 分钟选 K=8，长节目仍过分裂，未接默认路径。AHC 等轻量 embedding 重聚类在 10 分钟也选不出真实 4 人；VBx 需要匹配 512 维 embedding 的 PLDA 与标注训练集，当前无资产，不落地。自动人数已收口为实验项；固定 4 人默认改为“固定 4 边界 + 单中心窗 embedding + 多起点 KMeans + 去无置信度嵌套段”，10 分钟 94 段（23/14/22/35）、65 次切换、109 秒；90 分钟 976 段（247/168/289/272）、635 次切换、899 秒。门禁断言最小簇≥10% 段数、切换≤75% 段数。完整真实节目（SmartLess 65 分钟原集，非循环样本）507 段（98/114/142/153）、310 次切换、3,799.2 秒说话覆盖、679 秒，最小簇 19.3%、切换 61.1%，门禁通过；90 分钟循环样本 976 段（247/168/289/272）、635 次切换、899 秒只作长时稳定性参考。`MYT_DIARIZE_KMEANS=0` 可退回旧 FastClustering；旧固定 4 是 128 段（48/33/7/40）、79 次切换、146 秒。
+- 断点：每块完成后写 `app_data_dir()/asr-checkpoints/<hash>.json`（含 `model/chunks/last_end/tokens/timestamps`），
+  音频路径+文件长度+模型 id 做 hash；成功后删除，取消也删除。换模型不会复用旧断点。
+- 产物 JSON 新增 `schema_version:1` 与 `engine:"offline-whisper"|"streaming-zipformer"`；旧字段不变。
+- 阶段进度：`load → decode → asr → punct [→ diarize] → done`；取消按块检查。
+- 任务状态新增 `engine/model/provider/threads/chunks/loadMs/decodeMs/asrMs/punctMs/diarizeMs/totalMs`；`decode` 是音频解码，`asr` 是模型识别，`punct` 含切句和标点，只用于定位瓶颈，不记录原文。
+- 「导出诊断」调用 `local_transcribe_diagnostic`，写 `app_data_dir()/diagnostics/local-asr.json`；只含引擎、模型、阶段耗时、块数和进度，不含原文、音频路径和文档路径。`segment/align` 目前没有独立计时。
+- 三档 Whisper 的 encoder/decoder/tokens 固定 SHA-256；`asr_prepare` 下载后和复用已安装文件都会校验，不匹配删文件报错。真实重新下载 `base.en` 三个文件核对一致。
+- 前端：`prefs.offlineAsrModel` 默认 `whisper-base-en`，与 `prefs.asrModel` 分开；
+  设置页模型列表同时展示两套，离线模型点"使用"只改整集默认，不影响实时字幕。
+- 模型体积（实测 HEAD）：tiny 99 MB、base 153 MB、small 358 MB。
+- 未完成：GPU 仍阻塞。DirectML 运行时（onnxruntime-directml 1.17.1 + DirectML.dll）可加载且 CPU 正常，但随包 `sherpa-onnx-c-api.dll` 未带 DML 编译，`provider="directml"` 仍打印 “DirectML is for Windows only. Fallback to cpu!”；CUDA 包需额外数 GB cuDNN/cublas。真正 GPU 需 CI 重编 DirectML 版 sherpa，或单独评估 CUDA 分发。另：分人自动人数阈值-only 在 90 分钟整集会过分裂（0.99 出 13 人）；v1.13.8 的 `compute_confidence` 只是逐段质量分，过滤后仍不能压到 4；GMM BIC 实验 10 分钟能选 4、90 分钟仍选 8；AHC 轻量重聚类也选不出真实 4 人。VBx 需要匹配 512 维 embedding 的 PLDA 与标注训练集，当前无资产，不落地；自动人数封口为实验项，固定 4 人默认走 embedding KMeans。`segment/align` 细分耗时未做。
+- 90 分钟 A/B 已跑：SmartLess 65 分钟单集循环补到 5400 秒、16k 单声道，固定 30 秒块，release。tiny.en int8 180 块 / 405.4 秒 / RTF 0.075 / 83,415 字符；base.en int8 180 块 / 1127.4 秒 / RTF 0.209 / 83,691 字符；base 是 tiny 的 2.78 倍墙钟。以 base 为伪参考，tiny 词准确率 0.8122、WER 0.1804（无人工 ground truth，仅相对差异）。默认仍 `whisper-base-en`。测试命令 `MYT_AB_MODEL=... MYT_AB_WAV=... cargo test --release --lib offline_ab_90min -- --ignored --nocapture`。
+- checkpoint 杀进程恢复已做 5 分钟手工验证。
 
 
 
-## 桌面壳：模型管理设置（2026-11-20）
+
+
+## 桌面壳：模型管理设置（2026-11-20；整集共用为历史，12-02 已拆分）
 
 把"识别模型"从实时字幕的附属项提升成独立设置页，并让整集预转写共用同一档模型。
 
@@ -3448,14 +3477,18 @@ iOS 刘海仍走 env 的真实值。
 判断；浏览器无 Tauri 宿主时全关，壳在但取不到能力表时降级成 `platform: 'shell'` 并关掉原生能力
 （失败即关闭，`tests/platform-caps.test.mjs` 锁定）。
 
-- 已改造的门控：`localAsrAvailable()` → `cap('nativeAsr')`；整集预转写 → `cap('localTranscribe')`；
+- 已改造的门控：`localAsrAvailable()` → `cap('localTranscribe')`（离线整集）；实时入口另用
+  `cap('nativeAsr')` 守卫（只认流式实时）；整集预转写 → `cap('localTranscribe')`；
   精听/切片 → `cap('clipTranscribe')`；跳过广告的本地稿判定 → `cap('localTranscribe')`；
   视频旁路转写 → `cap('videoAsr')`；桌面字幕 `api.subtitles.captions.available()` → `cap('floatingCaptions')`；
   `api.media.available()` → `cap('media')`；`llmReady()` → `cap('llm')`。
 - 插件通过 `api.platform = { kind(), cap(name), caps() }` 读只读能力（已加进
   `host/contract.js` 的 `SCOPED_API_FIELDS`），不再自己嗅探 `__TAURI__`。
-- 平台真相：Windows 全开；Android 只有 `media / offline / assetProtocol / llm`，
-  原生识别、系统内录、悬浮字幕、迷你窗、托盘、媒体键均为 false（`asr_stub` 本来就直接报错）。
+- 平台真相：Windows 全开；Android 的离线整集 `localTranscribe / clipTranscribe`
+  为 true，`videoAsr` 仍走流式 `Asr`，P0 保持 false；流式 `nativeAsr` 与系统内录、
+  悬浮字幕、迷你窗、托盘、媒体键为 false；
+  Android 的实时入口在 UI 上按 `data-platform="android"` 隐藏，程序调用也会被
+  `liveEnable()` 的 `nativeAsr` 守卫挡住。
 - 新增能力要改三处：`platform.rs` 的 `CAP_KEYS` 与 `caps_value()`、`18-platform.js` 的 `BOOL_KEYS`、
   对应的门控点；`scripts/check_arch.py` 会比对两侧键名并要求 `lib.rs` 注册命令。
 
@@ -3472,3 +3505,64 @@ myt-notes` 做形状收敛（只删非法条目，不改语义）；版本已就
 3. Rust `CAP_KEYS` 与前端 `BOOL_KEYS` 必须一致，`platform_caps` 必须在 `invoke_handler` 里。
 
 `AGENTS.md` 已同步「架构约束」四条与改动后的验收清单。
+
+## Android 本地转写 P0（2026-12-03 实施）
+
+Android 第一版只做离线整集，不开流式实时。代码与 Windows 共用
+`apps/windows/src-tauri/src/offline_asr.rs`，链路是：
+
+```text
+localasr.rs → offline_asr.rs → libsherpa-onnx-c-api.so (JNI) → libonnxruntime.so
+```
+
+- **.so 版本**：钉 `sherpa-onnx v1.13.8`，与 Rust 侧 C API 结构体同一版；
+  `android.yml` 在 `tauri android init` 后下载官方 `sherpa-onnx-v1.13.8-android.tar.bz2`，
+  解到 `vendor/sherpa-android/<abi>`（供 build.rs 链接）并复制到
+  `gen/android/app/src/main/jniLibs/<abi>`（供 Gradle 打包）；
+  `build.rs` 的 Android 分支按 target arch 找 `arm64-v8a` / `x86_64`。
+- **模型目录**：`models_root()` 增加 `ROOT_OVERRIDE`；非 Windows 在 setup 时设为
+  `app_data_dir/models`，Windows 继续用 `ProgramData/MyTranscript/models`。
+  `punct_model()` 也改走同一个根，不再硬编码 ProgramData。
+- **能力表**：`nativeAsr` 只表示流式实时（仅 Windows）；`localTranscribe / clipTranscribe`
+  表示离线整集（Windows + Android）；`videoAsr` 仍走流式 `Asr`，Android 先保持 false。
+  前端 `localAsrAvailable()` 改查 `localTranscribe`，`liveEnable()` 在 native 引擎且无
+  `nativeAsr` 时直接拒绝。
+- **VAD**：Android 暂不随包 Silero，`vad_stub::regions` 返回空，调用方回退能量 VAD；
+  `to_16k` 在 stub 里补了与 Windows 相同的线性重采样。
+- **APK 断言**：`android.yml` 检查每个选中 ABI 同时含
+  `libsherpa-onnx-c-api.so`、`libonnxruntime.so`、`libc++_shared.so`，并拒绝 APK 内出现 `.onnx`；
+  `tauri.android.conf.json` 已把 `bundle.resources` 置空，避免把 Windows DLL/VAD 模型带进 APK。
+- **本地导入**：Tauri dialog 在移动端仍报 `Folder picker is not implemented on mobile`，
+  Android 端 `importLocalFolder()` 改调 `local_import_dir`，扫描应用专属外部目录
+  `/storage/emulated/0/Android/data/com.myt.transcript.desktop/files/Import`；SAF 留 P1。
+- **本地验收（2026-12-03，MuMu Android 15 x86_64 / 4 KB page）**：
+  本地 `build_android.ps1` 出 `app-x86_64-release.apk` 61.5 MB，三库齐全、无 `.onnx`、签名通过；
+  安装启动无 `UnsatisfiedLinkError`。真实 SmartLess 65:05 整集跑完：1294 段 / 12,050 词 /
+  60,501 字符，`complete=true`、`engine=offline-whisper`、`model=whisper-base-en`，首句
+  `Hey sean, my name's jason.`，重复标点/前导横杠均为 0，墙钟约 9–10 分钟。
+  实测模型根是 `/data/user/0/com.myt.transcript.desktop/models`（Tauri Android 的
+  `app_data_dir` 落在 data 根，不是 `files/models`），放错会卡在“准备模型…”并留下
+  `decoder.onnx.part`。未勾选“区分说话人”，`speaker` 全为 `None`，4 人选择器 UI 已显示。
+- **仍未验证**：真机 arm64（仅 x86_64 模拟器）、16 KB page size 真机、后台/锁屏/杀进程续转、
+  SAF 导入与分人离线模型；正式出包仍只走 GitHub Actions。
+
+## Windows 桌面 UX 三处硬伤（2026-12-03）
+
+真 exe 走查（1180×880 / 986×752 两个窗口）后的三处修正，均只动桌面样式与一处路由监听：
+
+1. **设置页芯片条重复且无样式**。`17-mobile-nav` 的 `paintSettingsMobile()` 在桌面也建了一份
+   `.settings-anchors`，而样式只在 `player-mobile.css`（手机独占）里，结果摊成一行连排字。
+   桌面已有左侧 `.settings-menu`，`player.css` 直接 `.settings-anchors{display:none}`。
+2. **悬浮 dock 压住页面最后一行**。`.page` 底部留白原 46px，dock 是「49 高 + 20 离底」；
+   改成 100px，滚到最底时内容底边仍在 dock 上方约 30px。播客库 15 张卡、设置页最后一组都验过。
+3. **「定位到正在播放」胶囊离开首页不消失**。`hashchange` 只在 `window` 上派发，
+   `07-routes-pages.js` 里两处却挂在 `document` 上，监听从没触发 → `.on` 一直留着，
+   在播客库/下载页压住卡片标题。改成 `window.addEventListener`；首页仍正常显示。
+
+验收：`tests/test_player.py` 104 项（新增 `test_desktop_ux_hard_edges`）、`check_layers.py` 通过；
+本机 `cargo build --release`（`CARGO_TARGET_DIR=%TEMP%\myt-target`）后装机，截图在
+`docs/design-pass-assets/windows-ux-2026-12-03/`。
+
+**已知未修**：`check_ui.mjs` 的「展/收过程无 long task」在这次内容下稳定报 ~100ms
+（旧 exe 同样报，A/B 换回 46px 留白也一样），是当前播放单集的大封面在 dock 展开时的绘制，
+不是这三处改动引入。下次换小封面或单独查该条时再定位。

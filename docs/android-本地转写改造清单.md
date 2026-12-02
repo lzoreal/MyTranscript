@@ -1,0 +1,204 @@
+# Android 本地转写改造清单
+
+范围：只动 Android 端（Tauri 2 + Rust，同一套 `apps/windows/src-tauri` 源码交叉编译），不动 Windows，不动 CI 批量管线。
+目标：让 Android 具备“整集本地转写”能力；实时字幕作为后续可选项，不跟整集转写绑在一起。
+
+## 一、现状基线
+
+- `apps/windows/src-tauri/src/asr_stub.rs` 在非 Windows 直接返回“安卓版未内置本地 ASR 引擎”。
+- `platform.rs` 里 `nativeAsr / localTranscribe / clipTranscribe / videoAsr / systemAudioCapture` 全部按 `cfg!(windows)` 报 `false`；Android 没有本地转写入口。
+- `models.rs::models_root()` 硬编码 `ProgramData` / `C:\ProgramData`，Android 上不可写，模型下载/查找直接失败。
+- `build.rs` 只在 Windows 链接 `vendor/sherpa/lib` 的 DLL；APK 里没有 sherpa/onnxruntime 的 `.so`。
+- Android 包由 `.github/workflows/android.yml` 每次 `tauri android init` 生成 `gen/android`，不在仓库里保存；任何 Manifest/Service 改动必须在 CI 里打补丁。
+- 现有输出契约是 `<audio>.transcript.json`：`audio_seconds / complete / native / source / segments[{start,end,text,words[[token,startMs,durMs]]}]`，无 `speaker`、无 `schema_version`。
+
+## 二、目标架构
+
+```text
+播放页 / 预转写入口（localTranscribe）
+        ↓ Tauri command
+offline_asr.rs（Rust，编排：解码 → VAD 切块 → 识别 → 词级组装 → 落盘）
+        ↓ C API
+libsherpa-onnx-c-api.so + libonnxruntime.so（arm64-v8a / x86_64）
+        ↓
+模型目录：app_data_dir()/models/<id>（运行时下载，不进 APK）
+```
+
+- 引擎统一走 **sherpa-onnx C API**，和 Windows 现有 `asr.rs` 同一套接口风格；不引入第二个推理框架。
+- Android 第一版只做“整集离线转写”，不承诺实时字幕；实时另开 `nativeAsr`，等流式 zipformer 上机再说。
+- 模型不打包进 APK；首次使用时下载、校验、落 `app_data`。
+
+## 三、模型选型（先 A/B，再定默认）
+
+| 模型 | 体积量级 | 适合 | 注意 |
+| --- | --- | --- | --- |
+| Whisper `tiny.en` / `base.en` / `small.en`（sherpa-onnx ONNX） | 几十 MB～几百 MB | 英文播客精度优先 | 越大越慢；`small.en` 在 4GB 机上要实测 |
+| SenseVoice int8 30 秒 | 约 239 MB | 中文/多语种、速度优先 | 英文播客精度大概率不如 Whisper base/small |
+| 流式 zipformer 20M / 69M | 41 MB / 69 MB | 后续实时字幕 | 第一版不装，避免把 `nativeAsr` 提前打开 |
+
+建议默认：**英文播客用 `base.en` 起步**，弱机降 `tiny.en`，追求精度再让用户切 `small.en`；SenseVoice 作为“多语种/中文”可选档。
+不要上 large-v3-turbo：1.6 GB 模型，手机内存和下载都不合适。
+
+## 四、P0：让 Android 真正能转一集
+
+> 实施状态（2026-12-03）：P0-1 ~ P0-6 已接入并在本机 MuMu x86_64 跑通整集，详见第七节“本地 x86_64 实机验收”。
+> `android.yml` 解包 sherpa v1.13.8 的 `.so` 并在 APK 里断言；`offline_asr` 对 Android 启用；
+> 模型根走 `app_data_dir/models`；能力表拆开 `nativeAsr` 与 `localTranscribe`。
+> 本地验收只覆盖 x86_64/4 KB page 和“不勾选分人”；arm64、16 KB page、后台保活、SAF 导入仍留给 CI/真机。
+
+- [x] **P0-1 把 `.so` 打进 APK**
+  - 用 sherpa-onnx 官方 Android 包，**钉 `v1.13.8`**：Rust 侧 `OfflineRecognizerConfig` 等结构体就是按这一版 C API 对齐的；换版本必须同步重核结构体，否则会读越界。`sherpa-onnx-v1.13.8-android.tar.bz2` 内含 `jniLibs/arm64-v8a/{libsherpa-onnx-c-api.so, libonnxruntime.so, libsherpa-onnx-cxx-api.so}` 等。
+  - 在 `android.yml` 的 `tauri android init` 之后、`tauri android build` 之前，把对应 ABI 的 `jniLibs/*` 拷到 `gen/android/app/src/main/jniLibs/<abi>/`。
+  - `build.rs` 增加 Android 分支：`rustc-link-search=native=.../jniLibs/<abi>`、`rustc-link-lib=dylib=sherpa-onnx-c-api`，必要时再链 `onnxruntime`。
+  - 验收：`unzip -l apk | grep -E 'lib/(arm64-v8a|x86_64)/libsherpa-onnx-c-api.so'` 有输出；`libonnxruntime.so` 也在；安装后不崩“找不到 so”。
+
+- [x] **P0-2 替换 stub**
+  - 新增 `asr_android.rs`（或把 `asr.rs` 泛化），用 sherpa `OfflineRecognizer` 创建 Whisper/SenseVoice 识别器；保留 `asr_stub` 只给 iOS/macOS 等未支持端。
+  - 解码复用 `symphonia`；统一 16 kHz 单声道；线程数按 big core 数量取 2～4，不要 `nproc` 全开。
+  - 验收：10 秒 fixture 在真机出词；30 秒 fixture 出词级时间；无网络也能跑。
+
+- [x] **P0-3 模型目录改到 app_data**
+  - `models_root()` 不再硬编码 `ProgramData`；在 `lib.rs setup` 里用 `app.path().app_data_dir()` 设置全局模型根（可参照现有 `plugins::set_root` 的写法）。
+  - 保留 Windows 的 `ProgramData` 行为，Android/iOS 走 `app_data_dir()/models`。
+  - 验收：Android 首次启动能创建目录；下载/导入/删除都落在这个目录；重启后还能找到模型。
+
+- [x] **P0-4 30 秒 VAD 切块**
+  - 先 VAD 判人声，再按停顿切：目标 30 秒、硬上限 30 秒（Whisper 窗口），优先 ≥0.2 秒停顿；硬切重叠 1 秒。
+  - 不要用 20 秒小块的 TaoSheng 参数直接套 Whisper；Whisper 需要接近 30 秒的上下文。
+  - 参考：TaoSheng `PauseChunks` 的“向前找停顿 + 最晚硬切 + 重叠”思路，窗口改成 30 秒。
+  - 验收：合成音频单测覆盖短句、连续讲话、硬切、尾静音；块边界不丢样本。
+
+- [x] **P0-5 词级 JSON 与版本**
+  - 复用现有 `segments[{start,end,text,words[[token,startMs,durMs]]}]`；`startMs` 相对整集。
+  - 新增 `schema_version`（新文件为 1，旧文件缺字段视为 0）、`engine`、`model`；`speaker` 可选。
+  - 写入用临时文件 + rename；失败不破坏旧 transcript。
+  - 验收：播放器点词、字幕跳转、导出都不回归；旧 JSON 仍能打开；改结构同步 `docs/handover.md`。
+
+- [x] **P0-6 能力表拆开**
+  - `nativeAsr` 只表示“流式实时引擎可用”：Windows true，Android P0 false。
+  - `localTranscribe / clipTranscribe / videoAsr` 表示“离线整集可用”：Windows true，Android P0 true。
+    **视频旁路例外**：`video_asr.rs` 目前仍调用流式 `Asr`，Android P0 先保持 `videoAsr=false`，
+    等把视频旁路改到 `offline_asr` 再开。
+  - `systemAudioCapture` 继续只 Windows true。
+  - 同步改 `platform.rs` 的 `CAP_KEYS` 值、`18-platform.js` 的 `BOOL_KEYS`（键不变，值来自 Rust）、`platform.rs` 测试；Android 不再断言 `localTranscribe=false`。
+  - 前端 `liveEnable` 加 `cap('nativeAsr')` 守卫；Android 不显示实时入口，而不是点了才报错。
+  - 验收：`python scripts/check_arch.py` 通过；Android 只出现“整集转写”入口；Windows 实时入口不变。
+
+## 五、P1：后台与可靠性
+
+- [ ] **P1-1 前台服务**
+  - Android 14+ 用 `foregroundServiceType="dataSync"`；Manifest 增加 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`、`WAKE_LOCK`、`POST_NOTIFICATIONS`（Android 13 运行时申请）。
+  - Kotlin 侧加 `TranscribeService`：常驻通知显示“正在转写第 n/N 段”，提供停止；Rust 侧通过 JNI 或 Tauri 插件桥启动/停止。
+  - `gen/android` 每次 CI 重建，Service 源码和 Manifest 补丁必须放仓库模板，由 `scripts/patch_android.py` 在 `android init` 后写入。
+  - 验收：锁屏/切后台 10 分钟任务仍推进；通知可停止；任务结束服务自动停；Android 14/15 真机不报 `ForegroundServiceStartNotAllowedException`。
+
+- [ ] **P1-2 断点续转**
+  - 按块写 checkpoint：块索引、音频哈希、模型哈希、参数、已解码文本/时间；原子写；成功后删除；取消时清理。
+  - 放 `app_data_dir()/asr-checkpoints/`，不写用户音频目录；含原文，按隐私数据处理。
+  - 验收：中途 kill 进程/被系统回收，重启从下一块继续；换模型不复用旧 checkpoint。
+
+- [ ] **P1-3 模型下载器**
+  - 走 HTTPS + `reqwest`（rustls）；临时文件 + SHA-256 + 原子替换；支持断点 Range；默认仅 Wi-Fi，用户可改。
+  - 下载前检查剩余空间（模型体积 × 1.2）；显示进度、可取消；失败保留明确错误，不留半包。
+  - 支持导入本地模型目录；使用中禁止删除；显示 license/来源。
+  - 验收：断网、半包、哈希错误、空间不足四类错误都能复现并提示；重试可续。
+
+- [ ] **P1-4 电量/温度/内存保护**
+  - 电量 <20% 且未充电时暂停；充电或用户手动继续再跑。
+  - 监听 Android thermal status（JNI 或现有插件），过热降线程/暂停；不要硬扛到系统杀进程。
+  - 4GB 机型默认 `tiny.en`/`base.en`，不要默认 `small.en`；同时在跑任务时禁止再开第二个。
+  - 验收：低电暂停/恢复；高温不崩；内存峰值可记录。
+
+## 六、P2：可选增强
+
+- [ ] **P2-1 实时字幕**：装流式 zipformer 20M/69M，打开 Android `nativeAsr`，复用现有实时字幕前端；先用 20M 验证帧率/延迟。
+- [ ] **P2-2 分人**：整集转完后跑 `OfflineSpeakerDiarization`，默认关闭；手机 CPU 跑 90 分钟可能很慢，先测耗时再决定是否默认开。
+- [ ] **P2-3 批量队列**：多集排队 + WorkManager 约束（充电/Wi-Fi）；长任务仍由前台服务承载，不靠普通 Worker。
+- [ ] **P2-4 文件导入**：通过系统文件选择器导入外部音频；仍只写 app_data，不申请全盘存储权限。
+- [ ] **P2-5 模型加速**：QNN/NNAPI 作为可选后端，按 SoC 分发；参考 TaoSheng，但不要放进第一版。
+
+## 七、CI 与验收
+
+`android.yml` 需要新增的步骤（顺序不能反）：
+
+1. `tauri android init --ci`
+2. 下载并解包固定版本 sherpa-onnx Android 包
+3. 拷 `jniLibs/<abi>` 到 `gen/android/app/src/main/jniLibs/<abi>`
+4. 运行 `scripts/patch_android.py`：写 Manifest 权限/Service、拷 `TranscribeService.kt` 模板
+5. `tauri android build --target ... --apk`
+6. APK 静态断言：
+   - `unzip -l apk | grep libsherpa-onnx-c-api.so`
+   - `unzip -l apk | grep libonnxruntime.so`
+   - `aapt2 dump badging apk | grep -E 'FOREGROUND_SERVICE|WAKE_LOCK'`
+   - APK 内不得出现 `.onnx` / 模型权重
+   - 打印 APK 大小，超过阈值（例如 150 MB）告警
+
+本地/仓库测试：
+
+```powershell
+cd D:\MyTranscript
+python scripts/check_layers.py
+python scripts/check_arch.py
+python scripts/check_android_apk.py   # 新增：静态检查 libs/manifest/模型不打包
+```
+
+Windows 侧回归仍跑：
+
+```powershell
+cd apps\windows\src-tauri
+cargo test --bin mytranscript-desktop
+```
+
+真机验收（CI 没有设备时只能人工/设备农场）：
+
+- 安装 APK，首次下载 `base.en`，转一集 30 分钟播客，前后台切换、锁屏、通知停止、杀进程续转各一次。
+- 记录：耗时、峰值内存、电量下降、机身温度、转写词级时间是否可用于点词。
+- Android 15 设备额外确认 16 KB page size 兼容；`.so` 不兼容会装不上或启动崩。
+
+本地 x86_64 实机验收（2026-12-03，MuMu Android 15，页面 4096 B）：
+
+- 产物：`app-x86_64-release.apk` 61,550,026 B；含 `libsherpa-onnx-c-api.so`、`libonnxruntime.so`、`libc++_shared.so`，APK 内无 `.onnx`；`apksigner verify` 通过，安装启动无 `UnsatisfiedLinkError`。
+- 模型根实测是 `/data/user/0/com.myt.transcript.desktop/models`（Tauri 的 `app_data_dir` 在 Android 直接落在 data 根，不是 `files/models`）。模型放错位置时 UI 会卡在“准备模型…”，日志里能看到 `decoder.onnx.part`。
+- 整集来源：Windows 基线同一条 SmartLess「Stephen Colbert」65:05 WAV（124,963,250 B）。
+- 结果：1294 段 / 12,050 词 / 60,501 字符，`complete=true`、`engine=offline-whisper`、`model=whisper-base-en`、`native=true`；首句 `Hey sean, my name's jason.`；重复标点 0、前导横杠 0、标点前空格 0；末段时间轴到 3902.7 秒。
+- 墙钟：02:47 启动，02:56 落盘完整 JSON，约 9–10 分钟，约 6.5× 实时。
+- 未勾选“区分说话人”：`speaker` 全为 `None`；4 人选择器与入口已在 UI 显示。P0 不把分人算通过。
+- Android 系统文件夹选择器在 Tauri dialog 里仍是 `Folder picker is not implemented on mobile`，P0 改为扫描专用目录 `/storage/emulated/0/Android/data/com.myt.transcript.desktop/files/Import`；SAF 导入留 P1。
+
+## 八、必须同步的边界
+
+1. **平台能力表**：只改值不改键；`nativeAsr`（流式）与 `localTranscribe`（离线）必须分开，不能再用一个布尔值代表两种能力。
+2. **模块耦合**：`offline_asr` 不读 UI 状态；模型下载/校验只在 `models.rs`；`localasr.rs` 只做编排；Service 只管保活和通知，不碰识别逻辑。
+3. **数据迁移**：`schema_version` 从 1 起；旧文件缺字段按 0；升级先写新文件再替换；改 `transcript.json` 必须更新 `docs/handover.md`。
+4. **构建**：APK 正式出包仍走 GitHub Actions；本地验收可用 `scripts/build_android.ps1 -Target x86_64 -Profile release`，`CARGO_TARGET_DIR` 指到仓库外（如 `D:\tmp\myt-android-target`），避免 proc-macro 清理失败；`gen/android` 的改动必须落到模板/补丁脚本，不能手改生成目录。
+5. **Tauri 配置**：`bundle.resources` 里继续只放 Windows DLL；Android `.so` 走 `jniLibs`，不要混用。
+
+## 九、里程碑与粗估
+
+| 阶段 | 内容 | 单人粗估 |
+| --- | --- | --- |
+| M1 | P0：`.so` + 离线引擎 + 模型目录 + 切块 + 词级 JSON + 能力表 | 5～8 人日 |
+| M2 | P1：前台服务 + 断点 + 下载器 + 电量/温度 | 5～8 人日 |
+| M3 | P2：实时字幕 / 分人 / 批量 | 6～10 人日 |
+| M4 | P2：文件导入、模型加速、真机矩阵调优 | 5～8 人日 |
+
+粗估不含模型 A/B 调参、OEM 后台限制适配和 Play 上架合规。
+
+## 十、明确不做
+
+- 不把 1.6 GB 的 large-v3-turbo 放进 Android；手机默认 tiny/base。
+- 不把模型权重打进 APK；一律运行时下载，避免 APK 膨胀和更新困难。
+- 不在 P0 开 `nativeAsr`（实时）；先把离线整集跑通，实时另开。
+- 不照抄 TaoSheng 的 24 小时收音、睡眠、梦话、QNN 全 SoC 分发；只借它的切块、续转、前台服务思路。
+- 不默认开分人；手机 CPU 跑 90 分钟分人会明显拖慢。
+- 不为了 Android 改 CI 批量管线，也不在本地出 APK。
+- 不在 `gen/android` 里手改后提交；CI 每次都会重建。
+
+## 十一、风险
+
+1. **后台限制**：Android 14/15 对 `dataSync` 前台服务有时长限制，OEM（小米/华为/OPPO）还会额外杀后台；必须做断点续转，不能假设服务一定活。
+2. **16 KB page size**：目标 SDK 36 下，`.so` 必须 16 KB 对齐；用 NDK r28/AGP 8.5+ 的产物，装 Android 15 真机验证。
+3. **ABI 依赖**：`libsherpa-onnx-c-api.so` 可能还依赖 `libc++_shared.so`/`libonnxruntime.so`；打包前 `readelf -d` 查 NEEDED，缺一个就启动崩。
+4. **模型精度**：英文播客上 SenseVoice 可能明显弱于 Whisper base/small；默认档必须用真实 3 集 A/B 决定，不要凭模型名猜。
+5. **内存/温度**：`small.en` 在 4GB 机上可能 OOM 或热降频；默认按设备内存分档。
+6. **模型许可**：Whisper MIT、sherpa-onnx Apache-2.0，但具体模型仓库的 license 要逐个核对并在设置页写明。

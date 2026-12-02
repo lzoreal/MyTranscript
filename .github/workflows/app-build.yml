@@ -50,8 +50,8 @@ jobs:
           workspaces: "apps/windows/src-tauri -> target"
           key: "tauri-windows"
 
-      # sherpa-onnx 的 DLL/.lib 不入库，必须先抓再编译，否则 build.rs 链接就断。
-      - name: 抓 sherpa-onnx 二进制（13 MB）
+      # sherpa-onnx 的 DLL/.lib 与 VAD/分人模型都不入库，必须先抓再编译，否则 build.rs 链接就断。
+      - name: 抓 sherpa-onnx 二进制与随包模型（约 55 MB）
         shell: pwsh
         run: ./apps/windows/fetch-deps.ps1
 
@@ -89,7 +89,7 @@ jobs:
       - name: 壳单测
         shell: pwsh
         working-directory: apps/windows/src-tauri
-        run: cargo test --bin mytranscript-desktop
+        run: cargo test --lib
 
       - name: 打安装包（NSIS）
         shell: pwsh
@@ -106,7 +106,10 @@ jobs:
           $files = @($exe,
             (Join-Path $lib "sherpa-onnx-c-api.dll"),
             (Join-Path $lib "onnxruntime.dll"),
-            (Join-Path $lib "onnxruntime_providers_shared.dll"))
+            (Join-Path $lib "onnxruntime_providers_shared.dll"),
+            (Join-Path $lib "..\\silero_vad.onnx"))
+          $diar = "apps/windows/src-tauri/target/x86_64-pc-windows-msvc/release/diarization"
+          if (Test-Path $diar) { $files += $diar }
           Compress-Archive -Force -Path $files -DestinationPath apps/windows/dist/MyTranscript-portable.zip
           Get-ChildItem apps/windows/dist, apps/windows/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis -ErrorAction SilentlyContinue |
             Select-Object Name, @{n = "MB"; e = { [math]::Round($_.Length / 1MB, 1) } }

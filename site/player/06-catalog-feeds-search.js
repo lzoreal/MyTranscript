@@ -1,4 +1,4 @@
-import { $, ASR_MODEL_DEFAULT, LIVE_LEAD_DEFAULT, host, prefs, replacePrefs, setState, state } from './00-runtime.js';
+import { $, ASR_MODEL_DEFAULT, OFFLINE_ASR_MODEL_DEFAULT, LIVE_LEAD_DEFAULT, host, prefs, replacePrefs, setState, state } from './00-runtime.js';
 import { esc, fmt, getJson, loaderHTML, parseFeed, showToast } from './01-theme-reader-shell.js';
 import { CATALOG_TIMEOUT, coverAttrs, coverSrc, subtitlePluginOn } from './04-local-audio-plugin-host.js';
 import { AUTO_DEFAULTS, AUTO_KEY, BOOKMARK_KEY, FAV_KEY, INBOX_KEY, LOCAL_KEY, NOTE_KEY, PLAYED_KEY, PLAYLIST_KEY, PREFS_KEY, QUEUE_KEY, SEEN_KEY, SHOWPREFS_KEY, SUBS_KEY, absoluteFeed, absoluteUrl, app, applyVolume, cleanFeedTitle, findBuiltinByFeed, hash32, hostOf, navigate, normalizeFeedUrl, normalizeSidebarPrefs, plainText, readJSON, saveSubs, showByKey, syncDockSleep, writeJSON } from './05-transport-transcript-nav.js';
@@ -71,7 +71,7 @@ function loadLocalState() {
   app.seen = readJSON(SEEN_KEY, {}) || {};
   app.showPrefs = readJSON(SHOWPREFS_KEY, {}) || {};
   app.local = readJSON(LOCAL_KEY, []) || [];
-  replacePrefs(Object.assign({ speed: 1, autoNext: false, remember: true, liveLead: LIVE_LEAD_DEFAULT, liveMse: true, volume: 1, muted: false, asrModel: ASR_MODEL_DEFAULT }, readJSON(PREFS_KEY, {}) || {}));
+  replacePrefs(Object.assign({ speed: 1, autoNext: false, remember: true, liveLead: LIVE_LEAD_DEFAULT, liveMse: true, volume: 1, muted: false, asrModel: ASR_MODEL_DEFAULT, offlineAsrModel: OFFLINE_ASR_MODEL_DEFAULT, localDiarize: false, localDiarizeSpeakers: 4 }, readJSON(PREFS_KEY, {}) || {}));
   
   
   if (!readJSON('myt-liveMseOn', false)) {

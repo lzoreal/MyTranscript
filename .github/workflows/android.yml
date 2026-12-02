@@ -32,6 +32,7 @@ env:
   PYTHONIOENCODING: "utf-8"
   NDK_VERSION: "28.2.13676358"
   ABI: ${{ inputs.abi || 'aarch64' }}
+  SHERPA_VERSION: "1.13.8"
 
 jobs:
   android:
@@ -96,6 +97,36 @@ jobs:
         run: |
           rm -rf gen/android
           npx --yes @tauri-apps/cli@2 android init --ci
+
+      # Rust 的 C API 结构体按 sherpa-onnx v1.13.8 对齐，安卓 .so 必须钉同一版；
+      # 先解到 vendor 供 build.rs 链接，再拷进 jniLibs 供 Gradle 打进 APK。
+      - name: 解包 sherpa-onnx 安卓 .so
+        working-directory: apps/windows/src-tauri
+        run: |
+          url="https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_VERSION}/sherpa-onnx-v${SHERPA_VERSION}-android.tar.bz2"
+          curl -fL --retry 3 --retry-delay 2 -o "$RUNNER_TEMP/sherpa-android.tar.bz2" "$url"
+          rm -rf "$RUNNER_TEMP/sherpa-android" && mkdir -p "$RUNNER_TEMP/sherpa-android"
+          tar -xjf "$RUNNER_TEMP/sherpa-android.tar.bz2" -C "$RUNNER_TEMP/sherpa-android"
+          test -f "$RUNNER_TEMP/sherpa-android/jniLibs/arm64-v8a/libsherpa-onnx-c-api.so"
+          if [ "$ABI" = "all" ]; then abis="arm64-v8a x86_64"; elif [ "$ABI" = "aarch64" ]; then abis="arm64-v8a"; else abis="x86_64"; fi
+          for abi in $abis; do
+            src="$RUNNER_TEMP/sherpa-android/jniLibs/$abi"
+            dst_vendor="vendor/sherpa-android/$abi"
+            dst_jni="gen/android/app/src/main/jniLibs/$abi"
+            mkdir -p "$dst_vendor" "$dst_jni"
+            cp "$src"/*.so "$dst_vendor"/
+            cp "$src"/*.so "$dst_jni"/
+            echo "--- $abi ---"
+            ls -l "$dst_vendor"/*.so
+            triple=$([ "$abi" = "arm64-v8a" ] && echo aarch64-linux-android || echo x86_64-linux-android)
+            cxx="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$triple/libc++_shared.so"
+            if [ -f "$cxx" ]; then
+              cp "$cxx" "$dst_jni"/
+              echo "libc++_shared.so <- $triple"
+            else
+              echo "::warning::NDK 里没找到 $triple/libc++_shared.so"
+            fi
+          done
 
       # 模板默认会要 37（预览版 platform 在 runner 上没有），统一钉到已安装的 36
       - name: 把 compileSdk/targetSdk 钉到 36
@@ -168,14 +199,20 @@ jobs:
           apk=$(find gen/android/app/build/outputs/apk -name "*universal*.apk" | head -n1)
           [ -z "$apk" ] && apk=$(find gen/android/app/build/outputs/apk -name "*.apk" | head -n1)
           if [ -z "$apk" ]; then echo "::error::没有已签名的 APK，检查 signingConfig"; exit 1; fi
-          # 断言：abi=all 时一个包里必须同时有一条 arm64-v8a 与 x86_64 的 .so，否则就是只打进了单 ABI
+          # 断言：选中的每个 ABI 都必须同时有 sherpa C API 与 onnxruntime，否则装上就找不到 so
           echo "--- so in apk ---"
           unzip -l "$apk" | grep -E 'lib/(arm64-v8a|x86_64)/' | awk '{print $4}'
-          if [ "$ABI" = "all" ]; then
-            for a in arm64-v8a x86_64; do
-              unzip -l "$apk" | grep -q "lib/$a/" || { echo "::error::universal 包里缺 lib/$a，两个 target 的 jniLibs 没有一起进去"; exit 1; }
+          if [ "$ABI" = "all" ]; then abis="arm64-v8a x86_64"; elif [ "$ABI" = "aarch64" ]; then abis="arm64-v8a"; else abis="x86_64"; fi
+          for a in $abis; do
+            for lib in libsherpa-onnx-c-api.so libonnxruntime.so libc++_shared.so; do
+              unzip -l "$apk" | grep -q "lib/$a/$lib" || { echo "::error::APK 缺 lib/$a/$lib"; exit 1; }
             done
+          done
+          # 模型权重不进 APK：体积大且必须运行时下载
+          if unzip -l "$apk" | grep -qE '\.onnx$'; then
+            echo "::error::APK 里出现了 .onnx 模型权重"; exit 1
           fi
+          echo "apk size $(stat -c%s "$apk") B"
           "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | head -n 3
           echo "sha256 $(sha256sum "$apk" | cut -c1-16)"
 

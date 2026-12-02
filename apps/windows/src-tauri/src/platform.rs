@@ -41,17 +41,20 @@ fn platform_name() -> &'static str {
 
 /// 0 = 不可用；这里集中判定，避免各命令各写一套 cfg。
 fn caps_value() -> Value {
+    // 流式实时识别目前只有 Windows（asr.rs）；离线整集是 sherpa C API，
+    // Windows 与 Android 共用同一套 offline_asr，必须分开报。
     let native_asr = cfg!(target_os = "windows");
+    let local_asr = cfg!(any(target_os = "windows", target_os = "android"));
     let desktop = cfg!(desktop);
     let plugin_root = if std::env::var("ProgramData").is_ok() { "programdata" } else { "app_data" };
     json!({
         "platform": platform_name(),
-        // 原生识别：sherpa-onnx C API，目前只有窗口端接了真实现（asr_stub 在别的端直接返回错误）
+        // 流式实时识别：sherpa-onnx C API，只有 Windows 接了真实现
         "nativeAsr": native_asr,
-        // 整集预转写与「精听刚才」都走原生识别
-        "localTranscribe": native_asr,
-        "clipTranscribe": native_asr,
-        // 视频旁路转写依赖原生识别
+        // 整集预转写与「精听刚才」走离线识别
+        "localTranscribe": local_asr,
+        "clipTranscribe": local_asr,
+        // 视频旁路转写仍走流式 Asr，Android P0 没接，先保持关闭
         "videoAsr": native_asr,
         // 系统内录（WASAPI）
         "systemAudioCapture": native_asr,
@@ -92,8 +95,14 @@ mod tests {
         assert_eq!(caps["pluginRoot"], expected_root);
         if cfg!(target_os = "windows") {
             assert_eq!(caps["nativeAsr"], true, "Windows 必须报告原生识别可用");
+            assert_eq!(caps["localTranscribe"], true, "Windows 必须报告离线整集可用");
+        } else if cfg!(target_os = "android") {
+            assert_eq!(caps["nativeAsr"], false, "Android P0 不报流式实时识别");
+            assert_eq!(caps["localTranscribe"], true, "Android 必须报告离线整集可用");
+            assert_eq!(caps["videoAsr"], false, "Android P0 视频旁路仍走流式，不能虚报");
         } else {
             assert_eq!(caps["nativeAsr"], false, "非 Windows 端不能虚报原生识别");
+            assert_eq!(caps["localTranscribe"], false, "未接离线引擎的端不能虚报整集转写");
         }
     }
 

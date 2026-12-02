@@ -687,7 +687,9 @@ function updateLocateBtn() {
   const onHome = location.hash.indexOf('#/home') === 0 || location.hash === '' || location.hash === '#/';
   btn.classList.toggle('on', playing && onHome && document.documentElement.dataset.theme === FOLIA_THEME_ID);
 }
-document.addEventListener('hashchange', () => updateLocateBtn());
+// hashchange 只在 window 上派发；挂在 document 上永远收不到，
+// 结果「定位到正在播放」离开首页也不消失，压在别的页面卡片标题上。
+window.addEventListener('hashchange', () => updateLocateBtn());
 
 document.addEventListener('myt:theme-change', () => updateLocateBtn());
 
@@ -2514,7 +2516,7 @@ function labelSidebarNav() {
 }
 
 document.addEventListener('DOMContentLoaded', () => { bindTilePeek(); bindInfiniteWall(); labelSidebarNav(); });
-document.addEventListener('hashchange', clearWallCursor);
+window.addEventListener('hashchange', clearWallCursor);
 document.addEventListener('myt:theme-change', clearWallCursor);
 
 
@@ -2873,7 +2875,11 @@ async function renderSearch(query) {
 
 function renderLocal() {
   const hint = $('localHint');
-  if (hint) hint.textContent = app.local.length ? app.local.length + ' 个本地音频 · 只读本机文件' : '从本机文件夹导入音频；不会上传，也不占离线目录。';
+  if (hint) hint.textContent = app.local.length
+    ? app.local.length + ' 个本地音频 · 只读本机文件'
+    : (document.documentElement.dataset.platform === 'android'
+      ? '从 Android 专用导入目录读取音频；不会上传，也不占离线目录。'
+      : '从本机文件夹导入音频；不会上传，也不占离线目录。');
   const localBox = $('localList');
   motionFlip(localBox, '.ep-row', () => {
   localBox.innerHTML = app.local.length
@@ -2885,7 +2891,9 @@ function renderLocal() {
         '<div class="ep-body"><span class="ep-title">' + esc(ep.title || ep.name) + '</span><span class="ep-sub">' +
         esc(ep.localPath || '') + ' · ' + fmtBytes(ep.size) + (ep.kind === 'video' ? ' · 视频' : '') + '</span></div>' +
         '<button class="mini-btn" data-del-local="' + esc(ep.id) + '" title="从列表移除">✕</button></div>').join('')
-    : emptyLine('还没有本地音频。点右上角「导入文件夹」，会递归扫描 3 层内的音频文件。');
+    : emptyLine(document.documentElement.dataset.platform === 'android'
+      ? '还没有本地音频。点右上角「导入文件夹」，会扫描 Android/data/com.myt.transcript.desktop/files/Import。'
+      : '还没有本地音频。点右上角「导入文件夹」，会递归扫描 3 层内的音频文件。');
   });
   enhanceClickableRows();
 }
@@ -2895,12 +2903,19 @@ async function importLocalFolder() {
     return;
   }
   try {
-    const picked = await tauriHost().core.invoke('plugin:dialog|open', {
-      options: { directory: true, multiple: false, title: '选择本地音频文件夹' },
-    });
-    const dir = Array.isArray(picked) ? picked[0] : picked;
+    const android = document.documentElement.dataset.platform === 'android';
+    let dir;
+    if (android) {
+      dir = await tauriHost().core.invoke('local_import_dir');
+      showToast('正在扫描 Android 导入目录…', 6000);
+    } else {
+      const picked = await tauriHost().core.invoke('plugin:dialog|open', {
+        options: { directory: true, multiple: false, title: '选择本地音频文件夹' },
+      });
+      dir = Array.isArray(picked) ? picked[0] : picked;
+    }
     if (!dir) return;
-    showToast('正在扫描文件夹…', 6000);
+    if (!android) showToast('正在扫描文件夹…', 6000);
     const files = await tauriHost().core.invoke('local_scan', { path: dir });
     if (!Array.isArray(files) || !files.length) { showToast('这个文件夹里没有找到音频文件。', 5000); return; }
     const existing = new Set(app.local.map(ep => ep.localPath));

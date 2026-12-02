@@ -447,6 +447,10 @@ async function liveEnsureIsolation() {
 
 async function liveEnable() {
   if (!subtitlePluginOn()) { showToast('这一集没有可识别的文字稿。', 'warn'); return; }
+  if (LIVE_ENGINE_KIND === 'native' && !cap('nativeAsr')) {
+    showToast('当前平台没有流式实时识别，请用「整集预转写」。', 'warn');
+    return;
+  }
   if (LIVE.busy || LIVE.on) return;
   if (!state.current) { showToast('先选一集，再开启实时识别。'); return; }
   const src = audio.currentSrc || audio.getAttribute('src') || '';

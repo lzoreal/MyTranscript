@@ -131,6 +131,7 @@ WHISPER_MODEL="D:/tmp/tmlt-align/ct2-turbo" \
 | `git_push_retry.sh` 对不存在的 pathspec 会 `git add` 失败 | 动态只加"存在且非空"的目录 |
 | 分批迁移时 feed 整批消失 | `pipeline_site.merged_processed` 只在 JSON 已导出时才切标签，否则保留 VTT（有测试锁定） |
 | `CARGO_TARGET_DIR` 指到盘符根目录（`C:\cargo-target-myt`），Android 多 ABI 一次产生几万个小文件；再用资源管理器清目录，会整批进回收站（2026-11-30 实测回收站 112,539 条，72% 来自该目录） | target 固定到仓库内 `target/`（`.gitignore` 的 `/target/`）或专用临时盘；结束后 `cargo clean`；用 `Remove-Item` 删目录后确认回收站已清空，不用资源管理器删大目录 |
+| 本地 `cargo build` 把 target 留在仓库内 `target/` 时，`proc-macro2` / `thiserror` / `anyhow` 的 build script 反复报 `Failed to clean up ...\out\probe: 目录不是空的 (os error 145)`，手动删得掉、编译期又长回来（目录被实时监听/杀软占用），降并发、重试都无效 | 本地验收编译把 `CARGO_TARGET_DIR` 放到仓库外临时盘（如 `%TEMP%\myt-target`）；用 `Remove-Item` 直删产物，不进回收站；正式出包仍只走 Actions |
 
 ## 改动完成后
 

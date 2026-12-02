@@ -42,12 +42,18 @@ const LIVE = {
 };
 
 const ASR_MODEL_DEFAULT = 'en-mini';
-const prefs = { speed: 1, autoNext: false, remember: true, liveLead: LIVE_LEAD_DEFAULT, liveMse: true, volume: 1, volumeCap: 1, muted: false, asrModel: ASR_MODEL_DEFAULT, queueOrder: 'sequential', skipAds: false, skipLevel: 2, skipSilence: false, loudness: false, skipChapterAds: false, modules: { discover: true, search: true, local: true, inbox: true, queue: true, history: true, stats: true, favorites: true, bookmarks: true, notes: true, listening: true, video: true, transcript: true, liveAsr: true, translate: true, floatWindow: true, chapters: true, offline: true, exportShare: true, study: true } };
+const OFFLINE_ASR_MODEL_DEFAULT = 'whisper-base-en';
+const prefs = { speed: 1, autoNext: false, remember: true, liveLead: LIVE_LEAD_DEFAULT, liveMse: true, volume: 1, volumeCap: 1, muted: false, asrModel: ASR_MODEL_DEFAULT, offlineAsrModel: OFFLINE_ASR_MODEL_DEFAULT, localDiarize: false, localDiarizeSpeakers: 4, queueOrder: 'sequential', skipAds: false, skipLevel: 2, skipSilence: false, loudness: false, skipChapterAds: false, modules: { discover: true, search: true, local: true, inbox: true, queue: true, history: true, stats: true, favorites: true, bookmarks: true, notes: true, listening: true, video: true, transcript: true, liveAsr: true, translate: true, floatWindow: true, chapters: true, offline: true, exportShare: true, study: true } };
 function replacePrefs(next) {
   const source = next && typeof next === 'object' ? next : {};
   for (const key of Object.keys(prefs)) delete prefs[key];
   Object.assign(prefs, source);
   return prefs;
+}
+// 0 = 自动估人数；2/3/4 等 = 用户显式覆盖。
+function localDiarizeSpeakersValue() {
+  const n = Number(prefs.localDiarizeSpeakers);
+  return n >= 2 && n <= 8 ? Math.trunc(n) : 0;
 }
 
 function tauriHost() { return window.__TAURI__ || null; }
@@ -97,6 +103,6 @@ function host() { return LIVE_HOST; }
 export {
   $, audio, listBox, box, state, setState,
   LIVE_RATE, LIVE_LEAD_DEFAULT, LIVE_FETCH, LIVE_BUDGET_MS, LIVE_SLICE, LIVE_TR_BATCH,
-  LIVE, ASR_MODEL_DEFAULT, prefs, replacePrefs, tauriHost, LIVE_HOST, host,
+  LIVE, ASR_MODEL_DEFAULT, OFFLINE_ASR_MODEL_DEFAULT, prefs, replacePrefs, localDiarizeSpeakersValue, tauriHost, LIVE_HOST, host,
 };
-registerLayer('00-runtime', { $, audio, listBox, box, state, setState, LIVE_RATE, LIVE_LEAD_DEFAULT, LIVE_FETCH, LIVE_BUDGET_MS, LIVE_SLICE, LIVE_TR_BATCH, LIVE, ASR_MODEL_DEFAULT, prefs, replacePrefs, tauriHost, LIVE_HOST, host });
+registerLayer('00-runtime', { $, audio, listBox, box, state, setState, LIVE_RATE, LIVE_LEAD_DEFAULT, LIVE_FETCH, LIVE_BUDGET_MS, LIVE_SLICE, LIVE_TR_BATCH, LIVE, ASR_MODEL_DEFAULT, OFFLINE_ASR_MODEL_DEFAULT, prefs, replacePrefs, localDiarizeSpeakersValue, tauriHost, LIVE_HOST, host });

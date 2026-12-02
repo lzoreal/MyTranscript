@@ -5,11 +5,30 @@ mod asr;
 #[path = "asr_stub.rs"]
 mod asr;
 mod captions;
+#[cfg(target_os = "windows")]
+mod diarization;
+#[cfg(target_os = "windows")]
+mod diarize;
+#[cfg(target_os = "windows")]
+mod diarize_gmm;
+#[cfg(not(target_os = "windows"))]
+#[path = "diarize_stub.rs"]
+mod diarize;
 mod localasr;
 mod media;
 mod media_proxy;
 mod models;
 mod offline;
+#[cfg(any(target_os = "windows", target_os = "android"))]
+mod offline_asr;
+#[cfg(not(any(target_os = "windows", target_os = "android")))]
+#[path = "offline_asr_stub.rs"]
+mod offline_asr;
+#[cfg(target_os = "windows")]
+mod vad;
+#[cfg(not(target_os = "windows"))]
+#[path = "vad_stub.rs"]
+mod vad;
 mod platform;
 mod plugins;
 #[cfg(target_os = "windows")]
@@ -122,22 +141,63 @@ fn dbg_note(msg: String) {
 }
 
 #[tauri::command]
+fn local_diarize_status(app: tauri::AppHandle) -> serde_json::Value {
+    #[cfg(target_os = "windows")]
+    {
+        diarization::status(&app)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+        serde_json::json!({"installed": false})
+    }
+}
+
+#[tauri::command]
+async fn local_diarize_prepare(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "windows")]
+    {
+        diarization::prepare(&app).await
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+        Err("当前平台不支持分人".into())
+    }
+}
+
+#[tauri::command]
 fn local_transcribe_start(
     app: tauri::AppHandle,
     path: String,
     model: Option<String>,
+    diarize: Option<bool>,
+    diarize_speakers: Option<i32>,
 ) -> Result<(), String> {
-    let id = model.unwrap_or_else(|| "en-mini".to_string());
+    let id = model.unwrap_or_else(|| "whisper-base-en".to_string());
     let dir = model_dir_for(&id)?;
     if !dir.join("tokens.txt").exists() {
         return Err(format!("模型「{id}」还没下载，请先在设置 → 模型管理里下载。"));
     }
-    localasr::start(app, path, dir.to_string_lossy().to_string())
+    // 0 = 自动估人数；2..=8 = 显式人数。默认 4，UI 可覆盖。
+    let speakers = diarize_speakers.unwrap_or(4);
+    localasr::start(
+        app,
+        path,
+        dir.to_string_lossy().to_string(),
+        diarize.unwrap_or(false),
+        speakers,
+    )
 }
 
 #[tauri::command]
 fn local_transcribe_status() -> serde_json::Value {
     localasr::status()
+}
+
+#[tauri::command]
+fn local_transcribe_diagnostic(app: tauri::AppHandle) -> Result<String, String> {
+    localasr::diagnostic(&app)
 }
 
 #[tauri::command]
@@ -147,7 +207,7 @@ async fn local_clip_transcribe(
     end_ms: i64,
     model: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let id = model.unwrap_or_else(|| "en-mini".to_string());
+    let id = model.unwrap_or_else(|| "whisper-base-en".to_string());
     let dir = model_dir_for(&id)?;
     if !dir.join("tokens.txt").exists() {
         return Err(format!("模型「{id}」还没下载，请先在设置 → 模型管理里下载。"));
@@ -982,6 +1042,22 @@ fn local_scan(path: String) -> Result<Vec<LocalAudioFile>, String> {
 }
 
 #[tauri::command]
+fn local_import_dir() -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        let dir = std::path::PathBuf::from(
+            "/storage/emulated/0/Android/data/com.myt.transcript.desktop/files/Import",
+        );
+        std::fs::create_dir_all(&dir).map_err(|e| format!("创建导入目录失败：{e}"))?;
+        Ok(dir.to_string_lossy().to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Err("仅 Android 使用专用导入目录".into())
+    }
+}
+
+#[tauri::command]
 fn notify(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
     use tauri_plugin_notification::NotificationExt;
     app.notification()
@@ -1183,6 +1259,7 @@ pub fn run() {
             if std::env::var("ProgramData").is_err() {
                 if let Ok(dir) = app.path().app_data_dir() {
                     plugins::set_root(dir.join("plugins"));
+                    models::set_root(dir.join("models"));
                     // 安卓没有可写的安装目录，内置插件是编进二进制的，首次启动写出来
                     if let Ok(n) = plugins::deploy_embedded_plugins() {
                         if n > 0 {
@@ -1309,8 +1386,12 @@ pub fn run() {
             llm_models,
             notify,
             local_scan,
+            local_import_dir,
             local_transcribe_start,
+            local_diarize_status,
+            local_diarize_prepare,
             local_transcribe_status,
+            local_transcribe_diagnostic,
             local_clip_transcribe,
             local_transcribe_stop,
             local_transcript_load,
