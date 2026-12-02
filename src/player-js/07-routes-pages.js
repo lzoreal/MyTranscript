@@ -1151,7 +1151,14 @@ function bindTilePeek() {
     // 等两帧布局稳定后一次性瞬时居中，不做平滑滑行。
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (!card.isConnected || !card.classList.contains('is-peek')) return;
-      centerTileAnywhere(card, null, { instant: true });
+      // 此刻卡片还在跑 FLIP 位移，getBoundingClientRect 会把 transform 算进去。
+      // 先把动画临时推到终态量真实布局位置，量完再退回去，动画观感不变。
+      const anims = card.getAnimations ? card.getAnimations() : [];
+      const saved = anims.map(a => [a, a.currentTime]);
+      anims.forEach(a => { try { a.currentTime = a.effect.getComputedTiming().endTime; } catch (err) {} });
+      const layoutRect = card.getBoundingClientRect();
+      saved.forEach(([a, t]) => { try { a.currentTime = t; } catch (err) {} });
+      centerTileAnywhere(card, layoutRect, { instant: true });
     }));
     
     
