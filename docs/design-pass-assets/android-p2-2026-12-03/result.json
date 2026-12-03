@@ -2,10 +2,10 @@
   "date": "2026-12-03",
   "device": "MuMu x86_64 (127.0.0.1:16384)",
   "apk": {
-    "size_bytes": 63319498,
-    "sha256": "8E30B561C68D49893549FC216325DBE433267D2CCB9F906ED65EE3702EA9EE7D",
-    "built_at": "2026-12-03 19:13:37",
-    "note": "本机 build_android.ps1 -Target x86_64 -Profile release（构建前删 fingerprint，.so 19:13:31 重链）；含 P2-6 / P2-7 手机壳修复与 P2-8 顶栏/传输条留白"
+    "size_bytes": 63368650,
+    "sha256": "3E01C7AC27C855B6EED4DC77EC12D04DC55EDB38108A085E3E4B5B41E8E305C3",
+    "built_at": "2026-12-03 20:41:50",
+    "note": "本机 build_android.ps1 -Target x86_64 -Profile release（构建前删 fingerprint，.so 20:41 重链）；含 P2-6 → P2-12 全部手机壳修复"
   },
   "p2_1_live_asr": {
     "status": "verified",
@@ -95,5 +95,76 @@
       "edge_698x393": "--reader-top-h=92px，--rail-bottom=103px，顶栏 h=92，传输条 top=290/h=95，transcriptTop=92（正好等于顶栏底边），与顶栏/传输条相交的 cue 均为 0"
     },
     "quality": "真机截图证明不再重叠；顶栏因此比修前高 16dp，属于把溢出高度算进来的必然结果"
+  },
+  "p2_9_opaque_sheets": {
+    "status": "verified",
+    "device": "MuMu x86_64 横屏 1920×1080（698×393dp），自定义主题（spotify 深色）",
+    "evidence": [
+      "修前：打开「更多」工具面板后 剧集信息 / 全部单集 / 本集章节 / 睡眠 / 沉浸阅读 / 视图 全浮在逐字稿上，句子从图标和文字之间穿过去",
+      "修后（23-tool-sheet-scroll.png）：面板是纯黑实底，逐字稿不再透出"
+    ],
+    "root_causes_fixed": [
+      "主题把 --surface-1 做成带 alpha 的玻璃质感，桌面靠 backdrop-filter 兜底，手机端没有这层模糊，background: var(--surface-1) 等于全透",
+      ".anim-sheet 本身写了 background/border-radius/box-shadow，所以不是规则缺失，而是令牌带 alpha"
+    ],
+    "code": [
+      "player-mobile.css 11.9：.anim-sheet / body.player-open .dock / #readerTop 先 background-color: var(--bg)，再叠 linear-gradient(var(--surface-1),var(--surface-1))；实色主题不受影响"
+    ]
+  },
+  "p2_10_word_card_touch": {
+    "status": "verified",
+    "device": "MuMu x86_64 真机触屏",
+    "evidence": [
+      "22-word-card.png：长按正文单词 → 生词面板（词头 reporting / 词性释义 / 学习中·已掌握·忽略·+生词本 / 本集出现 1 处 / ▶原句 / 朗读 / AI 查这个词）",
+      "点「+ 生词本」后 toast「已加入生词本：reporting（已排入复习）」，按钮变「✓ 已加入」，学习面板「复习」角标 +1"
+    ],
+    "root_causes_fixed": [
+      "12-subtitle.js 把 lookupWord 绑到 04-local-audio-plugin-host，但 04 根本没导出这个名字 → host.lookupWord 是个永远抛错的 lazyFn，词义卡任何平台都打不开（alt+click / contextmenu 一起失效）：改为绑 05-transport-transcript-nav",
+      "词义卡原本只有 alt+click 和右键两条路，触屏没有这两种事件：词 span 上加 450ms 长按（touchstart 起定时器、位移 >10px 才取消；安卓长按会发 pointercancel，所以不在 pointercancel 上清定时器），点完置 dataset.looked 拦掉紧随的 click seek",
+      "长按会先被系统选中，蓝底和手柄浮在词义卡上：打开前 getSelection().removeAllRanges()"
+    ]
+  },
+  "p2_11_vocab_card_mobile": {
+    "status": "verified",
+    "device": "MuMu x86_64 真机",
+    "evidence": [
+      "修前：生词本条目录成一整段「reporting学习中To relate details of…例：…本地文件 · episode 下次复习：现在 · 复习 0 次」",
+      "修后（21-study-vocab-card.png）：圆角卡片内 词头 / 学习中 / 释义 / 例 / 来源 / 下次复习 / ▶原句·标记已掌握·移出生词本 分行排开",
+      "20-study-review-grade.png：复习卡「reporting + 听原句 + 显示答案」，展开后 忘记 / 模糊 / 记得 / 很简单 四列评分"
+    ],
+    "root_causes_fixed": [
+      ".study-vocab 的卡框、small{display:block}、.study-grade 四列网格都只写在 player.css，手机端这套没跟着走 → 词条退化成行内文本",
+      "player-mobile.css 补 .study-vocab / .study-review-word / .study-review-meta / .study-grade 的手机规则"
+    ]
+  },
+  "p2_12_dock_sheet_scroll": {
+    "status": "verified",
+    "device": "MuMu x86_64 横屏",
+    "evidence": [
+      "修前：工具面板一屏只放得下「播放」组两行，底下「视图 / 学习与 AI」入口在 1080 高度被切掉且滑不动，AI 学英语根本点不到",
+      "修后（23-tool-sheet-scroll.png）：上滑能看到 阅读排版 / 外观与主题 / 壁纸模式 / 悬浮窗 / 学习与 AI / 导出字幕 / 分享当前句",
+      "同屏还补了 tile 的可点感：桌面靠 hover 才亮，触屏上一排图标浮在纯黑上看不出是按钮，现在有常驻 7% ink 底 + 可见描边"
+    ],
+    "root_causes_fixed": [
+      ".anim-sheet 是 overflow:hidden，而 #dockSheet 没进 11.7 那批 max-height + overflow-y:auto 的名单",
+      ".dstile 的 background 是 color-mix(ink 3%)，本主题下几乎等于 bg"
+    ]
+  },
+  "study_panel_inner": {
+    "status": "verified",
+    "device": "MuMu x86_64 真机 + 导入带词级时间戳的实验数据（The Daily / GTA 那集，705 段）",
+    "how": "网页版拿不到词级稿（body 恒 subs-off study-off，subtitleKernel() 为空），改用阅读排版 → 实验数据 →「导入 JSON / VTT」，push 到 /sdcard/Download 后用系统选择器选中",
+    "evidence": [
+      "16-study-card-current.png：当前句 —— 时间 + 句子上限、听本句 / 循环 3 次 / 自动暂停 / 隐藏译文、分析当前句 + 按需调用；顶栏「复习 1」角标随生词本联动",
+      "17-study-episode.png：整集 —— 「缓存未命中（首次需要现场生成）」+ 总结整集 / 生成章节 / 挑金句 / 按段分块请求 + 分块说明 + 前情回顾",
+      "18-study-ask.png：问答 —— 依据本集文字稿的说明、三条推荐问法、带当前句引用的输入框",
+      "19-study-practice.png：练习 —— 多空填空 / 盲听听写 / 慢速朗读 三种模式 + 填空练习 / 听写练习",
+      "20-study-review-grade.png：复习 —— 待复习/已掌握/今日已复习计数、听原句、显示答案、四档评分",
+      "21-study-vocab-card.png：生词本 —— 学习计划（今日分钟/待复习/新词/薄弱 + 生成今日计划 / 导出 Anki / 导出 CSV）+ 词条卡 + 导出 CSV"
+    ],
+    "notes": [
+      "整集 / 问答的生成结果依赖在线模型，本轮只验到「未命中缓存 + 入口齐备」这一层，没有配 key 跑生成",
+      "学习面板标题预览原本按 34 字符硬截，会出现「Hillary Clinton i」这种半截词：改成按词边界截断 + 省略号"
+    ]
   }
 }

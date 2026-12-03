@@ -759,7 +759,12 @@ function closeStudySheet() {
 function studyRenderNow() {
   const cur = studyCurrentCue();
   const now = $('studyNow');
-  if (now) now.textContent = cur ? host.ui.fmt(cur.cue.start + host.player.state.offset) + ' · ' + String(cur.cue.text || '').slice(0, 34) : '—';
+  // 截断按词边界，别出现「Hillary Clinton i」这种半截词；宽度交给 CSS 的 ellipsis
+  const preview = String(cur ? cur.cue.text || '' : '').replace(/\s+/g, ' ').trim();
+  const cut = preview.length > 34
+    ? (preview.slice(0, 34).replace(/\s+\S*$/, '').replace(/[\s,.;:!?'"’”-]+$/, '') || preview.slice(0, 34)) + '…'
+    : preview;
+  if (now) now.textContent = cur ? host.ui.fmt(cur.cue.start + host.player.state.offset) + ' · ' + cut : '—';
   studyUpdateDueBadge();
 }
 function studyRenderCurrent() {

@@ -2560,3 +2560,56 @@ body.player-open .reader {
      多出来的高度会压在逐字稿顶部，句子会从「实时识别」中间穿过去 */
   padding-top: var(--reader-top-h, 76px);
 }
+
+/* 11.9 手机壳的面板必须是实色
+   主题包常把 --surface-1 做成半透明（玻璃质感），桌面靠 backdrop-filter 兜底；
+   手机端没有这层模糊，`background: var(--surface-1)` 就等于「全透」——
+   工具面板、详情面板、学习面板打开后逐字稿直接透上来，面板像没背景。
+   这里先铺一层 --bg 再叠 surface：半透明主题得到实色，实色主题不受影响。 */
+.anim-sheet,
+body.player-open .dock,
+#readerTop {
+  background-color: var(--bg);
+  background-image: linear-gradient(var(--surface-1), var(--surface-1));
+}
+
+/* 同一条玻璃主题下，面板里的 ── 控件也是 surface-2/3，透到面板底色上同样是「看不见的块」。
+   工具面板在 393dp 高的横屏上一屏放不下（播放 2 行 + 视图 2 行），.anim-sheet 又是
+   overflow:hidden，底下「学习 / 主题 / 壁纸」根本滑不到，这里补滚动。 */
+#dockSheet {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+/* 工具面板的 tile 在桌面靠 hover 才亮出来，触屏没有 hover，一排图标直接浮在纯黑上看不出可点。
+   这里给一个常驻的 7% ink 底 + 可见描边（surface-2 在本主题里几乎等于 bg）。 */
+.anim-sheet .dstile,
+.anim-sheet .dspill,
+.anim-sheet .dsmute {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  border-color: var(--line);
+}
+
+/* 长按单词 = 查词：别让系统再弹「复制/全选」气泡把人拦住 */
+#transcript .word { -webkit-touch-callout: none; }
+
+/* 生词本 / 复习卡：桌面那套写在 player.css（.study-vocab 的卡框、small 独占一行），
+   手机端吃不到，一个词条会被压成「reporting学习中To relate…例：…本地文件 · episode」一整段。 */
+.study-vocab {
+  display: grid;
+  gap: 3px;
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-1);
+}
+.study-vocab > strong { font-size: 15px; font-weight: 650; color: var(--on-surface); }
+.study-vocab > em { font-style: normal; font-size: 12px; color: var(--variant); }
+.study-vocab > small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.6; color: var(--on-surface-variant); }
+.study-vocab > .study-badge { justify-self: start; margin: 2px 0; }
+.study-vocab > .study-actions { margin-top: 6px; }
+
+.study-review-word { margin: 10px 0 4px; font-size: 22px; font-weight: 650; letter-spacing: .01em; color: var(--on-surface); }
+.study-review-meta { font-size: 12px; line-height: 1.5; color: var(--variant); }
+.study-grade { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }

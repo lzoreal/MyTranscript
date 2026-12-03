@@ -122,7 +122,7 @@ function paintWords(ci, t) {
 const subtitlePluginOn = lazyFn('04-local-audio-plugin-host', 'subtitlePluginOn');
 const localAsrAvailable = lazyFn('04-local-audio-plugin-host', 'localAsrAvailable');
 const clipListen = lazyFn('04-local-audio-plugin-host', 'clipListen');
-const lookupWord = lazyFn('04-local-audio-plugin-host', 'lookupWord');
+const lookupWord = lazyFn('05-transport-transcript-nav', 'lookupWord');
 const alignToCue = lazyFn('05-transport-transcript-nav', 'alignToCue');
 const whenIdle = lazyFn('05-transport-transcript-nav', 'whenIdle');
 const studyApplyWordMarks = lazyFn('08-study-ai', 'studyApplyWordMarks');

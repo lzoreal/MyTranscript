@@ -160,6 +160,40 @@ libsherpa-onnx-c-api.so + libonnxruntime.so（arm64-v8a / x86_64）
     - `10-desktop-bridge-tail.js` 新增 `publishReaderTopH()`（和已有的 `syncRailBottom()` 一个路子）：量 `#readerTop` 实际高度写进 `--reader-top-h`，`resize` / `hashchange` / `ResizeObserver` 三处触发；没进播放页时写回 76px。函数名不能叫 `syncReaderTop`——`09-player-integration.js` 里已有同名函数，`check_layers` 的跨片重名检查会红。
   - 验收（Edge headless + CDP，Android UA 698×393 横屏，The Daily 超长标题）：`--reader-top-h=92px`、`--rail-bottom=103px`，顶栏 `h=92`、传输条 `top=290/h=95`，`.transcript` 顶边正好 92（= 顶栏底边），与顶栏/传输条相交的 cue 数都是 0。真机截图 `14-mobile-reader-chrome.png`。
 
+- [x] **P2-9 工具 / 学习 / 生词面板在手机上全透，逐字稿直接穿上来**（真机发现，2026-12-03）
+  - 现象：点传输条 `•••` 打开「更多」，剧集信息 / 全部单集 / 本集章节 / 睡眠 / 沉浸阅读 / 视图 全浮在逐字稿上，句子从图标和文字之间穿过去。
+  - 根因：主题把 `--surface-1` 做成带 alpha 的玻璃质感，桌面靠 `backdrop-filter` 兜底，手机端没有这层模糊，`background: var(--surface-1)` 就等于全透（`.anim-sheet` 本身的 background 规则是有的，是令牌带 alpha）。
+  - 实现：`player-mobile.css` 11.9 段，`.anim-sheet / body.player-open .dock / #readerTop` 先 `background-color: var(--bg)` 再叠 `linear-gradient(var(--surface-1), var(--surface-1))`——半透明主题变实色，实色主题不受影响。
+  - 验收：真机面板变纯黑实底，逐字稿不再透出（截图 `23-tool-sheet-scroll.png`）。
+
+- [x] **P2-10 词义卡在触屏上根本打不开**（真机发现，2026-12-03）
+  - 现象：正文点词只会跳时间，长按什么都不出；`+ 生词本`、复习、生词本的入口因此都进不去。
+  - 根因两条：
+    - `12-subtitle.js` 把 `lookupWord` 绑到 `04-local-audio-plugin-host`，但 04 从来没导出这个名字，`host.lookupWord` 是个永远抛错的 lazyFn——所以连桌面端的 alt+click / 右键其实也一起失效。
+    - 词义卡只有 alt+click 和右键两条路，安卓触屏没有这两种事件。
+  - 实现：
+    - `12-subtitle.js`：`lazyFn('05-transport-transcript-nav', 'lookupWord')`。
+    - `subtitles/view.js`：词 span 加 450ms 长按（`touchstart` 起定时器、位移 >10px 才取消；安卓长按识别时会发 `pointercancel`，所以不在 `pointercancel` 上清定时器），触发后置 `dataset.looked` 拦掉紧随的 click seek；打开前 `getSelection().removeAllRanges()`，否则蓝底和选区手柄会浮在词义卡上。
+  - 验收：长按 `reporting` → 词义卡（词头 / 词性释义 / 学习中·已掌握·忽略·+生词本 / 本集出现 1 处 / ▶原句 / 朗读 / AI 查这个词），点 `+ 生词本` 出 toast「已加入生词本：reporting（已排入复习）」，学习面板「复习」角标 +1（截图 `22-word-card.png`）。
+
+- [x] **P2-11 生词本 / 复习卡在手机端没有样式**（真机发现，2026-12-03）
+  - 现象：生词本条目录成一整段「reporting学习中To relate details of…例：…本地文件 · episode 下次复习：现在 · 复习 0 次」。
+  - 根因：`.study-vocab` 的卡框、`small{display:block}`、`.study-grade` 四列网格都只写在 `player.css`，手机端这套没跟着走。
+  - 实现：`player-mobile.css` 补 `.study-vocab`（grid + 圆角卡 + 分行）、`.study-review-word / .study-review-meta / .study-grade`。
+  - 验收：词条卡正常分行（`21-study-vocab-card.png`）；复习卡展开四档评分（`20-study-review-grade.png`）。
+
+- [x] **P2-12 工具面板一屏放不下又滑不动，学习入口点不到**（真机发现，2026-12-03）
+  - 现象：横屏 393dp 高只放得下「播放」组两行，底下「视图 / 学习与 AI」在 1080 处被切掉，上滑没反应，AI 学英语进不去。
+  - 根因：`.anim-sheet` 是 `overflow: hidden`，而 `#dockSheet` 没进 11.7 那批 `max-height + overflow-y:auto` 的名单；另外 `.dstile` 的底色是 `color-mix(ink 3%)`，本主题下几乎等于背景，一排图标看不出是可点的块。
+  - 实现：`#dockSheet { overflow-y: auto; overscroll-behavior: contain }`；`.anim-sheet .dstile/.dspill/.dsmute` 给常驻 7% ink 底 + `--line` 描边。
+  - 验收：上滑能看到阅读排版 / 外观与主题 / 壁纸模式 / 悬浮窗 / 学习与 AI / 导出字幕 / 分享当前句（`23-tool-sheet-scroll.png`）。
+
+- [x] **学习面板内部六张卡（真机验收，2026-12-03）**
+  - 取数：网页版拿不到词级稿（`body` 恒 `subs-off study-off`，`subtitleKernel()` 为空），改用阅读排版 → 实验数据 →「导入 JSON / VTT」，把 The Daily / GTA 那期（705 段、带 words）push 到 `/sdcard/Download` 后用系统选择器选中。
+  - 验收：当前句（`16-study-card-current.png`）、整集（`17-study-episode.png`）、问答（`18-study-ask.png`）、练习（`19-study-practice.png`）、复习（`20-study-review-grade.png`）、生词本（`21-study-vocab-card.png`）六张卡都能正常渲染并联动「复习 N」角标；词义卡见 P2-10。
+  - 未覆盖：整集摘要 / 问答的实际生成依赖在线模型 key，本轮只验到「未配 key 时的缓存未命中提示 + 入口齐备」。
+  - 顺带修：学习面板标题预览按 34 字符硬截，会出现「Hillary Clinton i」这种半截词，改成按词边界截断 + 省略号。
+
 - [ ] **P2-5 模型加速**：QNN/NNAPI 作为可选后端，按 SoC 分发；参考 TaoSheng，但不要放进第一版。
   - 探查（2026-12-03）：随包 endor/sherpa-android/*/libsherpa-onnx-c-api.so 里确实带 
 napi / qnn 两个 provider 名，但 QNN 要求 --provider=qnn + 专用离线 transducer 产物（*.qnn-context-binary 或 *.so），每个 SoC 都要单独转模型；NNAPI 在 Android 15（API 35）已弃用，且 x86_64 模拟器上是软件翻译，测不出真实收益。结论：没有 arm64 真机前不动，仍按「不放进第一版」处理。

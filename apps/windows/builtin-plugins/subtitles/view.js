@@ -1,6 +1,12 @@
 
 
 const SUBTITLE_WINDOW_SIZE = 240;
+// 长按查词前系统已经选中了那个词，蓝底和手柄会浮在词义卡上，打开前先清掉选区
+function subtitleOpenWord(host, word) {
+  const sel = typeof getSelection === 'function' ? getSelection() : null;
+  if (sel && !sel.isCollapsed) sel.removeAllRanges();
+  host.lookupWord(word);
+}
 function subtitleAlignZhLines(host) {
   const items = [];
   for (const el of host.box.querySelectorAll('.cue')) {
@@ -48,13 +54,38 @@ function subtitleCueNode(host, cue, ci) {
           e.stopPropagation();
           const sel = getSelection();
           if (sel && !sel.isCollapsed) return;
-          if (e.altKey) { host.lookupWord(w.t); return; }
+          if (sp.dataset.looked) { delete sp.dataset.looked; return; }
+          if (e.altKey) { subtitleOpenWord(host, w.t); return; }
           if (state.alignMode) { host.alignToCue(cue); return; }
           host.seekTo(w.s + state.offset);
         });
+        // 触屏没有 alt/右键，长按 450ms 才等于桌面端的「查这个词」；短按仍然是跳时间。
+        // 注意安卓 WebView 会在长按识别时发 pointercancel，所以 touch 序列不跟着取消定时器；
+        // 手指抖动会带出大量 touchmove，位移超过 10px 才认为是在滚动。
+        let px = 0, py = 0;
+        const press = e => {
+          const t = (e.touches && e.touches[0]) || null;
+          px = t ? t.clientX : 0; py = t ? t.clientY : 0;
+          clearTimeout(sp._press);
+          sp._press = setTimeout(() => {
+            sp._press = 0; sp.dataset.looked = '1';
+            subtitleOpenWord(host, w.t);
+          }, 450);
+        };
+        const release = () => { if (sp._press) { clearTimeout(sp._press); sp._press = 0; } };
+        const drift = e => {
+          const t = (e.touches && e.touches[0]) || null;
+          if (!t || !sp._press) return;
+          if (Math.abs(t.clientX - px) > 10 || Math.abs(t.clientY - py) > 10) release();
+        };
+        sp.addEventListener('touchstart', press, { passive: true });
+        sp.addEventListener('touchend', release);
+        sp.addEventListener('touchmove', drift, { passive: true });
+        sp.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch') press(e); });
+        sp.addEventListener('pointerup', e => { if (e.pointerType !== 'touch') release(); });
         sp.addEventListener('contextmenu', e => {
           e.preventDefault(); e.stopPropagation();
-          host.lookupWord(w.t);
+          subtitleOpenWord(host, w.t);
         });
         wrap.append(sp); wrap.append(document.createTextNode(' ')); wordEls.push(sp);
       });
