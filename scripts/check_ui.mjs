@@ -387,6 +387,120 @@ async function main() {
       }
     }
 
+    // 键盘换卡必须走 centerTileAnywhere：把墙推到最左再按方向键，光标卡还得落在视口正中。
+    // 旧版是钳位的 centerTile，实测偏 148px——按了方向键，卡在边上根本没往中间来。
+    await cdp.eval(`(() => {
+      const sc = document.querySelector('.main');
+      if (!sc) return false;
+      const prev = sc.style.scrollBehavior;
+      sc.style.scrollBehavior = 'auto';
+      sc.scrollLeft = 0;
+      sc.style.scrollBehavior = prev;
+      return true;
+    })()`);
+    await sleep(500);
+    const tap = async (code, vk) => {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, code, key: code });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, code, key: code });
+    };
+    await tap('ArrowRight', 39);
+    await sleep(1300);
+    await tap('ArrowLeft', 37);
+    await sleep(1300);
+    const kb = await cdp.eval(`(() => {
+      const sc = document.querySelector('.main');
+      const el = document.querySelector('#homeRecommended .pod-card.is-cursor');
+      if (!sc || !el) return null;
+      const r = el.getBoundingClientRect(), s = sc.getBoundingClientRect();
+      return { dx: Math.round((r.left + r.width / 2) - (s.left + sc.clientWidth / 2)),
+               dy: Math.round((r.top + r.height / 2) - (s.top + sc.clientHeight / 2)) };
+    })()`);
+    check('键盘换卡在墙边缘也落在视口正中', !!kb && Math.abs(kb.dx) <= 6 && Math.abs(kb.dy) <= 6,
+      kb ? `dx=${kb.dx} dy=${kb.dy}` : 'null');
+
+    // 滚轮一格要看得见中间帧：以前是原生滚动一帧到位（40ms 采样里一个中间值都没有），
+    // 手感是「跳」而不是「滑」。同时一格的位移还得是 120px 上下，别把输入吞了。
+    await cdp.eval(`(() => {
+      const sc = document.querySelector('.main');
+      sc.style.scrollBehavior = 'auto';
+      sc.scrollTop = Math.round((sc.scrollHeight - sc.clientHeight) * 0.35);
+      window.__wt = [];
+      window.__wtIv = setInterval(() => window.__wt.push(Math.round(sc.scrollTop)), 16);
+      return true;
+    })()`);
+    await sleep(420);
+    const wheelFrom = await cdp.eval(`Math.round(document.querySelector('.main').scrollTop)`);
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseWheel', x: Math.round(base.viewport[0] / 2), y: Math.round(base.viewport[1] / 2),
+      deltaX: 0, deltaY: 120, modifiers: 0,
+    });
+    await sleep(780);
+    const wheel = await cdp.eval(`(() => {
+      clearInterval(window.__wtIv);
+      const t = window.__wt || [];
+      return { steps: new Set(t).size, to: Math.round(document.querySelector('.main').scrollTop) };
+    })()`);
+    check('滚轮一格有缓动中间帧', !!wheel && wheel.steps >= 3, wheel ? `steps=${wheel.steps}` : 'null');
+    check('滚轮一格位移仍在 120px 量级', !!wheel && Math.abs((wheel.to - wheelFrom) - 120) <= 20,
+      `delta=${wheel ? wheel.to - wheelFrom : '-'}`);
+
+    // 窗口尺寸变了，取景不能漂：以前偏移会逐次累积（-120 → 缩窗 -390 → 复原 -254）。
+    const anchorOf = `(() => {
+      const sc = document.querySelector('.main');
+      if (!sc) return null;
+      const s = sc.getBoundingClientRect();
+      const cx = s.left + sc.clientWidth / 2, cy = s.top + sc.clientHeight / 2;
+      let idx = -1, bd = Infinity, off = null;
+      [...document.querySelectorAll('#homeRecommended .pod-card')].forEach((c, i) => {
+        const r = c.getBoundingClientRect();
+        if (r.width < 2) return;
+        const ox = r.left + r.width / 2 - cx, oy = r.top + r.height / 2 - cy, d = Math.hypot(ox, oy);
+        if (d < bd) { bd = d; idx = i; off = { dx: Math.round(ox), dy: Math.round(oy) }; }
+      });
+      return { idx, off };
+    })()`;
+    const atIdx = idx => `(() => {
+      const sc = document.querySelector('.main');
+      const c = document.querySelectorAll('#homeRecommended .pod-card')[${idx}];
+      if (!sc || !c) return null;
+      const r = c.getBoundingClientRect(), s = sc.getBoundingClientRect();
+      return { dx: Math.round((r.left + r.width / 2) - (s.left + sc.clientWidth / 2)),
+               dy: Math.round((r.top + r.height / 2) - (s.top + sc.clientHeight / 2)) };
+    })()`;
+    const anchor = await cdp.eval(anchorOf);
+    if (anchor && anchor.idx >= 0) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 980, height: 720, deviceScaleFactor: 1, mobile: false });
+      await sleep(1600);
+      const shrunk = await cdp.eval(atIdx(anchor.idx));
+      await cdp.send('Emulation.clearDeviceMetricsOverride');
+      await sleep(1600);
+      const back = await cdp.eval(atIdx(anchor.idx));
+      const near = (p, q) => !!p && !!q && Math.abs(p.dx - q.dx) <= 10 && Math.abs(p.dy - q.dy) <= 10;
+      check('缩放窗口后取景锚点不漂', near(shrunk, anchor.off) && near(back, anchor.off),
+        `before=${anchor.off.dx}/${anchor.off.dy} shrink=${shrunk ? shrunk.dx + '/' + shrunk.dy : '-'} back=${back ? back.dx + '/' + back.dy : '-'}`);
+    }
+
+    // 播放卡自带 accent 覆盖层描边，键盘光标再画一道 outline 就是两道同色框叠着。
+    const cursorRing = await cdp.eval(`(() => {
+      const play = document.querySelector('#homeRecommended .pod-card.is-playing-tile');
+      const other = [...document.querySelectorAll('#homeRecommended .pod-card')]
+        .find(c => !c.classList.contains('is-playing-tile'));
+      const read = el => {
+        if (!el) return null;
+        el.classList.add('is-cursor');
+        const cs = getComputedStyle(el);
+        const out = { style: cs.outlineStyle, w: parseFloat(cs.outlineWidth) || 0 };
+        el.classList.remove('is-cursor');
+        return out;
+      };
+      return { play: read(play), other: read(other) };
+    })()`);
+    check('播放卡上的键盘光标不叠第二道描边', !!cursorRing && !!cursorRing.play && cursorRing.play.style === 'none',
+      cursorRing && cursorRing.play ? `${cursorRing.play.style} ${cursorRing.play.w}px` : 'null');
+    check('普通卡的键盘光标描边还在', !!cursorRing && !!cursorRing.other &&
+      cursorRing.other.style === 'solid' && cursorRing.other.w >= 1.5,
+      cursorRing && cursorRing.other ? `${cursorRing.other.style} ${cursorRing.other.w}px` : 'null');
+
     // 侧栏「静置自动收起」是状态样式：选择器一旦掉权重，计算样式仍然 opacity 1，
     // 只有把指针挪开、等过 IDLE（10s）再量才看得出来。97a99f67 就是这么坏的。
     await cdp.send('Input.dispatchMouseEvent', {

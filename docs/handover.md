@@ -4333,3 +4333,24 @@ test_folia_playing_tile_mark_is_an_overlay_border` 锁覆盖层描边、禁回 i
 C: 可用空间前后没变——**数据文件早就不在了，只剩孤儿元数据**，Explorer 不显示，也不必清。
 今后统计回收站体积要数 `$R`，别数 `$I`；`$I` 只用来还原「谁删了什么、什么时候删的」。
 D 盘回收站另有 2 条真实条目（`.git/index.lock` + 一个 edge-cdp 临时目录，共 0.17 MB）。
+
+## 2026-12-04 · 海报墙手感四项（对标 folia）
+
+外观早就对齐了，差的是手感和两处同源 bug。四项都补了门禁断言，在 `check_ui.mjs` 的 folia 分支里。
+
+| 项 | 旧行为（实测） | 现在 |
+| --- | --- | --- |
+| 键盘换卡 | `setWallCursor` 用钳位版 `centerTile`，墙推到最左按 `ArrowLeft` 光标卡偏视口中心 **148px** | 走 `centerTileAnywhere`（滚不到正中就整面墙换一列），实测 dx/dy = 0/0 |
+| 滚轮 | 一格原生滚动一帧到位（1627→1747，40ms 采样无中间值） | 指数缓动 TAU=80ms、单帧步长 ≤260px、待走量 ≤±720px；一格 120px、21 个中间帧 |
+| 触控板 | 与滚轮同一路径 | `createWallWheelClassifier` 式判别：按行/页上报、或两轴同时有量、或单轴 <50px、或同手势里出现过触控板事件 → 整次按触控板，交给浏览器原样滚（实测 3×12px = 36px 一分不差） |
+| resize | 丢锚点且逐次累积（-120 → 缩窗 -390 → 复原 -254） | `captureWallAnchor` 记「视口中心最近的卡 + 相对偏移」，resize 安定后按同偏移补 `scrollLeft/scrollTop`，实测 -99/39 前后不变 |
+| 播放卡键盘光标 | `.is-cursor` 再画一道 accent `outline`，与覆盖层描边叠成两道框 | `.is-playing-tile.is-cursor` 去 outline，只把 `::before` 内光晕提亮（普通卡描边不变） |
+
+滚轮位移记「待走量」而不是绝对目标：换行时 `rotateWallRows` 会把 `scrollTop` 补偿回视觉原位，
+绝对目标会和补偿打架。撞边界且还有富余时在缓动帧里直接换行（受 `foliaRecycleLock` 节流），
+`wallWheelStop` 在 `bindWallDragPan` 的 `pointerdown` 里打断滑行。
+
+锚点要在平面自己的 140ms resize 处理**之后**补，所以绑 210ms + 一帧 + 560ms 三次，
+滚动停 220ms 才重新采样（缓动没停时不采样，否则记到半路的中间态）。
+
+**没做的**：安卓触屏拖墙的 `touch-action`（用户明确先不查）；folia 的 `autoFocusOnSongChange`（切歌自动带镜头，用户未表态）。

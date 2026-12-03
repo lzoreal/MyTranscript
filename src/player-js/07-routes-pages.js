@@ -1937,6 +1937,7 @@ function setupFoliaPlane() {
     sc.dataset.foliaCamera = '1';
     bindFoliaCamera(sc);
     bindWallDragPan(sc);
+    bindWallCameraAnchor(sc);
   }
   if (!setupFoliaPlane.boundResize) {
     setupFoliaPlane.boundResize = true;
@@ -2241,6 +2242,8 @@ function centerTileAnywhere(card, rect, opts) {
 
 let foliaRecycleLock = 0;
 let wallDragNudge = null;   // 换行补偿后同步拖拽锚点，见 rotateWallRows
+let wallWheelStop = null;   // 滚轮缓动的停止钩子（拖拽/程序化定位时要打断）
+let wallWheelBusy = () => false;
 function bindFoliaCamera(sc) {
   if (!sc || sc.dataset.foliaRecycle === '1') return;
   sc.dataset.foliaRecycle = '1';
@@ -2287,28 +2290,71 @@ function bindFoliaCamera(sc) {
       else if (sc.scrollLeft > max - W * 0.55) { foliaRecycleLock = Date.now() + 300; rotateWallWorld('right'); }
     });
   });
-  // 滚到顶/底时浏览器不会再派发 scroll，光靠 scroll 事件永远换不了行。
-  // 这里在边界上直接吃 wheel：向上补满、向下补满，竖向循环才是真的无界。
+  // 滚轮手感：鼠标滚轮一格是离散大增量（Chromium 实测 120px），原生滚动一帧到位，看着是「跳」；
+  // 触控板本身就是连续小增量 + 系统惯性，再平滑一次只会发飘、拖后。所以先判别来源：
+  // 滚轮走 80ms 时间常数的指数曲线（对齐 folia 的 WALL_WHEEL_SMOOTHING），触控板原样交给浏览器。
+  // 位移记「待走量」而不是绝对目标——换行时 rotateWallRows 会补偿 scrollTop，绝对目标会打架。
   if (!window.__foliaWheelBound) {
     window.__foliaWheelBound = true;
-    // 挂在 window 上做捕获：不管指针落在卡片、留白还是滚动条上，边界都能吃住。
+    const TAU = 80, MIN_NOTCH = 50, GESTURE_GAP = 120, MAX_PENDING = 720;
+    let lastTs = -1e9, gesture = null;
+    let pending = 0, raf = 0, lastFrame = 0;
+
+    const stop = () => { pending = 0; if (raf) cancelAnimationFrame(raf); raf = 0; };
+    wallWheelStop = stop;
+    wallWheelBusy = () => !!raf;
+
+    const frame = (now) => {
+      const sc = document.querySelector('.main');
+      if (!sc || !pending || !homeActive()) { raf = 0; pending = 0; return; }
+      const dt = Math.min(50, Math.max(1, now - lastFrame));
+      lastFrame = now;
+      const max = Math.max(0, sc.scrollHeight - sc.clientHeight);
+      let step = pending * (1 - Math.exp(-dt / TAU));
+      if (Math.abs(step) > 260) step = Math.sign(step) * 260;
+      const from = sc.scrollTop;
+      const want = Math.max(0, Math.min(max, from + step));
+      if (want !== from) sc.scrollTop = want;
+      pending -= want - from;
+      // 撞到边界还有富余：换一行接着走；换行后 scrollTop 已被补偿回视觉原位，pending 保持。
+      if (Math.abs(pending) > 0.5 && (want <= 0.5 || want >= max - 0.5)) {
+        if (Date.now() >= foliaRecycleLock && rotateWallRows(pending > 0 ? 'down' : 'up')) {
+          // 换行成功，下一帧继续推剩余的位移
+        } else {
+          pending = 0;
+        }
+      }
+      if (Math.abs(pending) < 0.5) { pending = 0; raf = 0; return; }
+      raf = requestAnimationFrame(frame);
+    };
+
     window.addEventListener('wheel', (e) => {
       if (!homeActive() || foliaNarrow()) return;
       const sc = document.querySelector('.main');
       if (!sc) return;
       const r = sc.getBoundingClientRect();
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
-      const bh = blockHeightOf(sc.querySelector('#homeRecommended'));
-      if (!bh) return;
-      const step = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? sc.clientHeight : 1);
-      const dy = e.deltaY * step;
-      const atTop = sc.scrollTop <= 2;
-      const atBottom = sc.scrollTop >= sc.scrollHeight - sc.clientHeight - 2;
-      if (!((dy < 0 && atTop) || (dy > 0 && atBottom))) return;
-      if (Date.now() < foliaRecycleLock) return;
-      foliaRecycleLock = Date.now() + 420;
-      if (dy < 0) { if (rotateWallRows('up')) e.preventDefault(); }
-      else { if (rotateWallRows('down')) e.preventDefault(); }
+
+      // 来源判别：按行/页上报的一定是滚轮；两轴同时有量、或单轴但步长很小的是触控板；
+      // 同一次手势里一旦出现过触控板式事件，整次都按触控板算（快速划动时峰值也会很大）。
+      const sameGesture = e.timeStamp - lastTs <= GESTURE_GAP;
+      lastTs = e.timeStamp;
+      if (!sameGesture) gesture = null;
+      const ax = Math.abs(e.deltaX), ay = Math.abs(e.deltaY);
+      const singleAxis = (ax === 0) !== (ay === 0);
+      let source;
+      if (e.deltaMode !== 0) source = 'wheel';
+      else if (!singleAxis || Math.max(ax, ay) < MIN_NOTCH || gesture === 'trackpad') source = 'trackpad';
+      else source = 'wheel';
+      gesture = source;
+      if (source !== 'wheel') return;
+
+      const scale = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? sc.clientHeight : 1);
+      const dy = e.deltaY * scale;
+      if (!dy) return;
+      e.preventDefault();
+      pending = Math.max(-MAX_PENDING, Math.min(MAX_PENDING, pending + dy));
+      if (!raf) { lastFrame = performance.now(); raf = requestAnimationFrame(frame); }
     }, { passive: false, capture: true });
   }
 }
@@ -2341,6 +2387,7 @@ function bindWallDragPan(sc) {
     if (e.button !== 0 || !e.isPrimary) return;
     if (!(e.target instanceof Element)) return;
     if (e.target.closest('button, input, select, textarea, [role="slider"], .tile-peek-actions')) return;
+    if (wallWheelStop) wallWheelStop();
     stopInertia();
     vx = vy = 0;
     
@@ -2398,6 +2445,64 @@ function bindWallDragPan(sc) {
   sc.addEventListener('dragstart', (e) => {
     if (e.target instanceof Element && e.target.closest('.pod-card')) e.preventDefault();
   });
+}
+// 相机锚点：窗口尺寸一变（分屏、最大化、Android 旋转），scroll 偏移不动，画面里的卡就漂走了
+// （实测：居中卡 dy=-120 → 缩窗后 -390 → 复原 -254，越变越偏）。这里记住「视口中心最近的卡 +
+// 它相对中心的偏移」，resize 安定之后按同一偏移把卷动位置补回来，用户原本的取景不动。
+let wallCamAnchor = null;
+function captureWallAnchor() {
+  const sc = document.querySelector('.main');
+  const wall = foliaPlane() || foliaWall();
+  if (!sc || !wall || !homeActive()) return;
+  const s = sc.getBoundingClientRect();
+  const cx = s.left + sc.clientWidth / 2;
+  const cy = s.top + sc.clientHeight / 2;
+  let best = null, bestD = Infinity;
+  for (const card of wall.querySelectorAll('.pod-card')) {
+    const r = card.getBoundingClientRect();
+    if (r.width <= 1 || r.height <= 1) continue;
+    const ox = r.left + r.width / 2 - cx;
+    const oy = r.top + r.height / 2 - cy;
+    const d = Math.hypot(ox, oy);
+    if (d < bestD) { bestD = d; best = { el: card, ox, oy }; }
+  }
+  if (best) wallCamAnchor = best;
+}
+function restoreWallAnchor() {
+  const sc = document.querySelector('.main');
+  const a = wallCamAnchor;
+  if (!sc || !a || !a.el || !a.el.isConnected || !homeActive()) return false;
+  const r = a.el.getBoundingClientRect();
+  if (r.width <= 1 || r.height <= 1) return false;
+  const s = sc.getBoundingClientRect();
+  const dx = (r.left + r.width / 2 - (s.left + sc.clientWidth / 2)) - a.ox;
+  const dy = (r.top + r.height / 2 - (s.top + sc.clientHeight / 2)) - a.oy;
+  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return true;
+  const prev = sc.style.scrollBehavior;
+  sc.style.scrollBehavior = 'auto';
+  sc.scrollLeft += dx;
+  sc.scrollTop += dy;
+  sc.style.scrollBehavior = prev;
+  return true;
+}
+function bindWallCameraAnchor(sc) {
+  if (!sc || sc.dataset.wallAnchor === '1') return;
+  sc.dataset.wallAnchor = '1';
+  let idle = 0;
+  sc.addEventListener('scroll', () => {
+    if (idle) clearTimeout(idle);
+    idle = setTimeout(() => {
+      idle = 0;
+      if (wallWheelBusy()) return;   // 缓动还在跑，等它停
+      captureWallAnchor();
+    }, 220);
+  }, { passive: true });
+  window.addEventListener('resize', () => {
+    // 平面自己会在 140ms 后重建/重排，锚点必须等它之后再补；两次以覆盖惯性布局
+    setTimeout(() => { restoreWallAnchor(); requestAnimationFrame(restoreWallAnchor); }, 210);
+    setTimeout(restoreWallAnchor, 560);
+  });
+  captureWallAnchor();
 }
 function nearWallBottom(wall) {
   const sc = wallScroller(wall);
@@ -2475,7 +2580,7 @@ function setWallCursor(card, opts) {
   const main = card.querySelector('.pod-card-main');
   if (main && typeof main.focus === 'function') main.focus({ preventScroll: true });
   
-  if (!opts || opts.pan !== false) centerTile(card);
+  if (!opts || opts.pan !== false) centerTileAnywhere(card);
 }
 function moveWallCursor(dir) {
   const wall = foliaWall();
