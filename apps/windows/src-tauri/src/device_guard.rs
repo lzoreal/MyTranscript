@@ -64,14 +64,14 @@ pub fn start_block(s: &Snapshot) -> Option<String> {
     if let Some(thermal) = s.thermal {
         if thermal >= THERMAL_SEVERE {
             return Some(format!(
-                "机身温度过高（thermal={thermal}），先放凉一会儿再开整集；模型已下好，不用重下。"
+                "已拦下：机身温度过高（thermal={thermal}），先放凉一会儿再开整集；模型已下好，不用重下。"
             ));
         }
     }
     if let (Some(pct), false) = (s.battery_pct, s.charging.unwrap_or(true)) {
         if pct < BATTERY_MIN_START {
             return Some(format!(
-                "电量只剩 {pct}%，没在充电时不开整集转写。插上充电线，或点「仍然继续」手动跑。"
+                "已拦下：电量只剩 {pct}%，没在充电时不开整集转写。插上充电线，或点「仍然继续」手动跑。"
             ));
         }
     }
@@ -83,14 +83,14 @@ pub fn runtime_stop(s: &Snapshot) -> Option<String> {
     if let Some(thermal) = s.thermal {
         if thermal >= THERMAL_SEVERE {
             return Some(format!(
-                "机身过热（thermal={thermal}），先停下保护设备；已转的进度保留，降温后点「继续预转写」。"
+                "已暂停：机身过热（thermal={thermal}），先停下保护设备；已转的进度保留，降温后点「继续预转写」。"
             ));
         }
     }
     if let (Some(pct), false) = (s.battery_pct, s.charging.unwrap_or(true)) {
         if pct < BATTERY_MIN_RUN {
             return Some(format!(
-                "电量降到 {pct}%；进度已保留，插上充电线后点「继续预转写」。"
+                "已暂停：电量降到 {pct}%；进度已保留，插上充电线后点「继续预转写」。"
             ));
         }
     }

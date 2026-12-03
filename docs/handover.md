@@ -3902,3 +3902,34 @@ longtask API 只报 >50ms 的任务，底栏换形态必然重建一次合成层
 **构建/验收**：`cargo build --release`（3m 左右）→ 覆盖 `mytranscript-desktop.exe`；
 `node scripts/check_ui.mjs --launch` 21 通过 / 0 失败；`python -m unittest tests.test_window_theme` 5 项通过。
 工作区仍保留用户自己的 `platform.rs` / `03/05/07/10` / `player.css`（安卓 live-row）等未提交改动，未带入提交。
+
+## 安卓：实时字幕与批量队列（2026-12-03）
+
+1. **实时字幕（P2-1）**：`platform.rs` 的 `native_asr` 放宽到 `windows | android`；`lib.rs` 的
+   `mod asr` 对 android 编真实现，其余平台走 `asr_stub.rs`。前端 `03-native-asr-service-worker.js`
+   新增 `mountLiveQuick()`，等 `platformReady()` 后在 `.reader-top-right` 挂「◉ 实时识别 / ■ 停止实时」，
+   跟 `#liveBtn` 用 `MutationObserver` 同步；`site/player.css` 删掉安卓隐藏 `.live-row` 的那条规则，
+   `player-mobile.css` 的 `.livebar` 改为按 `[hidden]` 显隐。实测 The Daily 44:14 远程 MP3 可流式出英文行。
+
+2. **批量队列（P2-3）**：本地文件页「⚡ 批量预转写」遍历 `app.local`，先 `local_transcript_load`
+   探已有稿跳过，其余 `enqueueTranscribe(..., local=true)` 入队；`pumpTranscribe` 遇 `res.hold`
+   回退 attempt 并 `holdTranscribe()`（每 15 秒 `device_status` 复查，条件恢复续跑同一集，被停止则
+   settle）。状态文案（挂起/进行中/排队）内联在「N 个文件」行，每 2 秒自绘，另有
+   `myt:transcribe-activity` 事件触发跨模块重绘。去掉了 `pumpTranscribe` 里
+   `subtitlePluginOn()` 清空队列的旧守卫（本地文件页不挂订阅字幕插件）。
+
+3. **三条必须记住的坑**：
+   - 只改 `site/` 时 `build_android.ps1` 会「BUILD SUCCESSFUL in 2s」，因为 cargo 报 Fresh、没有
+     重嵌前端资源；**必须删** `D:\tmp\myt-android-target\x86_64-linux-android\release\.fingerprint\mytranscript-*`
+     再构建，看 `libmytranscript_desktop_lib.so` 的 mtime 刷新（构建 60s+）才算真的进包。`.so` 大小恒
+     21,808,304 B，APK 里也没有 `assets/` 前端，别用大小或解包判断新鲜度。
+   - `device_guard.rs` 的拦截文案现在是「已拦下：…」「已暂停：…」，JS 靠 `/已拦下|已暂停/` 判定 hold；
+     `localasr.rs` 不要再拼一次前缀，否则文案会叠成「已拦下：已拦下：…」。
+   - `05` 里用到 `localDiarizeSpeakersValue()` 必须从 `00-runtime.js` 显式 import；漏 import 在 release
+     包里是运行时 ReferenceError，`runTranscribeItem` 直接抛出，队列静默结束、页面什么都不显示。
+   - 模拟器上 `BatteryManager.isCharging()` 在 `dumpsys battery unplug` 后仍返回 `true`；要让设备进入
+     放电态得再 `dumpsys battery set status 3`，真机不受影响。
+
+**验收**（MuMu x86_64，`127.0.0.1:16384`）：电量 12% 未充电点批量 → toast「⏸ 批量转写已挂起：电量只剩
+12%…」+ 行内状态；`dumpsys battery set ac 1` 后 15 秒内自动续跑，样本各落 `transcript.json`（308 B）。
+证据图在 `docs/design-pass-assets/android-p2-2026-12-03/`（05-batch-hold.png、06-batch-resume-done.png）。

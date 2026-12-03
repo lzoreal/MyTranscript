@@ -1,4 +1,4 @@
-import { $, ASR_MODEL_DEFAULT, OFFLINE_ASR_MODEL_DEFAULT, LIVE, audio, box, host, prefs, setState, state, tauriHost } from './00-runtime.js';
+import { $, ASR_MODEL_DEFAULT, OFFLINE_ASR_MODEL_DEFAULT, LIVE, audio, box, host, localDiarizeSpeakersValue, prefs, setState, state, tauriHost } from './00-runtime.js';
 import { alignZhLines, applyReader, clearProgress, closeDetails, closeDrawer, closeOverlays, closeTypeSheet, cuesFromJson, directAudioUrl, emptyLine, epKey, esc, findNorm, fmt, getJson, isJsonTranscript, onAudioError, openDetails, openDrawer, paint, parseFeed, progressAll, rawSeek, reader, rebuildCues, rememberOverlayTrigger, renderCueWindow, renderCues, restoreOverlayFocus, saveProgress, scrollCue, seekTo, setImmersive, setWallpaper, showToast, status, stopScroll, syncJumpPill, syncWallpaperPlay, toggleWallpaperPlay, transcriptMirror, updateTimeScale, writeProgressAll } from './01-theme-reader-shell.js';
 import { coreProvider, defineCoreProvider } from './02-live-caption-wasm.js';
 import { findSkipRange, liveDisable, skipUrlOf } from './03-native-asr-service-worker.js';
@@ -1694,6 +1694,7 @@ function transcribeOffline(key) {
   if (transcribeQueued(key) || (app.transcribeJob && app.transcribeJob.key === key)) { showToast('这一集已经在转写队列里了。'); return; }
   enqueueTranscribe(key, rec.path);
   pumpTranscribe();
+  emitTranscribeActivity();
   renderDownloads();
   renderOfflineList();
 }
@@ -1708,6 +1709,7 @@ function transcribeMissingOffline() {
   });
   if (added) showToast('已加入转写队列：' + added + ' 集，跑完会逐集标上文字稿。', 6000);
   pumpTranscribe();
+  emitTranscribeActivity();
   renderDownloads();
   renderOfflineList();
 }
@@ -1731,6 +1733,7 @@ async function transcribeLocalBatch() {
   if (!added) { showToast(had ? '这些文件都已经有文字稿了。' : '没有可预转写的文件。'); return; }
   showToast('已加入批量预转写：' + added + ' 个' + (had ? '（跳过已有稿 ' + had + ' 个）' : '') + '，跑完会存到音频旁边。', 6000);
   pumpTranscribe();
+  emitTranscribeActivity();
   renderDownloads();
   renderOfflineList();
 }
@@ -1747,6 +1750,9 @@ function localBatchText() {
 }
 let transcribeCancelled = false;
 
+function emitTranscribeActivity() {
+  try { window.dispatchEvent(new CustomEvent('myt:transcribe-activity')); } catch (e) {}
+}
 function renderTranscribeLists() {
   renderDownloads();
   const listening = $('page-listening');
@@ -1806,7 +1812,9 @@ function guardHoldText(snap) {
 // 队列挂起：不改错误状态、不丢这一集，15 秒查一次设备读数，条件恢复就接着跑。
 async function holdTranscribe(item, res) {
   app.transcribeHold = { key: item.key, reason: res.holdReason || '电量不足，等充电', since: Date.now() };
+  showToast('⏸ 批量转写已挂起：' + app.transcribeHold.reason, 6000);
   renderTranscribeLists();
+  emitTranscribeActivity();
   while (!transcribeCancelled) {
     await new Promise(r => setTimeout(r, 15000));
     if (transcribeCancelled) break;
@@ -1823,6 +1831,7 @@ async function holdTranscribe(item, res) {
   }
   app.transcribeHold = null;
   renderTranscribeLists();
+  emitTranscribeActivity();
   return !transcribeCancelled;
 }
 async function pumpTranscribe() {
@@ -1873,6 +1882,7 @@ async function settleTranscribe(item, res) {
   app.transcribeStats.done += 1;
   if (!res.ok) {
     if (res.error !== null) app.transcribeErrors.set(key, res.error || '转写失败');
+    if (item.local && res.error) showToast('本地预转写失败：' + res.error, 'warn');
   } else {
     app.transcribeErrors.delete(key);
     const prev = app.offline.get(key) || {};

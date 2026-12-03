@@ -22,14 +22,26 @@
     "quality": "en-20M 迷你模型，识别有错字属预期"
   },
   "p2_3_batch_queue": {
-    "status": "partial",
-    "done": [
-      "本地文件页「⚡ 批量预转写」按钮（07 renderLocal + 10 点击代理），跳过已有稿并 toast 计数",
-      "队列 hold 语义：pump 遇 res.hold 回退 attempt、holdTranscribe 每 15s device_status 复查、条件恢复续跑",
-      "电量 <20% 未充电 / thermal>=3 时 hold，文案「⏸ 批量转写已挂起：…」",
-      "pump 不再用 subtitlePluginOn() 清空队列（本地文件不走订阅字幕插件）",
-      "批量按钮与「N 个文件」重叠修复（内联 flex + margin-left:auto）"
+    "status": "verified",
+    "evidence": [
+      "04-local-batch-button.png：本地文件页「⚡ 批量预转写」按钮与「N 个文件」同行",
+      "05-batch-hold.png：电量 12% 未充电点批量 → toast「⏸ 批量转写已挂起：电量只剩 12%…」+ 状态行内联到「11 个文件 · ⏸ 批量转写已挂起…」",
+      "06-batch-resume-done.png：dumpsys battery set ac 1 后 15 秒内自动续跑，挂起文案消失、队列跑空",
+      "设备侧：验收四/验收五两份 0.75s 样本在 11:21 各落 308 B transcript.json；上一轮「第二段/第三段」两份 11:13 落稿，均为 hold → 充电续跑后的产物"
     ],
-    "blocked": "装机复测：点批量后队列 3 个被 pump 取走但无 run 日志/无状态行，判定为安装在跑的资源与源码不一致（build_android 多次 2s 完成、cargo Fresh，site 改动未进 .so）；需下轮先强制重嵌资源（clean 该 crate 或 cargo clean -p）再复测低电挂起/充电续跑"
+    "done": [
+      "本地文件页「⚡ 批量预转写」：遍历 app.local，先 local_transcript_load 探已有稿跳过，其余 enqueueTranscribe(..., true) 入队",
+      "队列 hold 语义：pump 遇 res.hold 回退 attempt、holdTranscribe 每 15s device_status 复查、条件恢复续跑同一集、被停止则 settle",
+      "状态反馈：hold / 进行中 / 排队三种文案内联在「N 个文件」行（每 2s 自绘 + myt:transcribe-activity 事件跨模块重绘），失败另有 toast",
+      "pump 不再用 subtitlePluginOn() 清空队列（本地文件页不挂订阅字幕插件）"
+    ],
+    "root_causes_fixed": [
+      "build_android.ps1 在 cargo 报 Fresh 时不会重嵌 site 资源：改 JS 后必须删 D:\\tmp\\myt-android-target\\x86_64-linux-android\\release\\.fingerprint\\mytranscript-* 再构建（耗时 60s+、libmytranscript_desktop_lib.so mtime 刷新）",
+      "device_guard.rs 拦截文案与 JS 的 /已拦下|已暂停/ 前缀对不上：已在 start_block/runtime_stop 内加前缀，localasr.rs 不再二次拼接",
+      "05 里调用 localDiarizeSpeakersValue() 但没从 00-runtime 导入 → ReferenceError 让 runTranscribeItem 直接抛错、队列静默结束",
+      "07 原状态行是独立 div 且在 motionFlip 回调里，实测不显示：改成内联到「N 个文件」span",
+      "MuMu 的 BatteryManager.isCharging() 在 AC 关掉时仍返回 true，需 dumpsys battery set status 3 才是放电态（真机不受影响）"
+    ],
+    "quality": "whisper-base-en 对 0.75s 样本只出符号级文本，属预期；验收关注的是队列调度与落稿，不是识别质量"
   }
 }

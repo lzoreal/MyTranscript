@@ -2906,6 +2906,12 @@ async function renderSearch(query) {
 }
 
 
+window.addEventListener('myt:transcribe-activity', () => {
+  try {
+    const page = document.getElementById('page-local');
+    if (page && page.classList.contains('active')) renderLocal();
+  } catch (e) {}
+});
 function renderLocal() {
   const android = document.documentElement.dataset.platform === 'android';
   const hint = $('localHint');
@@ -2920,9 +2926,8 @@ function renderLocal() {
   const batchNow = localBatchText();
   motionFlipEnter(localBox, '.ep-row', () => {
   localBox.innerHTML = app.local.length
-    ? '<div class="ep-filter-row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><span class="smalltext">' + app.local.length + ' 个文件</span>' +
+    ? '<div class="ep-filter-row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><span class="smalltext">' + app.local.length + ' 个文件' + (batchNow ? ' · ' + esc(batchNow) : '') + '</span>' +
       '<button class="mini-btn" data-transcribe-local-all="1" style="margin-left:auto">⚡ 批量预转写</button></div>' +
-      (batchNow ? '<div class="smalltext" style="margin:6px 0 10px">' + esc(batchNow) + '</div>' : '') +
       app.local.map(ep => '<div class="ep-row" data-motion-key="' + esc(ep.id) + '" ' + (ep.kind === 'video'
         ? 'data-open-video="' + esc(ep.id) + '"'
         : 'data-play-episode data-key="local-files" data-ep="' + esc(ep.id) + '"') + '>' +

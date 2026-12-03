@@ -210,7 +210,7 @@ pub fn start(
     if !force {
         let snap = crate::device_guard::snapshot(None);
         if let Some(reason) = crate::device_guard::start_block(&snap) {
-            return Err(format!("已拦下：{reason}"));
+            return Err(reason);
         }
     }
     let p = PathBuf::from(&audio_path);
@@ -524,7 +524,7 @@ fn run(
                     if let Some(reason) = crate::device_guard::runtime_stop(
                         &crate::device_guard::snapshot(None),
                     ) {
-                        return Err(format!("已暂停：{reason}"));
+                        return Err(reason);
                     }
                 }
             }
@@ -728,7 +728,7 @@ fn run_offline(
                     crate::device_guard::runtime_stop(&crate::device_guard::snapshot(None))
                 {
                     // 暂停不是取消：断点已经按块存好，别 cleanup，等用户充电/降温后续跑。
-                    return Err(format!("已暂停：{reason}"));
+                    return Err(reason);
                 }
             }
         }
