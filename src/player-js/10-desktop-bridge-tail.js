@@ -2333,6 +2333,16 @@ function syncRailBottom() {
   var v = Math.max(0, Math.round(window.innerHeight - top));
   root.style.setProperty('--rail-bottom', v + 'px');
 }
+/* 播放页顶栏是「返回+药丸」一行、「正在播放」一行的两行结构，固定 76px 装不下：
+   实测 91dp，超出的部分压在逐字稿顶部（主题的顶栏半透明时能看到句子从「实时识别」中间穿过）。
+   和 --rail-bottom 一样，量真实高度写进去，CSS 只吃变量。 */
+function publishReaderTopH() {
+  var root = document.documentElement, el = document.getElementById('readerTop');
+  if (!el) return;
+  if (!document.body.classList.contains('player-open')) { root.style.setProperty('--reader-top-h', '76px'); return; }
+  var h = Math.round(el.getBoundingClientRect().height);
+  root.style.setProperty('--reader-top-h', (h || 76) + 'px');
+}
 (function(){
   var dock=document.querySelector('.dock');
   if(!dock) return;
@@ -2340,6 +2350,14 @@ function syncRailBottom() {
   window.addEventListener('resize', syncRailBottom);
   if(window.ResizeObserver){ new ResizeObserver(syncRailBottom).observe(dock); }
 })();
-export { addFeedFromPaste, addFeedFromUrl, applyAppearance, autoCleanup, autoDelay, autoDownloadNew, bindShell, closeModal, closeThemePop, defaultPlayEpisode, defaultPlayNextAuto, deleteOfflineQuiet, desktopNotify, importOpmlText, lazyLoadExternal, openAddFeed, openBuiltinImport, openModal, playEpisode, playNextAuto, queueHasEpisode, refreshSubscriptions, savePrefs, saveSleep, setAppearance, setContinueMode, setSleep, startAutoRefresh, startSleepTimer, syncAutoNextSwitch, syncRailBottom };
+(function(){
+  var el=document.getElementById('readerTop');
+  if(!el) return;
+  publishReaderTopH();
+  window.addEventListener('resize', publishReaderTopH);
+  window.addEventListener('hashchange', function(){ setTimeout(publishReaderTopH, 0); });
+  if(window.ResizeObserver){ new ResizeObserver(publishReaderTopH).observe(el); }
+})();
+export { addFeedFromPaste, addFeedFromUrl, applyAppearance, autoCleanup, autoDelay, autoDownloadNew, bindShell, closeModal, closeThemePop, defaultPlayEpisode, defaultPlayNextAuto, deleteOfflineQuiet, desktopNotify, importOpmlText, lazyLoadExternal, openAddFeed, openBuiltinImport, openModal, playEpisode, playNextAuto, queueHasEpisode, refreshSubscriptions, savePrefs, saveSleep, setAppearance, setContinueMode, setSleep, startAutoRefresh, startSleepTimer, syncAutoNextSwitch, syncRailBottom, publishReaderTopH };
 export { initXai };
 registerLayer('10-desktop-bridge-tail', { addFeedFromPaste, addFeedFromUrl, applyAppearance, autoCleanup, autoDelay, autoDownloadNew, bindShell, closeModal, closeThemePop, defaultPlayEpisode, defaultPlayNextAuto, deleteOfflineQuiet, desktopNotify, importOpmlText, lazyLoadExternal, openAddFeed, openBuiltinImport, openModal, playEpisode, playNextAuto, queueHasEpisode, refreshSubscriptions, savePrefs, saveSleep, setAppearance, setContinueMode, setSleep, startAutoRefresh, startSleepTimer, syncAutoNextSwitch, syncRailBottom });

@@ -1436,7 +1436,8 @@ body.player-open #readerTop { display: flex; }
   flex-wrap: wrap;
   row-gap: 4px;
   gap: 6px;
-  height: calc(76px + var(--safe-t));
+  height: auto;
+  min-height: calc(76px + var(--safe-t));
   padding: var(--safe-t) 10px 6px;
   background: var(--surface-1);
   border-bottom: 1px solid var(--line);
@@ -2082,7 +2083,7 @@ body.study-off .study-off-hide { display: none; }
 
 /* 横屏：播放页把底部传输条变窄，逐字稿左右留白更宽 */
 @media (orientation: landscape) and (max-height: 520px) {
-  #readerTop { height: calc(48px + var(--safe-t)); }
+  #readerTop { min-height: calc(48px + var(--safe-t)); }
   .reader { padding-top: calc(48px + var(--safe-t)); padding-bottom: calc(72px + var(--safe-b)); }
   .cue { padding: 6px 12px 8px; }
   body.player-open .dock { padding: 6px 12px 8px; }
@@ -2547,4 +2548,15 @@ body.msheet-open .msheet-panel { transform: none; }
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+/* 11.8 传输条的真实高度要让给逐字稿
+   传输条是 fixed 的，高度随标题行数变（长标题 clamp 到 3 行时 140dp+），
+   而正文一直按 92px / 横屏 72px 留白，标题一换行最后两句就压到条下面。
+   JS（syncRailBottom）已经把「视口底 → 传输条顶」写进 --rail-bottom，直接吃这个值。 */
+body.player-open .reader {
+  padding-bottom: calc(var(--rail-bottom, 92px) + 10px);
+  /* 顶栏同理：返回行 + 正在播放行是两行，76px 装不下（实测 91dp），
+     多出来的高度会压在逐字稿顶部，句子会从「实时识别」中间穿过去 */
+  padding-top: var(--reader-top-h, 76px);
 }

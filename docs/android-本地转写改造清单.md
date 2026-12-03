@@ -149,7 +149,20 @@ libsherpa-onnx-c-api.so + libonnxruntime.so（arm64-v8a / x86_64）
   - 验收（Edge headless + CDP，Android UA 412×915）：`details` 的 `dhead2` 为 flex、`dstats` 为 grid、关闭按钮 `blackSvg` 计数 0；`typeSheet` 实验数据三行排开、×  可见；`chapterSheet` 头部 flex 56px、标题与关闭分开。截图 `09-mobile-details-sheet.png`、`10-mobile-type-sheet.png`、`11-mobile-chapter-sheet.png`。
   - 学习/生词两个面板：网页版这档节目是「音频播放模式」，没有词级稿，正常入口点不出来；强制置 `hidden=false + .on` 只核外壳——`#studySheet` header 56px（`AI 学英语 / — / 圆形关闭`）+ 六个 tab chip 一行排开不溢出（截图 `12-mobile-study-sheet.png`）；`#wordPanel` header 56px、关闭按钮 36px（截图 `13-mobile-word-panel.png`）。面板内部的卡片（当前句/整集/问答/复习/生词本、词义卡）要等桌面端带字幕的一集才能核，这里不算验收。
 
+- [x] **P2-8 播放页的顶栏与传输条会压住逐字稿**（真机发现，2026-12-03）
+  - 现象（MuMu x86_64，横屏 698×393dp，自定义主题）：播完一集进播放页，逐字稿最后两句压在悬浮传输条下面；顶部第一句又钻进「实时识别」那一行里，还能看见句子从药丸中间穿过。
+  - 根因两条，都是「chrome 的实际高度」和 CSS 里写死的留白对不上：
+    - `.dock` 固定 bottom，高度随标题行数变（`.ptitle` 允许 clamp 到 3 行，实测 95dp），而 `.reader` 的底部留白写死 `92px`、横屏媒体查询里只有 `72px + safe-b`。
+    - `#readerTop` 是「返回 + 三个药丸」一行、「正在播放」一行的两行结构（`.reader-top-right { flex: 0 0 100% }` 强制换行），但 CSS 把高度写死成 `76px`、横屏写死 `48px`；内容实际 92dp，超出的 16dp 溢出到逐字稿上方。主题的顶栏是半透明时，就越过药丸看见正文。
+  - 实现：
+    - `player-mobile.css` 11.8 段：`body.player-open .reader { padding-top: var(--reader-top-h, 76px); padding-bottom: calc(var(--rail-bottom, 92px) + 10px) }`，选择器带 `body.player-open` 后特异性高于 06 段与横屏媒体查询里那三处写死的值。
+    - `#readerTop` 改 `height: auto` + `min-height`，横屏媒体查询里同步改成 `min-height`，让它按内容长。
+    - `10-desktop-bridge-tail.js` 新增 `publishReaderTopH()`（和已有的 `syncRailBottom()` 一个路子）：量 `#readerTop` 实际高度写进 `--reader-top-h`，`resize` / `hashchange` / `ResizeObserver` 三处触发；没进播放页时写回 76px。函数名不能叫 `syncReaderTop`——`09-player-integration.js` 里已有同名函数，`check_layers` 的跨片重名检查会红。
+  - 验收（Edge headless + CDP，Android UA 698×393 横屏，The Daily 超长标题）：`--reader-top-h=92px`、`--rail-bottom=103px`，顶栏 `h=92`、传输条 `top=290/h=95`，`.transcript` 顶边正好 92（= 顶栏底边），与顶栏/传输条相交的 cue 数都是 0。真机截图 `14-mobile-reader-chrome.png`。
+
 - [ ] **P2-5 模型加速**：QNN/NNAPI 作为可选后端，按 SoC 分发；参考 TaoSheng，但不要放进第一版。
+  - 探查（2026-12-03）：随包 endor/sherpa-android/*/libsherpa-onnx-c-api.so 里确实带 
+napi / qnn 两个 provider 名，但 QNN 要求 --provider=qnn + 专用离线 transducer 产物（*.qnn-context-binary 或 *.so），每个 SoC 都要单独转模型；NNAPI 在 Android 15（API 35）已弃用，且 x86_64 模拟器上是软件翻译，测不出真实收益。结论：没有 arm64 真机前不动，仍按「不放进第一版」处理。
 
 ## 七、CI 与验收
 

@@ -3980,3 +3980,40 @@ Android UA、`setDeviceMetricsOverride(412×915, mobile:true)`，本地 `python 
    改了 CSS 却量到旧值（`select` 宽度一直是 48% 的旧规则），极易误判成"没生效"。
 2. **进程会在命令结束后被回收**：`Start-Process` 起的 Edge 在 PowerShell 调用返回后就被杀掉，
    所以「起 Edge → 跑探针 → 截图 → 关 Edge」必须写在同一次调用里，不能分两次。
+
+**2026-12-03 18:52 重新出包**：`build_android.ps1 -Target x86_64 -Profile release`，删 fingerprint 后内核
+`.so` 重链（21,812,080 B，18:50:51），APK 63,319,498 B，
+SHA-256 `35626767118E58D5BF6B4D6E3779BEA366BDAF44F33FCAC159ECEA808B27FFC2`。这一版前端包含
+手机壳的抽屉隐藏、工具面板描边、详情/阅读排版/章节面板重排。
+
+### 安卓：手机壳的 chrome 高度必须量，不能写死（2026-12-03）
+
+`data-ui="mobile"` 的播放页有两块 fixed 的一线元素：顶栏 `#readerTop`、悬浮传输条 `.dock`。
+它们的高度都**不是固定值**：
+
+- `.dock` 的高度由标题行数决定（`.ptitle` 允许 clamp 到 3 行），实测长标题 95dp，短标题 80dp 出头；
+- `#readerTop` 是两行结构（`.reader-top-right { flex: 0 0 100% }` 强制换行），实测 92dp，
+  而 CSS 里写的是 76px、横屏媒体查询里甚至是 48px——**内容早就溢出这条固定高度**，
+  溢出的那 16dp 直接画在逐字稿上方，主题顶栏半透明时能看见句子从「实时识别」药丸中间穿过去；
+- 底部同理：`.reader` 的 `padding-bottom` 写死 92px / 横屏 72px，传输条一长就压住最后两句。
+
+做法是把「量」这件事交给 JS，CSS 只吃变量（`10-desktop-bridge-tail.js`）：
+
+- `syncRailBottom()`（早就有）→ `--rail-bottom` = 视口底到传输条顶；
+- `publishReaderTopH()`（本轮新增）→ `--reader-top-h` = 顶栏实际高度，`resize`/`hashchange`/`ResizeObserver` 三处触发；
+- CSS：`body.player-open .reader { padding-top: var(--reader-top-h, 76px); padding-bottom: calc(var(--rail-bottom, 92px) + 10px) }`，
+  `#readerTop` 改 `height: auto` + `min-height`（横屏媒体查询里也改成 `min-height`），让它按内容长。
+
+**坑**：新函数别叫 `syncReaderTop`——`09-player-integration.js` 里已经有一个同名函数（干的是
+刷新顶栏文字/药丸的另一件事），`scripts/check_layers.py` 的跨片重名检查会直接红。命名前先
+`grep -n "^function 名字" src/player-js/*.js`。
+
+**P2-5（QNN/NNAPI）探查结论**（2026-12-03，未实施）：随包的 `libsherpa-onnx-c-api.so` 里确实带
+`nnapi` 与 `qnn` 两个 provider 名字，但 QNN 走的是 `--provider=qnn` + 专用离线 transducer 产物
+（`*.qnn-context-binary`/`*.so`），要按 SoC 逐个转模型；NNAPI 在 Android 15（API 35）已弃用，
+且 x86_64 模拟器上是软件翻译、量不出真实收益。没有 arm64 真机之前不动这块，仍按清单里
+「不放进第一版」处理。
+
+**2026-12-03 19:13 重新出包**：删 fingerprint 后 `.so` 19:13:31 重链，APK 63,319,498 B，
+SHA-256 `8E30B561C68D49893549FC216325DBE433267D2CCB9F906ED65EE3702EA9EE7D`。这一版含
+P2-6/P2-7 的手机壳修复 + P2-8 的顶栏/传输条留白，MuMu 横屏回归通过。
