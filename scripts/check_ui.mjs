@@ -206,25 +206,28 @@ async function main() {
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 6, y: 6, buttons: 0 });
     await sleep(520);
     const collapsed = await cdp.eval(`(() => {
-      const d = document.querySelector('.dock'); if (!d) return null;
-      const cs = getComputedStyle(d); const r = d.getBoundingClientRect();
-      const cv = d.querySelector('.cover'); const pb = d.querySelector('.playbtn'); const row = d.querySelector('.dockrow');
+      const d = document.querySelector('.dock'); const p = document.querySelector('.dockpill');
+      if (!d || !p) return null;
+      const dcs = getComputedStyle(d), pcs = getComputedStyle(p);
+      const pr = p.getBoundingClientRect();
+      const cv = p.querySelector('.pillcover'); const pb = p.querySelector('.playbtn');
       const box = el => el ? Math.round(el.getBoundingClientRect().width) : -1;
-      return { w: Math.round(r.width), h: Math.round(r.height), clip: cs.clipPath, dur: cs.transitionDuration,
-        cover: box(cv), play: box(pb), row: box(row), coverRatio: cv ? Math.round(cv.getBoundingClientRect().width / cv.getBoundingClientRect().height * 100) : -1,
+      return { dockOpacity: dcs.opacity, dockVis: dcs.visibility,
+        pillW: Math.round(pr.width), pillH: Math.round(pr.height), pillOpacity: pcs.opacity, pillVis: pcs.visibility,
+        cover: box(cv), play: box(pb), coverRatio: cv ? Math.round(cv.getBoundingClientRect().width / cv.getBoundingClientRect().height * 100) : -1,
         hasCoverData: cv ? (cv.naturalWidth || 0) : -1 };
     })()`);
     if (!collapsed) {
-      check('找到悬浮底栏', false, '.dock 不存在');
+      check('找到悬浮底栏与药丸', false, '.dock/.dockpill 不存在');
     } else {
-      const wantW = Math.min(700, base.viewport[0] - 140);
-      check('收起态外壳恒宽', collapsed.w === wantW, `w=${collapsed.w} 期望 ${wantW}`);
-      check('收起态裁成 300 胶囊', collapsed.clip.includes('round 25px'), collapsed.clip);
-      check('收起态高度是药丸', collapsed.h >= 44 && collapsed.h <= 56, `h=${collapsed.h}`);
+      check('收起态全尺寸 dock 隐去', collapsed.dockOpacity === '0', `opacity=${collapsed.dockOpacity}`);
+      check('收起态药丸恒宽 300', collapsed.pillW === 300, `w=${collapsed.pillW}`);
+      check('药丸高度 50–58', collapsed.pillH >= 50 && collapsed.pillH <= 58, `h=${collapsed.pillH}`);
+      check('药丸可见', collapsed.pillOpacity === '1' && collapsed.pillVis === 'visible',
+        `opacity=${collapsed.pillOpacity} visibility=${collapsed.pillVis}`);
       check('封面与播放键同直径', collapsed.cover === 36 && collapsed.play === 36, `cover=${collapsed.cover} play=${collapsed.play}`);
       check('封面是圆形', collapsed.coverRatio === 100, `w/h=${collapsed.coverRatio}%`);
       check('封面图已解码', collapsed.hasCoverData > 0, `naturalWidth=${collapsed.hasCoverData}`);
-      check('收起态过渡 240ms', collapsed.dur.startsWith('0.24'), collapsed.dur);
 
       
       await cdp.send('Input.dispatchMouseEvent', {
@@ -233,25 +236,51 @@ async function main() {
       });
       await sleep(430);
       const opened = await cdp.eval(`(() => {
-        const d = document.querySelector('.dock'); const cs = getComputedStyle(d);
-        return { clip: cs.clipPath, dur: cs.transitionDuration };
+        const d = document.querySelector('.dock'); const p = document.querySelector('.dockpill');
+        if (!d || !p) return null;
+        const dcs = getComputedStyle(d), pcs = getComputedStyle(p);
+        return { opacity: dcs.opacity, vis: dcs.visibility, pillAway: p.classList.contains('is-away'), pillOpacity: pcs.opacity };
       })()`);
-      check('展开态可见区铺满', /inset\(0px round 26px\)/.test(opened.clip), opened.clip);
-      check('展开态过渡 340ms', opened.dur.startsWith('0.34'), opened.dur);
+      check('展开态 dock 可见', opened && opened.opacity === '1', opened ? `opacity=${opened.opacity}` : 'null');
+      check('展开态药丸让位', opened && opened.pillAway && opened.pillOpacity === '0',
+        opened ? `away=${opened.pillAway} opacity=${opened.pillOpacity}` : 'null');
 
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 6, y: 6, buttons: 0 });
       await sleep(520);
 
-      // 底栏换形态那一下必然要重建一次合成层（实测 UpdateLayoutTree 32ms + Commit 44ms，
-      // 过渡帧每帧只有 1ms），50ms 在这台机器上不可能达到；门槛按合成层重建的现实代价定。
-      // 超过这个数才说明又有整树重算之类的新回退。
-      // longtask API 只报 >50ms 的任务，这里再按 120ms 过一遍。
-      const longs = (await cdp.eval('(window.__uiLong || []).slice()') || []).filter(v => v > 120);
-      check('展/收过程无 long task (>120ms)', longs.length === 0, floats(longs));
+      // 双壳后收起态不再改 .dock 的尺寸/clip，只有 opacity/visibility 交叉；门槛按 50ms 卡。
+      const longs = (await cdp.eval('(window.__uiLong || []).slice()') || []).filter(v => v > 50);
+      check('展/收过程无 long task (>50ms)', longs.length === 0, floats(longs));
     }
   }
 
   
+  await cdp.eval(`location.hash = '#settings'`);
+  await sleep(500);
+  await cdp.eval(`document.querySelector('button[data-pane="theme"]').click()`);
+  await sleep(500);
+  const fold = await cdp.eval(`(() => {
+    const box = document.querySelector('.ct-box'), f = document.querySelector('#ctSkelFold');
+    if (!box || !f) return null;
+    return { boxH: Math.round(box.getBoundingClientRect().height), foldH: Math.round(f.getBoundingClientRect().height),
+      open: f.open, state: document.querySelector('#ctSkelState').textContent };
+  })()`);
+  if (!fold) {
+    check('结构区已折叠成 details', false, '缺少 .ct-box / #ctSkelFold');
+  } else {
+    check('结构区默认收起', !fold.open && fold.foldH > 0 && fold.foldH <= 52, `open=${fold.open} h=${fold.foldH}`);
+    check('结构区收起后编辑器变矮', fold.boxH <= 850, `box=${fold.boxH}`);
+    check('结构状态写进 summary', fold.state.includes('默认结构'), fold.state);
+    const opened = await cdp.eval(`(() => {
+      const f = document.querySelector('#ctSkelFold'); f.open = true;
+      const box = document.querySelector('.ct-box');
+      return Math.round(box.getBoundingClientRect().height);
+    })()`);
+    check('展开后结构字段回位', opened >= fold.boxH + 100, `closed=${fold.boxH} open=${opened}`);
+    await cdp.eval(`document.querySelector('#ctSkelFold').open = false; location.hash = '#home'`);
+    await sleep(500);
+  }
+
   const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(CURRENT, Buffer.from(shot.data, 'base64'));
   info('截图已存 ' + CURRENT);

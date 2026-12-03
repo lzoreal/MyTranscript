@@ -105,6 +105,30 @@
   if (!T || !T.event) return;
   try { T.core.invoke('dbg_note', { msg: location.href + ' els=' + document.body.childElementCount }); } catch (e) {}
 
+  // 无边框窗口：窗口本身的底色要跟着 --bg，否则圆角外会露出写死的深色。
+  // --bg 可能是 hex / rgb() / color-mix()，先用 canvas 归一成 #rrggbb 再交给 Rust。
+  const toHex = (css) => {
+    try {
+      const cv = document.createElement('canvas');
+      cv.width = cv.height = 1;
+      const ctx = cv.getContext('2d');
+      ctx.fillStyle = '#000';
+      ctx.fillStyle = css;
+      ctx.fillRect(0, 0, 1, 1);
+      const d = ctx.getImageData(0, 0, 1, 1).data;
+      return '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('');
+    } catch (e) { return ''; }
+  };
+  let lastTint = '';
+  const tint = () => {
+    const bg = toHex(getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
+    if (!bg || bg === lastTint) return;
+    lastTint = bg;
+    try { T.core.invoke('mini_tint', { color: bg }); } catch (e) {}
+  };
+  document.addEventListener('myt:theme-applied', tint);
+  requestAnimationFrame(() => requestAnimationFrame(tint));
+
   const emit = (payload) => { try { T.event.emit('myt://mini-cmd', payload); } catch (e) {} };
   // 开窗先要一次状态：否则在主窗下次推状态之前，这里只有主题桥的静态配色、没有曲目。
   try { T.event.emit('myt://mini-sync', {}); } catch (e) {}

@@ -61,6 +61,18 @@ class WindowThemeWiringTests(unittest.TestCase):
         self.assertEqual(data.get("accent"), "#8a5a15", "同一主题的第二段令牌没并进来")
         self.assertEqual(data.get("__light"), "1", "没识别 color-scheme:light")
 
+    def test_mini_window_background_follows_theme(self):
+        mini = MINI.read_text(encoding="utf-8")
+        self.assertIn("mini_tint", mini, "迷你窗没把 --bg 同步给窗口底色")
+        self.assertIn("toHex", mini, "传给 Rust 的颜色没归一成 #rrggbb")
+        js = BRIDGE.read_text(encoding="utf-8")
+        self.assertIn("myt:theme-applied", js, "主题桥没广播应用完成事件")
+        self.assertIn("bubbles: true", js, "事件不冒泡，document 收不到")
+        lib = (ROOT / "apps" / "windows" / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("async fn mini_tint", lib, "Rust 侧缺少 mini_tint 命令")
+        self.assertIn("set_background_color", lib, "mini_tint 没有改窗口底色")
+        self.assertIn("mini_tint,", lib, "mini_tint 没注册进 invoke_handler")
+
 
 if __name__ == "__main__":
     unittest.main()

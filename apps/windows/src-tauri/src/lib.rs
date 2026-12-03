@@ -321,6 +321,22 @@ async fn close_mini(app: tauri::AppHandle) {
     }
 }
 
+// 迷你窗无边框，窗口底色要跟当前主题的 --bg 一致；页面侧把 computed color 传过来。
+#[tauri::command]
+async fn mini_tint(app: tauri::AppHandle, color: String) -> Result<(), String> {
+    let hex = color.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return Err(format!("颜色格式不对：{color}"));
+    }
+    let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).map_err(|e| e.to_string());
+    let rgb = (channel(0)?, channel(2)?, channel(4)?);
+    if let Some(w) = app.get_webview_window("mini") {
+        w.set_background_color(Some(tauri::utils::config::Color(rgb.0, rgb.1, rgb.2, 255)))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn mini_fit(window: tauri::WebviewWindow, height: f64) -> Result<(), String> {
     let h = height.clamp(120.0, 360.0);
@@ -1439,6 +1455,7 @@ pub fn run() {
             models::asr_close,
             open_mini,
             close_mini,
+            mini_tint,
             mini_fit,
             captions_start,
         captions_start_process,

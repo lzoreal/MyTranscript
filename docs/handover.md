@@ -3870,3 +3870,35 @@ longtask API 只报 >50ms 的任务，底栏换形态必然重建一次合成层
 **边界**：桥只搬颜色令牌，不搬布局/骨架/JS；主题卡能改 mini 与 overlay 的配色，但改不了它们
 的结构。`mini` 的 Tauri `background_color` 仍是写死的 `Color(22,24,29,255)`，WebView 铺满时
 看不到；将来若给窗口加圆角/内边距，要同步改成跟随主题。
+
+## 2026-12-03 Windows UX 收口：底栏双壳 / 结构折叠 / mini 窗口底色
+
+1. **底栏双壳交叉淡入**（`themes/folia-poster.css`、`src/skeletons/base.html`、`src/player-js/09-player-integration.js`）
+   - 收起态不再把 `.dock` 压成 300px：新增独立 `.dockpill`（300×55、圆封 36、标题/meta、播放圆钮、
+     2px 进度），`base.html` 的 `@region:dock` 里先放药丸再放全尺寸 `<footer class="dock">`。
+   - 非播放页 `.dock` 常驻展开布局，只切 `opacity`（`is-open` 时 1）；药丸 `is-away` 时 `opacity:0`，
+     不再用 `visibility`——继承属性会让整棵底栏重算，实测 58–95ms。
+   - `bindDockOpen()` 把药丸的 hover / focus-within 也算进展开条件；`bindDockPill()` 用
+     `MutationObserver`（rAF 节流）把 `#epTitle/#epNum/#epMeta/#cover/#pfill/#play.playing`
+     抄到药丸；药丸点击 / Enter / Space 把焦点交给 `#play`，键盘可直接进展开态。
+   - 删掉 folia 里两套旧 `:not(.is-open)` 收起规则（260px 与 300px 版）、`will-change:width`
+     和 dock 的 `clip-path`；展开/收起只剩 opacity 交叉。门禁 `check_ui.mjs` 改为断言药丸
+     300×50–58、dock `opacity=0`、展开后药丸 `is-away`，long task 阈值从 120 降到 **50ms**。
+   - 实测：3 轮悬停进出 `longtask=[]`；21 项 UI 门禁全绿。
+
+2. **设置「结构（骨架）」折叠**（`src/skeletons/base.html`、`src/player-js/13-theme.js`、`site/player.css`）
+   - 改成原生 `<details id="ctSkelFold">`，summary 右侧显示 `#ctSkelState`（`默认结构 base` /
+     `变体 a · 2 个区域`），箭头随 open 旋转；默认收起。
+   - `writeSkeletonFields()` 同步 summary；卡里带非默认骨架或区域覆盖时自动展开，避免误以为没保存。
+   - `.ct-box` 高度 932 → 809（收起时），展开 986；`check_ui` 新增 4 项折叠断言。
+
+3. **mini 窗口底色跟随主题**（`apps/windows/src-tauri/src/lib.rs`、`site/theme-bridge.js`、`site/mini.html`）
+   - 新增 `mini_tint(color)` 命令：校验 `#rrggbb` 后对 `mini` 窗口 `set_background_color`，并注册。
+   - 桥 `apply()` 末尾广播 `myt:theme-applied`（`bubbles:true`）；mini 监听后用 1×1 canvas 把
+     `--bg`（可能是 hex/rgb/color-mix）归一成 `#rrggbb` 再 invoke；首次加载双 rAF 补一次。
+   - 验证：换主题事件到达 mini（`[{bg:#0a0e15}] → [{bg:#070708}]`）；`mini_tint` 合法返回 ok、
+     非法 `red` 返回「颜色格式不对」；单测新增 1 项，5 项全绿。
+
+**构建/验收**：`cargo build --release`（3m 左右）→ 覆盖 `mytranscript-desktop.exe`；
+`node scripts/check_ui.mjs --launch` 21 通过 / 0 失败；`python -m unittest tests.test_window_theme` 5 项通过。
+工作区仍保留用户自己的 `platform.rs` / `03/05/07/10` / `player.css`（安卓 live-row）等未提交改动，未带入提交。

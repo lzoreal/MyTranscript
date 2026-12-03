@@ -891,6 +891,16 @@ function writeSkeletonFields(spec) {
   if ($('ctRegions')) {
     $('ctRegions').value = norm && Object.keys(norm.regions).length ? JSON.stringify(norm.regions, null, 2) : '';
   }
+  const state = $('ctSkelState');
+  if (state) {
+    const id = norm ? norm.id : 'base';
+    const labels = { base: '默认结构 base', a: '变体 a', b: '变体 b', c: '变体 c' };
+    const count = norm ? Object.keys(norm.regions).length : 0;
+    state.textContent = (labels[id] || id) + (count ? ' · ' + count + ' 个区域' : '');
+  }
+  // 卡里带了非默认结构时直接摊开，否则用户会以为结构没存进去。
+  const fold = $('ctSkelFold');
+  if (fold && norm && (norm.id !== 'base' || Object.keys(norm.regions).length)) fold.open = true;
 }
 function bindCustomThemeEditor() {
   const apply = enable => {

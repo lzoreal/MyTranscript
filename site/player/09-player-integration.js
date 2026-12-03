@@ -123,9 +123,12 @@ function bindDockOpen() {
   const sync = () => {
     const dock = document.querySelector('.dock');
     if (!dock) return;
-    const open = dock.matches(':hover') || dock.matches(':focus-within');
+    const pill = document.querySelector('.dockpill');
+    const open = dock.matches(':hover') || dock.matches(':focus-within')
+      || !!(pill && (pill.matches(':hover') || pill.matches(':focus-within')));
     if (dock.classList.contains('is-open') === open) return;
     dock.classList.toggle('is-open', open);
+    if (pill) pill.classList.toggle('is-away', open);
   };
   const later = () => requestAnimationFrame(sync);
   document.addEventListener('pointerover', later, true);
@@ -135,10 +138,59 @@ function bindDockOpen() {
   later();
 }
 
+// 收起态药丸是独立一层（.dockpill），不跟着 .dock 切尺寸；这里只把正在播的标题、封面和进度
+// 抄过去。观察 .dock 子树而不是在每处 render 里加调用，新增/换肤的字段都不会漏。
+function syncDockPill() {
+  const pill = $('dockPill');
+  if (!pill) return;
+  const cover = $('cover'), pc = $('pillCover');
+  if (cover && pc) {
+    const src = cover.getAttribute('src') || '';
+    if (pc.getAttribute('src') !== src) pc.setAttribute('src', src);
+    pc.hidden = !!cover.hidden;
+  }
+  const title = $('epTitle'), pt = $('pillTitle');
+  if (title && pt && pt.textContent !== title.textContent) pt.textContent = title.textContent;
+  const meta = [$('epNum')?.textContent || '', $('epMeta')?.textContent || ''].filter(Boolean).join(' · ');
+  const pm = $('pillMeta');
+  if (pm && pm.textContent !== meta) pm.textContent = meta;
+  const fill = $('pfill'), pf = $('pillFill');
+  if (fill && pf) {
+    const width = fill.style.width || '0%';
+    if (pf.style.width !== width) pf.style.width = width;
+  }
+  const play = $('play'), pp = $('pillPlay');
+  if (play && pp) pp.classList.toggle('playing', play.classList.contains('playing'));
+}
+
+function bindDockPill() {
+  const dock = document.querySelector('.dock');
+  if (!dock || app.dockPillBound) return;
+  app.dockPillBound = true;
+  const schedule = () => {
+    if (app.dockPillRaf) return;
+    app.dockPillRaf = requestAnimationFrame(() => { app.dockPillRaf = 0; syncDockPill(); });
+  };
+  new MutationObserver(schedule).observe(dock, {
+    subtree: true, childList: true, characterData: true,
+    attributes: true, attributeFilter: ['src', 'hidden', 'class', 'style'],
+  });
+  const pill = $('dockPill');
+  if (pill) {
+    pill.addEventListener('click', () => { const p = $('play'); if (p) p.focus(); });
+    pill.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault(); const p = $('play'); if (p) p.focus();
+    });
+  }
+  syncDockPill();
+}
+
 function bindLedgerUI() {
   if (app.ledgerBound) return;
   app.ledgerBound = true;
   bindDockOpen();
+  bindDockPill();
   try { setNavCollapsed(localStorage.getItem('myt-nav-collapsed') === '1', false); } catch (e) { setNavCollapsed(false, false); }
   const wide = window.innerWidth >= 1200;
   ['series', 'notes'].forEach(name => {

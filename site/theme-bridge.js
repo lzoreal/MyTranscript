@@ -96,6 +96,10 @@
       light = lum >= 0 && lum > 0.72;
     }
     root.dataset.scheme = light ? 'light' : 'dark';
+    // 迷你窗等无边框窗口拿不到 CSS 之前，靠窗口底色垫着；把当前 --bg 广播出去。
+    try {
+      root.dispatchEvent(new CustomEvent('myt:theme-applied', { detail: { bg: merged.bg || FALLBACK.bg }, bubbles: true }));
+    } catch (e) {}
   }
 
   var playerCss = null;
