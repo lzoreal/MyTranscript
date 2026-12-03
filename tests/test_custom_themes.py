@@ -147,7 +147,7 @@ const bridge = mobileTokenBridge('html[data-theme]{--bg:#0b0f1a;--ink:#eef2ff;--
 assert(bridge.indexOf('--bg:#0b0f1a') >= 0, '底色要过桥');
 assert(bridge.indexOf('--on-surface:#eef2ff') >= 0, '文字色要对位到 on-surface');
 assert(bridge.indexOf('--accent:#8fe3ff') >= 0, '强调色要过桥');
-assert(bridge.indexOf('--surface-1:color-mix(in srgb, #eef2ff 4%, #0b0f1a)') >= 0, '面板色以底色+文字色推');
+assert(bridge.indexOf('--surface-1:rgb(20, 24, 35)') >= 0, '面板色以底色+文字色推（算成 rgb，安卓 WebView 没有 color-mix）');
 assert(bridge.indexOf(':root:where([data-ui="mobile"])') === 0, '桥必须只作用于手机，不然桌面会被顶掉');
 assert(mobileTokenBridge('html[data-theme] .sidebar{width:20px}') === '', '没有令牌时不生成空壳');
 const packWithVars = asPack({ css: 'html[data-theme]{--bg:#05070c;--ink:#ffffff;--accent:#ff8800}' });

@@ -56,8 +56,9 @@ fn caps_value() -> Value {
         "clipTranscribe": local_asr,
         // 视频旁路转写：Windows 已实测；Android 这轮只开了实时字幕，视频旁路未验，先不虚报
         "videoAsr": cfg!(target_os = "windows"),
-        // 系统内录（WASAPI）：只有 Windows 接了真实现；安卓的 MediaProjection 采集还没接，
-        // 不能跟着 nativeAsr 一起报 true，否则电台页会挂一个点了没反应的字幕入口。
+        // 系统内录（WASAPI loopback）：只有 Windows 接了真实现。
+        // 安卓不报这个键：AudioPlaybackCapture 捕获不到本应用自己播的音频，
+        // 电台字幕在安卓走 radio_caption.rs 的「流内解码」，与系统内录无关。
         "systemAudioCapture": cfg!(target_os = "windows"),
         // 悬浮字幕窗、迷你窗、托盘：桌面壳独有
         "floatingCaptions": desktop,

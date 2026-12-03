@@ -100,6 +100,9 @@ const LIVE_HOST = (() => {
     // 字幕窗的中文翻译开关（overlay 的 zh 参数由它决定）。
     captionsSetZh: on => call('captions_set_zh', { on }),
     captionsZhState: () => call('captions_zh_state', {}),
+    // 没有系统内录的端（安卓）：Rust 自己再拉一路直播流解码识别，字幕画在页面里。
+    radioCaptionsStart: url => call('radio_captions_start', { url }),
+    radioCaptionsStop: () => call('radio_captions_stop', {}),
     pluginList: () => call('plugin_list', {}),
     pluginSetEnabled: (id, enabled) => call('plugin_set_enabled', { id, enabled }),
     pluginOpenDir: () => call('plugin_open_dir', {}),

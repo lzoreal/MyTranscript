@@ -41,6 +41,7 @@ mod punct;
 mod translate;
 mod video_asr;
 mod radio;
+mod radio_caption;
 #[cfg(target_os = "android")]
 mod android_bridge;
 #[cfg(target_os = "android")]
@@ -60,6 +61,7 @@ pub(crate) struct AppState {
     next_id: Mutex<u32>,
     asr_cancel: Mutex<HashSet<String>>,
     pub(crate) captions: Mutex<Option<captions::Session>>,
+    radio_captions: Mutex<Option<radio_caption::Session>>,
     captions_drag: Mutex<bool>,
     captions_alpha: Mutex<f64>,
     captions_lookup: Mutex<bool>,
@@ -827,6 +829,44 @@ fn captions_active(app: tauri::AppHandle) -> bool {
         .unwrap_or(false)
 }
 
+/// 电台字幕（流内解码）：安卓/网页没有系统内录，改成 Rust 自己再拉一路流解码识别。
+#[tauri::command]
+async fn radio_captions_start(
+    app: tauri::AppHandle,
+    url: String,
+    lang: Option<String>,
+) -> Result<(), String> {
+    if url.trim().is_empty() {
+        return Err("这路电台没有流地址".into());
+    }
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err("电台地址不合法".into());
+    }
+    let model = captions_model_dir()?;
+    let _ = lang;
+    let state = app.state::<AppState>();
+    if let Ok(mut slot) = state.radio_captions.lock() {
+        if let Some(mut old) = slot.take() {
+            old.stop();
+        }
+    }
+    let session = radio_caption::start(app.clone(), url, model);
+    *state
+        .radio_captions
+        .lock()
+        .map_err(|_| "锁失败".to_string())? = Some(session);
+    Ok(())
+}
+
+#[tauri::command]
+async fn radio_captions_stop(app: tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    let session = state.radio_captions.lock().ok().and_then(|mut s| s.take());
+    if let Some(mut s) = session {
+        s.stop();
+    }
+}
+
 #[cfg(desktop)]
 fn apply_caption_ui(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
@@ -894,10 +934,20 @@ async fn captions_set_commit(app: tauri::AppHandle, on: bool) {
 }
 
 #[tauri::command]
-async fn captions_translate(text: String) -> Result<String, String> {
+async fn captions_translate(text: String, config: Option<translate::TrConfig>) -> Result<String, String> {
     let q = text.trim();
     if q.is_empty() {
         return Ok(String::new());
+    }
+    // 「设置 → 翻译」里选过引擎就照那个走（DeepL / OpenAI / Libre…），
+    // 没选才落到 MyMemory 的免费接口。
+    if let Some(cfg) = config.filter(|c| !c.engine.trim().is_empty()) {
+        let out = translate::translate(translate::TrRequest {
+            config: cfg,
+            texts: vec![q.to_string()],
+        })
+        .await?;
+        return Ok(out.into_iter().next().unwrap_or_default());
     }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
@@ -914,11 +964,54 @@ async fn captions_translate(text: String) -> Result<String, String> {
         .json()
         .await
         .map_err(|e| format!("翻译响应解析失败：{e}"))?;
+    mymemory_zh(&body)
+}
+
+// MyMemory 免费额度用完时，会把一句英文警告塞在 translatedText 里（HTTP 429）。
+// 直接当译文画到字幕上就是灾难，这里统一判定成失败。
+fn mymemory_zh(body: &serde_json::Value) -> Result<String, String> {
     let zh = body["responseData"]["translatedText"]
         .as_str()
         .unwrap_or("")
+        .trim()
         .to_string();
+    if zh.is_empty() {
+        return Err("翻译没有返回内容".into());
+    }
+    if zh.to_ascii_uppercase().contains("MYMEMORY WARNING") {
+        return Err("免费翻译额度用完了，去设置里换一个翻译引擎".into());
+    }
     Ok(zh)
+}
+
+#[cfg(test)]
+mod captions_translate_tests {
+    use super::mymemory_zh;
+
+    #[test]
+    fn keeps_a_real_translation() {
+        let body: serde_json::Value = serde_json::from_str(
+            r#"{"responseData":{"translatedText":"晚上好，欢迎收听本节目。"},"responseStatus":200}"#,
+        )
+        .unwrap();
+        assert_eq!(mymemory_zh(&body).unwrap(), "晚上好，欢迎收听本节目。");
+    }
+
+    #[test]
+    fn rejects_the_quota_warning_instead_of_showing_it() {
+        let body: serde_json::Value = serde_json::from_str(
+            r#"{"responseData":{"translatedText":"MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS FOR TODAY."}}"#,
+        )
+        .unwrap();
+        let err = mymemory_zh(&body).unwrap_err();
+        assert!(err.contains("额度"), "额度用尽的提示不对：{err}");
+    }
+
+    #[test]
+    fn rejects_an_empty_translation() {
+        let body: serde_json::Value = serde_json::from_str(r#"{"responseData":{}}"#).unwrap();
+        assert!(mymemory_zh(&body).is_err());
+    }
 }
 
 fn set_caption_lookup(app: &tauri::AppHandle, on: bool) {
@@ -1429,6 +1522,7 @@ pub fn run() {
             next_id: Mutex::new(0),
             asr_cancel: Mutex::new(HashSet::new()),
             captions: Mutex::new(None),
+            radio_captions: Mutex::new(None),
             captions_drag: Mutex::new(false),
             captions_alpha: Mutex::new(0.88),
             captions_lookup: Mutex::new(false),
@@ -1469,6 +1563,8 @@ pub fn run() {
             open_mini,
             close_mini,
             radio::radio_icy_now,
+        radio_captions_start,
+        radio_captions_stop,
             mini_tint,
             mini_fit,
             captions_start,

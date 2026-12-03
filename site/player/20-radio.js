@@ -9,7 +9,7 @@
 // - 页面：自己渲染进 #page-radio（骨架里有容器），路由表只加一个名字，
 //   不在 07 里加分支，避免模块间再长一条耦合。
 // - 收藏/历史/自建电台只落本机，没有账号也没有云同步。
-import { $, audio, host, setState, state } from './00-runtime.js';
+import { $, audio, host, setState, state, tauriHost } from './00-runtime.js';
 import { MYTK } from './00-kernel.js';
 import { showToast } from './01-theme-reader-shell.js';
 import { app, navigate, readJSON, syncDockSleep, writeJSON } from './05-transport-transcript-nav.js';
@@ -83,6 +83,13 @@ const radioStore = {
   songBusy: false,
   captions: false,
   captionZhPrev: null,
+  // 字幕采集方式：'overlay' = 桌面系统内录 + 悬浮窗；'inline' = 流内解码 + 页面内字幕条。
+  capsMode: '',
+  capZh: '',
+  capZhSent: '',
+  capZhSeq: 0,
+  capZhTimer: 0,
+  capBound: false,
 };
 
 function radioPrefs() {
@@ -400,6 +407,14 @@ function radioNowMeta(stream) {  const bits = [];
   return bits.join(' · ');
 }
 
+// 字幕采集方式：桌面有系统内录 + 悬浮窗；安卓/网页没有内录，走 Rust 侧「流内解码」，
+    // 字幕直接画在电台页里（安卓没有悬浮窗可开）。
+function radioCapsMode() {
+  if (cap('systemAudioCapture') && cap('floatingCaptions')) return 'overlay';
+  if (cap('nativeAsr')) return 'inline';
+  return '';
+}
+
 function radioRenderNow() {
   const bar = $('radioNow');
   if (!bar) return;
@@ -418,7 +433,7 @@ function radioRenderNow() {
     + '<button class="rn-btn" type="button" data-radio-toggle aria-label="暂停或继续">' + (audio.paused ? '继续' : '暂停') + '</button>'
     + '<button class="rn-btn" type="button" data-radio-fav="' + esc(stream.id) + '" aria-label="收藏">' + (radioIsFav(stream.id) ? '已收藏' : '收藏') + '</button>'
     + '<button class="rn-btn" type="button" data-radio-sleep aria-label="睡眠定时">' + (radioStore.sleepAt ? '定时中' : '定时') + '</button>'
-    + (cap('systemAudioCapture') && cap('floatingCaptions')
+    + (radioCapsMode()
       ? '<button class="rn-btn' + (radioStore.captions ? ' on' : '') + '" type="button" data-radio-captions aria-pressed="' + (radioStore.captions ? 'true' : 'false') + '" aria-label="实时字幕翻译">' + (radioStore.captions ? '字幕中' : '字幕') + '</button>'
       : '')
     + '<button class="rn-btn ghost" type="button" data-radio-stop aria-label="停止电台">停止</button>';
@@ -730,6 +745,13 @@ function radioCaptionsToggle() {
   if (radioStore.captions) {
     radioStore.captions = false;
     radioRenderNow();
+    if (radioStore.capsMode === 'inline') {
+      radioInlineHide();
+      const stop = typeof h.radioCaptionsStop === 'function' ? h.radioCaptionsStop() : null;
+      Promise.resolve(stop).catch(() => {});
+      radioStore.capsMode = '';
+      return;
+    }
     // 先还原用户原来的翻译开关再关窗：apply_caption_ui 只更新已存在的窗口，
     // 不会把刚关掉的字幕窗又弹回来。
     const back = typeof h.captionsZhState === 'function' && radioStore.captionZhPrev !== null
@@ -738,8 +760,30 @@ function radioCaptionsToggle() {
     Promise.resolve(back).catch(() => {}).then(() => h.captionsStop()).catch(() => {});
     return;
   }
+  const mode = radioCapsMode();
+  if (!mode) return;
   radioStore.captions = true;
+  radioStore.capsMode = mode;
   radioRenderNow();
+  if (mode === 'inline') {
+    const stream = state.stream;
+    if (!stream || !stream.url) {
+      radioStore.captions = false;
+      radioStore.capsMode = '';
+      radioRenderNow();
+      return;
+    }
+    radioInlineShow();
+    Promise.resolve(h.radioCaptionsStart ? h.radioCaptionsStart(stream.url) : null)
+      .catch(err => {
+        radioStore.captions = false;
+        radioStore.capsMode = '';
+        radioInlineHide();
+        radioRenderNow();
+        showToast('打开字幕失败：' + ((err && err.message) || err || '未知错误'), 'warn');
+      });
+    return;
+  }
   // 电台字幕默认要「英文原文 + 中文译文」：先记下用户原来的 zh 开关，
   // 再把它打开。任何一步失败都不该挡住字幕本身，所以这里只吞错误。
   Promise.resolve(typeof h.captionsZhState === 'function' ? h.captionsZhState() : null)
@@ -755,6 +799,125 @@ function radioCaptionsToggle() {
       radioRenderNow();
       showToast('打开字幕失败：' + ((err && err.message) || err || '未知错误'), 'warn');
     });
+}
+
+// —— 页面内字幕条（安卓）：没有悬浮窗，就把原文/译文贴在直播条下面 ——
+function radioInlineEnsure() {
+  let strip = $('radioCaption');
+  if (strip) return strip;
+  const bar = $('radioNow');
+  if (!bar || !bar.parentNode) return null;
+  strip = document.createElement('div');
+  strip.id = 'radioCaption';
+  strip.className = 'rc-strip';
+  strip.hidden = true;
+  strip.innerHTML = '<div class="rc-body"><div class="rc-en"></div><div class="rc-zh"></div></div>'
+    + '<button class="rc-x" type="button" aria-label="关闭字幕">×</button>';
+  strip.querySelector('.rc-x').onclick = () => { if (radioStore.captions) radioCaptionsToggle(); };
+  bar.parentNode.insertBefore(strip, bar.nextSibling);
+  const t = tauriHost();
+  if (radioStore.capBound || !t || !t.event || typeof t.event.listen !== 'function') return strip;
+  radioStore.capBound = true;
+  t.event.listen('myt://caption', ev => {
+    if (radioStore.capsMode !== 'inline') return;
+    radioInlinePaint(ev && ev.payload ? ev.payload : {});
+  });
+  return strip;
+}
+
+function radioInlineShow() {
+  const strip = radioInlineEnsure();
+  if (!strip) return;
+  strip.hidden = false;
+  radioInlinePaint({ text: '', listening: true, silent: false, active: true, error: '' });
+  // 底栏是浮层，字幕条正好插在它下面会被吃掉半行；开字幕时先把它带到视野里。
+  try { strip.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (err) { strip.scrollIntoView(); }
+}
+
+function radioInlineHide() {
+  const strip = $('radioCaption');
+  if (strip) {
+    strip.hidden = true;
+    radioStore.capZh = '';
+    radioStore.capZhSent = '';
+    clearTimeout(radioStore.capZhTimer);
+  }
+}
+
+function radioInlinePaint(payload) {
+  const strip = $('radioCaption');
+  if (!strip || strip.hidden) return;
+  const en = strip.querySelector('.rc-en');
+  const zh = strip.querySelector('.rc-zh');
+  if (!en || !zh) return;
+  if (payload.error) {
+    en.textContent = String(payload.error);
+    en.classList.add('err');
+    zh.textContent = '';
+    return;
+  }
+  en.classList.remove('err');
+  const text = String(payload.text || '');
+  const hint = payload.listening ? '正在听…' : (payload.silent ? '这半句没人说话' : '');
+  // 只显示最后一句：手机屏窄，逐字稿是整段累积的，全画出来会堆成一坨。
+  // 这和送去翻译的是同一句，原文与译文才对得上。
+  const shown = text ? radioLastSentence(text) : '';
+  en.textContent = shown || hint;
+  en.classList.toggle('dim', !shown);
+  if (shown) radioInlineTranslate(shown);
+}
+
+// 译文只翻最后一句，节流 900ms；失败就留空，不挡原文。
+// 直播里句子换得比翻译回得快：按请求序号落「最新一次」结果，
+// 否则结果老是配不上当时的句子被丢掉，中文就永远半透明。
+function radioTrConfig() {
+  // 「设置 → 翻译」存在 myt-translate，选过引擎就跟着走，没选交给 Rust 兜底。
+  const raw = readJSON('myt-translate', null);
+  if (!raw || typeof raw !== 'object' || !String(raw.engine || '').trim()) return null;
+  return {
+    engine: String(raw.engine),
+    target: String(raw.target || 'zh-CN'),
+    endpoint: String(raw.endpoint || ''),
+    key: String(raw.key || ''),
+    region: String(raw.region || ''),
+    model: String(raw.model || ''),
+  };
+}
+
+function radioInlineTranslate(text) {
+  const t = tauriHost();
+  if (!t || !t.core || typeof t.core.invoke !== 'function') return;
+  const sentence = radioLastSentence(text);
+  if (sentence.length < 6 || sentence === radioStore.capZhSent) return;
+  clearTimeout(radioStore.capZhTimer);
+  radioStore.capZhTimer = setTimeout(() => {
+    radioStore.capZhSent = sentence;
+    const seq = ++radioStore.capZhSeq;
+    // 新一句还没翻回来时，旧译文压暗，免得和新原文错位。
+    const stale = $('radioCaption') && $('radioCaption').querySelector('.rc-zh');
+    if (stale) stale.classList.add('dim');
+    Promise.resolve(t.core.invoke('captions_translate', { text: sentence, config: radioTrConfig() })).then(z => {
+      if (seq !== radioStore.capZhSeq || radioStore.capsMode !== 'inline') return;
+      const zh = $('radioCaption') && $('radioCaption').querySelector('.rc-zh');
+      if (!zh) return;
+      if (z) zh.textContent = z;
+      zh.classList.remove('dim');
+    }).catch(err => {
+      if (seq !== radioStore.capZhSeq) return;
+      const zh = $('radioCaption') && $('radioCaption').querySelector('.rc-zh');
+      if (!zh) return;
+      const msg = String((err && err.message) || err || '');
+      zh.textContent = /额度/.test(msg) ? '翻译额度用完了，去设置里换个引擎' : '译文暂不可用';
+      zh.classList.remove('dim');
+    });
+  }, 900);
+}
+
+function radioLastSentence(s) {
+  const parts = String(s || '').split(/(?<=[.!?])\s+/).filter(Boolean);
+  const last = parts.slice(-1)[0] || '';
+  if (last.length >= 100) return last.split(/\s+/).slice(-14).join(' ');
+  return last;
 }
 
 function radioAddMine(name, url) {
@@ -890,7 +1053,12 @@ function radioBindPage(page) {
       return;
     }
     if (event.target.closest('[data-radio-toggle]')) {
-      if (audio.paused) audio.play().catch(() => {}); else audio.pause();
+      if (audio.paused) audio.play().catch(() => {});
+      else {
+        // 页面内字幕是「再拉一路流」解出来的，暂停时不停它就还在说——先收掉。
+        if (radioStore.capsMode === 'inline' && radioStore.captions) radioCaptionsToggle();
+        audio.pause();
+      }
       return;
     }
     if (event.target.closest('[data-radio-stop]')) {

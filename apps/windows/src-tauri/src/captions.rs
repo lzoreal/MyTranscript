@@ -35,7 +35,7 @@ pub fn start(app: tauri::AppHandle, model_dir: String, threads: i32, pid: Option
     }
 }
 
-fn emit(
+pub(crate) fn emit(
     app: &tauri::AppHandle,
     text: &str,
     listening: bool,
@@ -321,7 +321,7 @@ fn truecase_with_terms(text: &str, terms: &[(String, String)]) -> String {
     out
 }
 
-fn cap_first_alpha(s: &str) -> String {
+pub(crate) fn cap_first_alpha(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut done = false;
     for ch in s.chars() {
@@ -381,7 +381,7 @@ fn punctuate(json: &str) -> Option<String> {
     Some(out)
 }
 
-fn parse_text(json: &str) -> String {
+pub(crate) fn parse_text(json: &str) -> String {
     serde_json::from_str::<serde_json::Value>(json)
         .ok()
         .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(str::to_string))
@@ -390,7 +390,7 @@ fn parse_text(json: &str) -> String {
         .to_string()
 }
 
-fn tail_cap(s: &str, max: usize) -> String {
+pub(crate) fn tail_cap(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();
     }

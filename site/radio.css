@@ -7,7 +7,9 @@
   width: 100%; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--line);
   background: var(--panel2); color: var(--ink); font: inherit; outline: none;
 }
-#page-radio .radio-search input:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+/* color-mix() 一律「先 token 兜底，再 color-mix 覆盖」：安卓 WebView 110 不认
+   color-mix，整条声明会被丢掉，兜底那行才保得住边框和底色（桌面照旧吃后面的混色）。 */
+#page-radio .radio-search input:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--panel2); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 
 .radio-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 14px; }
 
@@ -28,8 +30,8 @@
   border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
   transition: border-color .16s ease, background .16s ease, transform .16s ease;
 }
-.rs-card:hover { border-color: color-mix(in srgb, var(--accent) 46%, var(--line)); background: var(--panel2); }
-.rs-card.playing { border-color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent); }
+.rs-card:hover { border-color: var(--accent); border-color: color-mix(in srgb, var(--accent) 46%, var(--line)); background: var(--panel2); }
+.rs-card.playing { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent); }
 
 .rs-main {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 11px;
@@ -39,7 +41,7 @@
 
 .rs-logo {
   position: relative; flex: 0 0 auto; width: 44px; height: 44px; border-radius: 12px; overflow: hidden;
-  display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 16%, var(--panel2));
+  display: grid; place-items: center; background: var(--panel2); background: color-mix(in srgb, var(--accent) 16%, var(--panel2));
   color: var(--accent); font-weight: 700; font-size: 17px;
 }
 .rs-logo::before { content: attr(data-initial); }
@@ -75,8 +77,8 @@
 /* 页面顶部的「正在直播」条 */
 .radio-now {
   display: flex; align-items: center; gap: 12px; margin: 0 0 14px; padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--accent) 44%, var(--line)); border-radius: 14px;
-  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+  border: 1px solid var(--line); border-color: var(--line); border-color: color-mix(in srgb, var(--accent) 44%, var(--line)); border-radius: 14px;
+  background: var(--panel2); background: color-mix(in srgb, var(--accent) 9%, var(--panel));
 }
 .radio-now .rn-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; margin-right: auto; }
 .radio-now .rn-name { font-size: 14px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -91,8 +93,29 @@
 .radio-now .rn-btn.ghost { color: var(--muted); }
 .radio-now .rn-btn.on {
   color: var(--ink); border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 16%, var(--panel2));
+  background: var(--panel2); background: color-mix(in srgb, var(--accent) 16%, var(--panel2));
 }
+/* 页面内字幕条（安卓）：没有悬浮窗，原文/译文贴在直播条下面，跟着主题走。
+   注意：安卓 WebView 没有 color-mix()，这里只能用现成 token，否则边框底色整条作废。 */
+.rc-strip {
+  display: flex; align-items: flex-start; gap: 10px; margin: -6px 0 14px; padding: 10px 12px;
+  border: 1px dashed var(--line); border-radius: 12px;
+  border-color: var(--line); border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  background: var(--panel2);
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+}
+.rc-strip[hidden] { display: none; }
+.rc-strip .rc-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.rc-strip .rc-en { font-size: 13px; line-height: 1.5; color: var(--ink); word-break: break-word; }
+.rc-strip .rc-en.dim { color: var(--muted); font-size: 12px; }
+.rc-strip .rc-en.err { color: var(--danger, var(--accent)); }
+.rc-strip .rc-zh { font-size: 12.5px; line-height: 1.5; color: var(--muted); word-break: break-word; }
+.rc-strip .rc-zh.dim { opacity: 0.55; }
+.rc-strip .rc-x {
+  flex: 0 0 auto; width: 24px; height: 24px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--panel2); color: var(--muted); font: inherit; line-height: 1; cursor: pointer;
+}
+.rc-strip .rc-x:hover { border-color: var(--accent); color: var(--ink); }
 
 .radio-mine { margin-top: 16px; }
 .radio-mine .rs-form { display: grid; gap: 8px; grid-template-columns: 1fr 1.4fr auto; margin-top: 10px; }

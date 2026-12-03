@@ -4123,3 +4123,81 @@ Rust 的错误原样 toast 出来（常见：字幕插件未启用、英文识�
 `joiner.onnx`/`tokens.txt` 四个文件 + 一份 `type:"transducer"` 的 `model.json`。
 huggingface.co 当前网络不通，走 `hf-mirror.com`（同一路径，支持 `curl -C -` 续传）。
 
+### 2026-12-03 · 安卓电台字幕：流内解码（不是 MediaProjection）
+
+**为什么换路子**：Android 的 `AudioPlaybackCapture` 是「捕获**其他**应用」的音频，
+本应用自己播出来的电台声被系统排除在外（`addMatchingUid`/`addMatchingUsage` 都只能指向别人）。
+所以「MediaProjection + AudioRecord 抓本 App 电台」这个设计对电台字幕不成立，
+硬做只会得到一个永远安静的识别器。桌面没这个问题，WASAPI loopback 抓的就是全机混音。
+
+**现在的实现**：`apps/windows/src-tauri/src/radio_caption.rs` + 两个命令
+`radio_captions_start(url)` / `radio_captions_stop()`：
+
+- reqwest（`stream` feature 已在 Cargo.toml）拉第二路直播流，`resp.chunk()` 把字节丢进
+  `std::sync::mpsc`，再用 `BodySource`（`Read + Seek + MediaSource`，不可 seek、长度未知）
+  包成 symphonia 的 `MediaSourceStream`，`next_packet()` 阻塞等网络分片，天然边收边解；
+- 解码出来的 `AudioBufferRef` **必须先 `SampleBuffer::<f32>::new(...)` +
+  `copy_interleaved_ref`** 才拿得到 PCM。踩过的坑：`AudioBufferRef::make_equivalent()`
+  只是「按 capacity + spec 造一只空 buffer」，不搬样本，`frames()` 恒为 0——
+  用它写出来的循环会一直 `fed=0`、字幕永远「正在听…」；
+- 44.1k/48k 线性插值降到 16k → 800 样本（50 ms）一块喂 `asr::Asr`，满 1 秒取一次
+  `result()`，`parse_text`/`tail_cap`/`cap_first_alpha` 直接复用 `captions.rs`
+  （这几个私有 fn 改成了 `pub(crate)`）；
+- 事件仍是 `myt://caption`，payload 字段与桌面完全一致（`text/listening/silent/active/error`），
+  所以前端只要换渲染位置，不用换协议。
+
+**前端**：`20-radio.js` 新增 `radioCapsMode()`：桌面（`systemAudioCapture && floatingCaptions`）
+走悬浮窗老路；其余能 `nativeAsr` 的端（安卓）走 `inline`——`#radioNow` 下面插一条
+`#radioCaption`（英文原文 + 900ms 节流的中文译文 + 关闭键，样式在 `radio.css` 的 `.rc-strip`）。
+暂停/停止电台会连带收掉 inline 字幕（它是第二路流，不跟着 `<audio>` 的暂停走）。
+
+**代价（写在这里免得被当成 bug）**：多一份带宽；解码端和 `<audio>` 的缓冲不共享，
+字幕可能比听到的声音领先或滞后几秒；symphonia 0.5 没有 ADTS demux，AAC 台会报
+「这路电台解不开（只支持 MP3）」，MP3 台正常。
+
+**实测（2026-12-03，Windows 上先验 Rust 链路）**：直接 `invoke('radio_captions_start',
+{url:'https://npr-ice.streamguys1.com/live.mp3'})`，30 秒内 `myt://caption` 出真实 NPR 逐字稿
+（`U AND JOINING US NOW FROM WEST NEW YORK IS JASON SHRIER…PLAY NICE THE RISE FALL AND FUTURE
+OF BLIZZARD ENTERTAINMENT…`），`stop` 后回到 `active:false`。
+
+#### 同轮补：MuMu 真机验收 + 三处只有手机上才看得见的毛病
+
+**验收路径**：debug 包（`-Profile debug`，`CARGO_TARGET_DIR=D:\mt-target`——路径不能带中文，
+否则 NDK 的 `ld.lld` 打不开版本脚本）→ `adb install -r` → `adb forward tcp:9222
+localabstract:webview_devtools_remote_<pid>` → CDP 在 DOM 层驱动：`location.hash='#/radio'`
+→ 搜 NPR → 点卡 → 点 `[data-radio-captions]`。**debug 包才有 WebView 调试口**，release 包没有，
+`run-as` 也进不去；模型不用推，设置 → 模型管理里显示「已安装 42 MB」说明机内本来就有 en-mini。
+
+**① 安卓 WebView 110 没有 `color-mix()`**：整条声明会被丢掉，于是 `#radioNow` 直播条
+没有边框和底色、字幕条整条透明。`radio.css` 里所有 `color-mix` 现在都是
+「`background: var(--panel2); background: color-mix(…);`」两行——后一行覆盖前一行，
+不支持时保留前一行，桌面照旧吃混色。`test_radio_module.py` 里
+`test_radio_css_keeps_a_fallback_before_color_mix` 按块扫声明，新增裸 `color-mix` 会红。
+（同源问题之前已在 `13-theme.js` 的 `mobileTokenBridge` 里算成 `rgb()` 修过一轮。）
+
+**② 字幕条被底栏浮层吃掉半行**：底栏是 overlay 不在文档流里，`.shell-main` 的
+`padding-bottom` 只保证能滚出来。`radioInlineShow()` 里开字幕时补了一次
+`strip.scrollIntoView({block:'center', behavior:'smooth'})`。
+
+**③ 英文字幕堆成一坨、中文永远半透明**：Rust 发的是累积逐字稿尾巴，直接画会一次显示好几行；
+现在原文与译文都只画 `radioLastSentence()` 那最后一句。译文回来得比句子慢，原来按
+「翻译时的那句 == 现在这句」判定，结果是几乎总被丢弃、`.rc-zh` 一直压暗；改成
+`capZhSeq` 请求序号，只落「最新一次请求」的结果。
+
+**翻译引擎**：`captions_translate` 原来死写 MyMemory，现在多一个可选参数
+`config: TrConfig`——「设置 → 翻译」里 (`myt-translate`) 选过引擎就照那个走
+（DeepL / OpenAI / Libre / 微软…），没选才落到 MyMemory 免费接口。
+MyMemory 免费额度用完会返回 HTTP 429，并在 `responseData.translatedText` 里塞一句
+`MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS FOR TODAY…`——这句以前会被
+当成译文画到中文行。现在 `mymemory_zh()` 判成 `Err("免费翻译额度用完了…")`，字幕条显示
+「翻译额度用完了，去设置里换个引擎」，3 个 Rust 单测锁这条（`cargo test --lib captions_translate_tests`）。
+另注：`translate.googleapis.com` 在本机网络不可达（国内常态），别指望它当兜底。
+
+**实测（2026-12-03，MuMu VM0 / Android 15 / x86_64 / WebView 110）**：NPR 24 Hour Program
+Stream（96 kbps MP3）出声后点字幕，3 秒内页面内字幕条出真实原文
+（`SUPPORT FOR EMPIAR COMES FROM THE STATION AND FROM ODIO A PLATFORM OF BUSINESS TOGETHER…`）；
+额度耗尽前后台返回真实中文（`所以这些案件非常棘手，有时还涉及无辜者。`），耗尽后显示上面那句提示。
+用本机 mock LibreTranslate（`adb reverse tcp:8099`）验过「配置了引擎就走配置」这条分支。
+桌面回归同轮跑过：`[data-radio-captions]` 点下去仍然开 `overlay.html`，页面里不会插 `#radioCaption`。
+
+

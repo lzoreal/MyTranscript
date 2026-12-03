@@ -128,5 +128,59 @@ class RadioModuleTests(unittest.TestCase):
                       "安卓还没做系统内录，不能跟着 nativeAsr 虚报")
 
 
+    def test_android_captions_decode_the_stream_instead_of_loopback(self):
+        """安卓的 AudioPlaybackCapture 抓不到本应用播的音频，只能 Rust 再拉一路流解码。"""
+        js = RADIO.read_text(encoding="utf-8")
+        self.assertIn("function radioCapsMode(", js, "没有给两端分字幕采集方式")
+        self.assertIn("'inline'", js, "缺页面内字幕这一路")
+        self.assertIn("radioInlineEnsure", js, "页面内字幕条没建")
+        self.assertIn("myt://caption", js, "页面内字幕没接识别事件")
+        self.assertIn("radioInlineTranslate", js, "页面内字幕没做中文译文")
+        runtime = (ROOT / "src/player-js/00-runtime.js").read_text(encoding="utf-8")
+        self.assertIn("radio_captions_start", runtime, "宿主命令表里没有 radio_captions_start")
+        self.assertIn("radio_captions_stop", runtime, "宿主命令表里没有 radio_captions_stop")
+        lib = (ROOT / "apps/windows/src-tauri/src/lib.rs").read_text(encoding="utf-8")
+        for name in ("radio_captions_start", "radio_captions_stop"):
+            self.assertIn("fn " + name, lib, "Rust 侧没有 " + name)
+            self.assertIn(name + ",", lib, name + " 没注册进 invoke_handler")
+        rust = (ROOT / "apps/windows/src-tauri/src/radio_caption.rs").read_text(encoding="utf-8")
+        self.assertIn("MediaSource for BodySource", rust, "没把 HTTP 流包成解码源")
+        self.assertIn("resample", rust, "没把 44.1k/48k 重采样到 16k")
+        self.assertIn("symphonia", rust, "没接解码器")
+        # 译文：设置里选过引擎就照着走；免费兜底额度用完时别把英文警告当译文画出来。
+        self.assertIn("config: Option<translate::TrConfig>", lib, "字幕翻译没吃用户配置的翻译引擎")
+        self.assertIn("MYMEMORY WARNING", lib, "免费翻译额度用完的警告会被当成译文")
+        self.assertIn("radioTrConfig", js, "页面内字幕没把翻译引擎配置透传给 Rust")
+        self.assertIn("myt-translate", js, "翻译引擎配置该从设置里读")
+        css = CSS.read_text(encoding="utf-8")
+        self.assertIn(".rc-strip", css, "页面内字幕条没有样式")
+        self.assertIn(".rc-strip .rc-x", css, "页面内字幕条没有关闭键样式")
+
+
+    def test_radio_css_keeps_a_fallback_before_color_mix(self):
+        """安卓系统 WebView 110 不认 color-mix()：整条声明被丢弃，必须先用 token 兜底。
+
+        网页端（Chrome 111+）和桌面 WebView2 支持 color-mix，所以写法是
+        `background: var(--panel2); background: color-mix(...);`——后者覆盖前者，
+        不支持时留下前者。没有兜底的那条，在安卓上就是「没有背景/没有边框」。
+        """
+        css = CSS.read_text(encoding="utf-8")
+        bare = re.sub(r"/\*.*?\*/", lambda m: " " * len(m.group(0)), css, flags=re.S)
+        missing = []
+        for block in re.finditer(r"\{([^{}]*)\}", bare):
+            seen = set()
+            for decl in block.group(1).split(";"):
+                if ":" not in decl:
+                    continue
+                prop = decl.split(":", 1)[0].strip().lower()
+                if not prop:
+                    continue
+                if "color-mix(" in decl and prop not in seen:
+                    line_no = bare.count("\n", 0, block.start(1)) + 1
+                    missing.append("%d: %s" % (line_no, decl.strip()))
+                seen.add(prop)
+        self.assertEqual(missing, [], "这些 color-mix 声明在安卓 WebView 上没有兜底：\n" + "\n".join(missing))
+
+
 if __name__ == "__main__":
     unittest.main()
