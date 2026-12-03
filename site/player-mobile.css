@@ -1839,9 +1839,39 @@ body.player-open .dock {
 .dsvol { flex: 1; display: flex; align-items: center; gap: 8px; }
 .dsmute { width: 36px; height: 36px; border-radius: var(--r-full); background: var(--surface-2); }
 .dsrange { flex: 1; }
-.dspill { min-height: 36px; padding: 0 14px; border-radius: var(--r-full); background: var(--surface-2); font-size: 13px; font-weight: 600; }
+.dspill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap; /* svg 被 svg{display:block} 逼成新行，'实时识别' 会被折成两行 */
+}
 .dshint-wrap { padding: 4px 16px 16px; }
 .dshint { font-size: 12px; line-height: 1.6; color: var(--variant); }
+
+/* 播放工具面板里的 <use> 图标：桌面规则写在 .dstile svg / .dspill svg / .dsmute svg 上，
+   这些随 player.css 一起在手机端失效，SVG 退回默认 fill:black，面板里就是一排黑疙瘩。
+   手机端统一按描边画，尺寸按 tile 的 26dp。 */
+.dstile svg,
+.dspill svg,
+.dsmute svg,
+.dshead svg {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dspill svg,
+.dsmute svg,
+.dshead svg { width: 18px; height: 18px; }
 
 .anim-pop {
   position: fixed;
@@ -2389,3 +2419,12 @@ body.msheet-open .msheet-panel { transform: none; }
   margin: 12px auto 6px;
   background: rgba(140, 140, 152, 0.62);
 }
+
+/* 11.6 桌面抽屉在手机壳里必须整块撤掉。
+   player.css 在手机端整张被禁用，#drawer 只剩一个空的 .anim-drawer 类名：没有背景、
+   没有 fixed 定位、没有遮罩。点「播放」但还没选集时 openDrawer() 会把它按文档流铺在
+   正文上，读起来就是一块透明、内容重叠的幽灵面板。手机端的选集入口是「播客」页和
+   更多 sheet，不需要这个抽屉。 */
+/* player-mobile.css 只在 data-ui="mobile" 时加载，所以这里不需要再套壳判断。 */
+#drawer,
+.scrim { display: none !important; }

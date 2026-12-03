@@ -3933,3 +3933,27 @@ longtask API 只报 >50ms 的任务，底栏换形态必然重建一次合成层
 **验收**（MuMu x86_64，`127.0.0.1:16384`）：电量 12% 未充电点批量 → toast「⏸ 批量转写已挂起：电量只剩
 12%…」+ 行内状态；`dumpsys battery set ac 1` 后 15 秒内自动续跑，样本各落 `transcript.json`（308 B）。
 证据图在 `docs/design-pass-assets/android-p2-2026-12-03/`（05-batch-hold.png、06-batch-resume-done.png）。
+
+### 安卓：手机壳 UI 的两条通用坑（2026-12-03）
+
+`site/player.html` 头部脚本按 UA 设 `data-ui="mobile"`，随后 `data-ui-sheet-swap` 把
+`site/player.css` **整张禁用**、动态插入 `site/player-mobile.css`。后果是所有「只写在
+player.css 里」的桌面样式在手机上直接消失，不是被覆盖、是根本不存在：
+
+1. **组件会退化成文档流里的透明块**。`#drawer` 只剩空类名 `.anim-drawer`（定位/背景/遮罩全没了），
+   一点播放键就有一块透明、文字重叠的面板铺在正文上。`player-mobile.css` 末尾 11.6 段用
+   `#drawer, .scrim { display: none !important; }` 把它按掉；同时 `05` 的播放键加手机分支——
+   无 current 时 `navigate('library')` + toast「先在「播客」里选一集，再播放。」，桌面才 `openDrawer()`。
+2. **`<use>` 图标退回 `fill:black`**。桌面是逐组件写 `.dstile svg{fill:none;stroke:currentColor;…}`、
+   `.dspill svg`、`.dockicon svg` 这一套，手机端一个都匹配不上，于是播放工具面板里是一排实心黑块。
+   给手机端补同一组规则（`.dstile/.dspill/.dsmute/.dshead svg`，tile 26dp、其余 18dp）即可。
+   同理 `.dspill` 是 `display:block`，被 `svg{display:block}` 顶成两行，要 `inline-flex + white-space:nowrap`。
+
+排查这类问题的办法（不需要模拟器）：Edge headless + CDP，`Emulation.setUserAgentOverride` 设
+Android UA、`setDeviceMetricsOverride(412×915, mobile:true)`，本地 `python -m http.server` 起 `site/`，
+然后 `Runtime.evaluate` 读 `getComputedStyle` + `Page.captureScreenshot` 存图。两个命令行的坑：
+`Start-Process -ArgumentList` 会把含空格的 `--user-agent=` 拆散（UA 必须交给 CDP），`--dump-dom`
+在 headless 下常空返/卡死。
+
+证据图：`docs/design-pass-assets/android-p2-2026-12-03/07-mobile-drawer-fixed.png`、
+`08-mobile-tools-sheet.png`。清单里登记为 P2-6。

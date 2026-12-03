@@ -136,6 +136,13 @@ libsherpa-onnx-c-api.so + libonnxruntime.so（arm64-v8a / x86_64）
   - 只写应用自己的 `files/Import`，不申请全盘存储权限（Android 11+ 普通用户也进不去 `Android/data/`，所以两条入口是“能不能投喂音频”的必答题，不是锦上添花）。
   - 前端：`ImportBridge.markImported()` → JNI `nativeImported(count)` → Rust `emit('local-import')` → 本地页 `importSyncAt=0; scheduleImportSync()` 自动刷新并 toast；Android 上按钮文案改成「＋ 选择音频」。
   - 验收（2026-12-03，MuMu）：点按钮拉起 DocumentsUI（`mCurrentFocus=com.android.documentsui/.picker.PickActivity`），在「下载」选中音频后 Import 出现 `1_外来音频.wav`（去重生效）；外部投递 `第二段.wav`/`第三段.wav` 后本地页 3 → 6 个文件，toast「已自动导入 3 个音频文件。」（事件回调前列表不刷新是首版 bug，已由上面的 emit 修掉）。
+- [x] **P2-6 手机壳 UI 缺陷**（顺手修，2026-12-03）
+  - `#drawer` 幽灵面板：`player.css` 在 `data-ui="mobile"` 时整张被禁用，`#drawer` 只剩 `.anim-drawer` 空类名，没有定位/背景/遮罩，按文档流铺在正文上就是一块透明、文字重叠的面板（点空白处的播放键 → `openDrawer()` 时必现）。`player-mobile.css` 追加 `#drawer, .scrim { display: none !important; }`；`05` 的播放键加手机分支：无 current 时 `navigate('library')` + toast「先在「播客」里选一集，再播放。」，桌面仍 `openDrawer()`。
+  - 工具面板图标黑块：`.dstile svg / .dspill svg / .dsmute svg / .dshead svg` 的 `fill:none;stroke:currentColor;stroke-width:1.7` 只写在 `player.css`（桌面）里，手机端整张失效 → `<use>` 图标退回 SVG 默认 `fill:black`，面板里是一排黑疙瘩。在 `player-mobile.css` 的 `.ds*` 段补同一组描边规则（tile 26dp、pill/mute/head 18dp）。
+  - 「实时识别」pill 折行：`svg{display:block}` 把图标顶成新行，`.dspill` 又是 `display:block`，四个字被折成两行；改 `inline-flex + gap + white-space:nowrap`（宽 80 → 104，一行放下）。
+  - 验收（Edge headless + CDP，Android UA 412×915，MuMu 关闭时代用）：移动 UA 点 `#play` → `#drawer` 计算样式 `display:none`、hash 跳 `#/library`；桌面 UA 仍 `on=true` 正常开抽屉。工具面板 `.dstile svg` 计算样式 `fill:none / stroke:rgb(...) / 26px`，pill `nowrap` 单行。截图 `07-mobile-drawer-fixed.png`、`08-mobile-tools-sheet.png`。
+  - 踩坑：`Start-Process -ArgumentList` 会把含空格的 `--user-agent=` 拆散，UA 必须走 CDP `Emulation.setUserAgentOverride`；`--dump-dom` 在 headless 下常空返/卡死，用 `Runtime.evaluate` + `Page.captureScreenshot`。
+
 - [ ] **P2-5 模型加速**：QNN/NNAPI 作为可选后端，按 SoC 分发；参考 TaoSheng，但不要放进第一版。
 
 ## 七、CI 与验收

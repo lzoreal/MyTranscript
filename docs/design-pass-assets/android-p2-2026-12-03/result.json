@@ -43,5 +43,19 @@
       "MuMu 的 BatteryManager.isCharging() 在 AC 关掉时仍返回 true，需 dumpsys battery set status 3 才是放电态（真机不受影响）"
     ],
     "quality": "whisper-base-en 对 0.75s 样本只出符号级文本，属预期；验收关注的是队列调度与落稿，不是识别质量"
+  },
+  "mobile_ui_shell": {
+    "status": "verified",
+    "device": "Edge headless + CDP（Emulation 设 Android UA + 412×915 mobile 视口）；MuMu 关闭时代替真机看手机端 CSS",
+    "evidence": [
+      "07-mobile-drawer-fixed.png：移动 UA 点播放键 → 跳播客库页 + toast「先在「播客」里选一集，再播放。」，无透明幽灵面板",
+      "08-mobile-tools-sheet.png：播放工具面板图标为描边线稿（修前是实心黑块），「实时识别」pill 单行"
+    ],
+    "root_causes_fixed": [
+      "player.css 在 data-ui=\"mobile\" 时整张被 data-ui-sheet-swap 禁用，桌面组件的定位/背景/描边全失效：#drawer 变透明文档流面板，.dstile svg 退回 fill:black",
+      "05 播放键无 current 时无条件 openDrawer()，手机上只会得到一个没有样式的空面板：改为 mobile 下跳 library + toast",
+      ".dspill 是 display:block 且 svg 被 svg{display:block} 顶成新行，四个字被折成两行：改 inline-flex + nowrap"
+    ],
+    "quality": "CDP 模拟 UA 只能证明 CSS 生效，触屏手势/滚动惯性等仍需真机复核"
   }
 }

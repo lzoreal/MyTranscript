@@ -42,7 +42,17 @@ const setSleep = lazyFn('10-desktop-bridge-tail', 'setSleep');
 
 
 $('play').onclick = () => {
-  if (!state.current) { openDrawer(); return; }
+  if (!state.current) {
+    /* 手机端没有桌面抽屉（player.css 被禁用，#drawer 没有样式），选集走「播客」页；
+       这里不改 openDrawer 本身，避免基础壳反向依赖页面路由。 */
+    if (document.documentElement.dataset.ui === 'mobile') {
+      navigate('library');
+      showToast('先在「播客」里选一集，再播放。');
+      return;
+    }
+    openDrawer();
+    return;
+  }
   transportToggle();
 };
 audio.addEventListener('play', () => { $('play').classList.add('playing'); $('play').setAttribute('aria-label','暂停'); document.body.classList.add('playing'); syncWallpaperPlay(); });
