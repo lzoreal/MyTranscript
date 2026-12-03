@@ -1171,6 +1171,8 @@ body.mobile-more .mobile-scrim { opacity: 1; }
   padding: 0;
   border: 0;
   background: transparent;
+  /* 上面那排「导入/添加」和搜索框都是同色胶囊，页头 14px 的下内边距看过去就是粘在一起 */
+  margin-top: 14px;
 }
 #page-library .card.card-pad .pod-grid { margin-top: 14px; }
 
@@ -2322,6 +2324,11 @@ body.player-open .dock { display: flex; flex-direction: column; }
 .app:has(#mobileNav) .sidebar { display: none; }
 body.mobile-more .app:has(#mobileNav) .sidebar { display: none; }
 
+/* 11.1b 侧栏既然在手机壳里整块撤掉，顶栏那个 ☰ 就没有东西可开：它在 375dp 里白占 40dp，
+   还把页名往右推。直接收掉，页名贴到安全边距上（6px 太贴边）。 */
+.app:has(#mobileNav) .topbar .rail-toggle { display: none; }
+.app:has(#mobileNav) .topbar { padding-left: 16px; }
+
 /* 11.2 底部 sheet（MD3 modal bottom sheet） */
 .msheet { position: fixed; inset: 0; z-index: 300; }
 .msheet[hidden] { display: none; }
@@ -2692,3 +2699,119 @@ body.player-open .dock,
 #page-radio .radio-filter .rs-field { flex: 0 0 auto; display: flex; align-items: center; gap: 7px; min-width: 0; }
 #page-radio .radio-filter .rs-field > span { flex: 0 0 auto; white-space: nowrap; }
 #page-radio .radio-filter select { flex: 0 1 auto; min-width: 0; max-width: 62vw; }
+
+/* 12.10 设置页「外观与主题」：12 张主题卡的网格（.theme-grid / .theme-card / .sw /
+   .custom-card*）整段只写在 player.css 里，手机端那张样式表整张被关掉后，
+   卡片塌成一行裸文字：没有色块、没有边框、名字黏在一起，看起来就是"错位"。
+   这里按手机两列重写一遍，配色变量换成 mobile 侧确定存在的 --surface-*。 */
+#pane-theme .theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+#pane-theme .theme-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--surface-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--on-surface-variant);
+  text-align: center;
+}
+#pane-theme .theme-card .sw {
+  position: relative;
+  width: 100%;
+  height: 38px;
+  border-radius: 7px;
+  background: var(--sw-bg, var(--surface-3));
+  border: 1px solid var(--swborder, var(--line));
+  overflow: hidden;
+}
+#pane-theme .theme-card .sw::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 8px;
+  background: var(--sw-accent, var(--accent));
+}
+/* 卡片色块的取值写在 player.css 的 .swatch[data-theme=…] 上；手机端那张表不加载，
+   8 个内置基础主题就会一起掉到灰色兜底，看着像"色块没渲染"。这里原样抄一份。 */
+.swatch[data-theme="brass"] { --sw-bg: #0d121b; --sw-accent: #e0bd92; }
+.swatch[data-theme="forest"] { --sw-bg: #0c130e; --sw-accent: #d2c085; }
+.swatch[data-theme="oxblood"] { --sw-bg: #130b0c; --sw-accent: #e9ab99; }
+.swatch[data-theme="celadon"] { --sw-bg: #0b1211; --sw-accent: #b5d9ce; }
+.swatch[data-theme="mist"] { --sw-bg: #fbfdfc; --sw-accent: #2f665c; }
+.swatch[data-theme="prototype"] { --sw-bg: #f5f6fb; --sw-accent: #6558ee; }
+.swatch[data-theme="apple"] { --sw-bg: #ffffff; --sw-accent: #7d2bbd; }
+.swatch[data-theme="spotify"] { --sw-bg: #121212; --sw-accent: #1db954; }
+.swatch[data-theme="news"] { --sw-bg: #faf8f3; --sw-accent: #8a5a15; }
+.swatch[data-theme="plate"] { --sw-bg: #15140f; --sw-accent: #c8b98f; }
+.swatch[data-theme="console"] { --sw-bg: #0f1112; --sw-accent: #d8a33c; }
+#pane-theme .theme-card[aria-checked="true"] {
+  border-color: var(--accent-ink);
+  color: var(--on-surface);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+#pane-theme .theme-grid .swatch {
+  width: 100%;
+  height: auto;
+  border-radius: var(--r-m);
+  padding: 9px;
+  border: 1px solid var(--line);
+  background: none;
+}
+/* 自建卡：缩略图 + 名字 + 作用域，删除按钮压在右上角 */
+#pane-theme .custom-card { position: relative; min-height: 74px; }
+#pane-theme .custom-card .custom-sw {
+  position: relative;
+  width: 100%;
+  height: 38px;
+  border-radius: 7px;
+  background: var(--sw-bg, var(--surface-3));
+  overflow: hidden;
+}
+#pane-theme .custom-card .custom-sw i {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 8px; display: block;
+  background: var(--sw-accent, var(--accent));
+}
+#pane-theme .custom-card .custom-sw b {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 26%; display: block; opacity: .85;
+}
+#pane-theme .custom-card-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--on-surface);
+}
+#pane-theme .custom-card-scope { font-size: 10.5px; color: var(--variant); }
+#pane-theme .custom-card-del {
+  position: absolute; top: 4px; right: 4px;
+  width: 20px; height: 20px;
+  display: grid; place-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-3);
+  font-size: 10.5px;
+  color: var(--variant);
+}
+
+/* 12.11 手机端收掉系统滚动条：Android WebView 的 overlay 细条会贴在屏幕最左缘悬空浮着
+   （375dp 下只有 1～2 CSS px 宽、两端圆头），首页和搜索页都看得见一条竖线，
+   像界面被切开一道缝。手机上滚动条本来就不是导航手段，统一隐藏。 */
+html[data-ui="mobile"] * {
+  scrollbar-width: none;
+}
+html[data-ui="mobile"] *::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+  display: none !important;
+}
