@@ -252,6 +252,34 @@ async function main() {
       const longs = (await cdp.eval('(window.__uiLong || []).slice()') || []).filter(v => v > 50);
       check('展/收过程无 long task (>50ms)', longs.length === 0, floats(longs));
     }
+
+    // 「定位到正在播放」必须真的把播放卡送到视口正中。以前按的是只滚不换列的 centerTile，
+    // 卡在墙的左右两端时镜头被钳在 maxLeft，实测偏 295px，看着就是“按了没反应”。
+    const locate = await cdp.eval(`(async () => {
+      const btn = document.querySelector('.folia-locate');
+      const card = document.querySelector('#homeRecommended .pod-card.is-playing-tile');
+      const sc = document.querySelector('.main');
+      if (!btn || !btn.classList.contains('on') || !card || !sc) return { skip: true };
+      const prev = sc.style.scrollBehavior;
+      sc.style.scrollBehavior = 'auto';
+      sc.scrollLeft = sc.scrollWidth;
+      sc.scrollTop = sc.scrollHeight;
+      await new Promise(r => setTimeout(r, 600));
+      btn.click();
+      await new Promise(r => setTimeout(r, 2400));
+      sc.style.scrollBehavior = prev;
+      const r = card.getBoundingClientRect(), s = sc.getBoundingClientRect();
+      return {
+        dx: Math.round((r.left + r.width / 2) - (s.left + sc.clientWidth / 2)),
+        dy: Math.round((r.top + r.height / 2) - (s.top + sc.clientHeight / 2)),
+      };
+    })()`);
+    if (locate && locate.skip) {
+      info('当前没有正在播放的卡，跳过「定位居中」断言');
+    } else {
+      check('定位「正在播放」落在视口正中', !!locate && Math.abs(locate.dx) <= 6 && Math.abs(locate.dy) <= 6,
+        locate ? `dx=${locate.dx} dy=${locate.dy}` : 'null');
+    }
   }
 
   

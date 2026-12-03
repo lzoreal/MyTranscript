@@ -1445,6 +1445,23 @@ assert.strictEqual(pick('up', 2), null, '顶行再往上没有整块在前方的
         self.assertLess(body.index("!changed && !on"), body.index("const apply = () => {"),
                         "守卫必须在 apply 之前：否则每次同步仍会跑到 paintTileArt(false)")
 
+    def test_locate_button_centres_the_tile_instead_of_parking_it_at_the_edge(self):
+        """点「正在播放」必须把播放卡送到视口正中，贴到左右两端时要先换列再落镜头。
+
+        centerTile 只会滚到 scrollWidth 边界就停：卡在墙最左/最右那一列时，镜头被
+        钳在 maxLeft，实测偏中心 295px，看起来就是“按了没居中”。Folia 的做法是
+        取离视口最近的那份副本、把镜头直接移过去（useLatticePlaybackFocus 的
+        layout.nearest + panTo），本仓库对应的就是 centerTileAnywhere（出界时
+        rotateWallWorld 换一列再重算）。
+        """
+        src = (ROOT / "src" / "player-js" / "07-routes-pages.js").read_text(encoding="utf-8")
+        body = src[src.index("btn.addEventListener('click'"):src.index("document.body.appendChild(btn)")]
+        self.assertIn("centerTileAnywhere(card)", body)
+        self.assertNotIn("centerTile(card);", body, "定位按钮不能再用只滚不换列的 centerTile")
+        anywhere = src[src.index("function centerTileAnywhere"):src.index("let foliaRecycleLock")]
+        self.assertIn("rotateWallWorld(wantLeft < 0 ? 'left' : 'right')", anywhere)
+        self.assertIn("wallCameraShift(top - wantTop)", anywhere)
+
     def test_card_link_and_subscribe_button_are_siblings(self):
         page = player_page()
         card = page[page.index("function podCardHTML"):page.index("function episodeRowHTML")]

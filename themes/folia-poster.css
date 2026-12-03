@@ -562,13 +562,23 @@ html[data-theme] #homeRecommended .pod-card .pod-card-main > strong { transition
 
 html[data-theme] .pod-card.is-playing-tile {
   z-index: 2;
-  box-shadow: inset 0 0 0 2px var(--accent);
+}
+/* 播放中的记号画成卡片上沿的一圈描边（Folia 的 .lattice-poster.is-current::before 同一写法：
+   inset:0 + z-index 4 的覆盖层）。不能再用卡片自己的 inset box-shadow——那层在 .pod-card::after
+   的暗场（z-index 1）下面，实测根本看不见，最后只剩一条 3px 强调线孤零零横在标题上方。 */
+html[data-theme] .pod-card.is-playing-tile::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  border: 2px solid var(--accent);
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.45),
+    inset 0 0 14px -7px rgba(255, 255, 255, 0.16);
 }
 html[data-theme] .pod-card.is-playing-tile .pod-card-main::before {
-  background: linear-gradient(180deg,
-    var(--accent) 0,
-    var(--accent) 3px,
-    rgba(7, 7, 9, 0) 3px);
+  background: none;
 }
 html[data-theme] .pod-card.is-playing-tile .pod-card-main::after {
   content: "● 正在播放";
@@ -585,7 +595,7 @@ html[data-theme] .pod-card.is-playing-tile .pod-card-main::after {
   letter-spacing: 0.06em;
 }
 html[data-theme] .pod-card.is-playing-tile-live .pod-card-main::after { color: #fff; }
-html[data-theme] .pod-card.is-playing-tile-live .pod-card-main::before { animation: foliaBadgePulse 1.6s var(--ease) infinite; }
+html[data-theme] .pod-card.is-playing-tile-live::before { animation: foliaBadgePulse 1.6s var(--ease) infinite; }
 @keyframes foliaBadgePulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.62; }
@@ -693,7 +703,9 @@ html[data-theme] #page-home #homeRecommended .pod-card.is-playing-tile {
   box-shadow: inset 0 0 0 2px rgba(247, 244, 238, 0.22);
 }
 html[data-theme] #page-home #homeRecommended .pod-card.is-playing-tile {
-  box-shadow: inset 0 0 0 2px var(--accent);
+  /* 播放中的 accent 描边走 .pod-card.is-playing-tile::before 覆盖层（见上），
+     这里的 inset box-shadow 会被 .pod-card::after 暗场盖住，纯属无效声明。 */
+  box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0);
 }
 html[data-theme] #page-home #homeRecommended .pod-card.is-peek .pod-card-main,
 html[data-theme] #page-home #homeRecommended .pod-card.is-playing-tile .pod-card-main {
@@ -970,11 +982,21 @@ html[data-theme="ct-pack-folia-poster"] .folia-locate-bars i:nth-child(3) { heig
   from { transform: scaleY(0.55); opacity: 0.55; }
   to   { transform: scaleY(1); opacity: 1; }
 }
-html[data-theme="ct-pack-folia-poster"] #homeRecommended .pod-card.locate-flash { animation: foliaLocateFlash 0.9s var(--ease); }
+/* 定位成功的那一下闪光也要画在覆盖层上：原来给卡片加 inset box-shadow，
+   同样被 .pod-card::after 的暗场盖掉，点了按钮其实什么也没闪。 */
+html[data-theme="ct-pack-folia-poster"] #homeRecommended .pod-card.locate-flash::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  border: 2px solid var(--accent);
+  animation: foliaLocateFlash 0.9s var(--ease);
+}
 @keyframes foliaLocateFlash {
-  0%   { box-shadow: inset 0 0 0 2px var(--accent); }
-  55%  { box-shadow: inset 0 0 0 6px color-mix(in srgb, var(--accent) 55%, transparent); }
-  100% { box-shadow: inset 0 0 0 2px var(--accent); }
+  0%   { outline: 0 solid rgba(0, 0, 0, 0); outline-offset: 0; }
+  40%  { outline: 6px solid var(--accent); outline-offset: -6px; }
+  100% { outline: 0 solid rgba(0, 0, 0, 0); outline-offset: 0; }
 }
 
 

@@ -4216,3 +4216,38 @@ Stream（96 kbps MP3）出声后点字幕，3 秒内页面内字幕条出真实�
 桌面回归同轮跑过：`[data-radio-captions]` 点下去仍然开 `overlay.html`，页面里不会插 `#radioCaption`。
 
 
+
+### 2026-12-04 · 「正在播放」要真的居中，播放记号要看得见
+
+用户问「看看 folia 项目怎么居中正在播放」并追问「为什么这么多 bug」。源码参考
+`chthollyphile/folia-major`（只读，克隆在 `D:\tmp\folia-major`，不进仓库）。
+
+**Folia 是怎么做的**：`components/app/lattice/useLatticePlaybackFocus.ts` 里
+`focusTile()` 先用 `layout.nearest(queueIndex, getViewportCenter())` 取「离视口中心最近的
+那一份副本」（同一首歌在墙上画了很多份），再用 `layout.grown(instance)` 拿放大后的 rect，
+最后 `panTo(rect)`；`components/wall/useWallCameraPan.ts` 的 panTo 只算
+`viewport/2 - (rect.x + rect.width/2) * scale`，没有任何 clamp——墙本身是无限重复的，
+所以任何一张卡都能被搬到正中。进入墙时用 `instant` 直接落位，不播 0.42s 的镜头飞行。
+
+**我们的 bug**：`.folia-locate` 的点击回调调的是 `centerTile(card)`，它只改 scrollLeft/Top
+并把结果钳在 `[0, scrollWidth - clientWidth]`。播放卡落在最左/最右那一列时镜头被钳死，
+实测偏视口中心 295px——用户看到的就是「按了没居中」。`centerTileAnywhere` 早就写好了
+（出界时 `rotateWallWorld('left'|'right')` 换一列再重量，纵向贴边时 `wallCameraShift()`
+补一段相机位移），只是按钮没用它。现在按钮改调 `centerTileAnywhere(card)`，
+四个墙角实测 `dx=0 dy=0`。
+
+**顺带修掉的两个「看不见」**：播放中的 accent 描边原来写成卡片自己的
+`box-shadow: inset 0 0 0 2px var(--accent)`，这层在 `.pod-card::after` 的渐变暗场
+（z-index 1）下面整块被盖住；所以四边没有强调色，只剩 `::before` 那条 3px 线孤零零横在
+标题上方（因为序号带在文档流底部，所谓「顶部线」其实在卡片中间）。现在按 Folia 的
+`.lattice-poster.is-current::before` 写法改成 `inset: 0; z-index: 4` 的覆盖层 2px 描边，
+那条 3px 线删掉，`is-playing-tile-live` 的脉冲动画挂到这层描边上。定位成功的
+`locate-flash` 同样是 inset 阴影、同样被盖住，改成在覆盖层上跑 `outline` 的闪。
+
+**门禁**：`node scripts/check_ui.mjs --launch` 新增「定位『正在播放』落在视口正中」
+（先把墙推到右下角再点按钮，要求 |dx|、|dy| ≤ 6，没有播放卡时跳过）；
+`tests/test_player.py::test_locate_button_centres_the_tile_instead_of_parking_it_at_the_edge`
+锁「按钮必须调 centerTileAnywhere」；`tests/test_custom_themes.py::
+test_folia_playing_tile_mark_is_an_overlay_border` 锁覆盖层描边、禁回 inset 写法和 3px 线。
+截图：`docs/design-pass-assets/windows-ux-2026-12-04/wall-playing-centered.png`
+（整面墙）与 `wall-playing-card-centered.png`（卡片近景）。

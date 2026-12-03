@@ -659,7 +659,10 @@ function updateLocateBtn() {
       const card = cards.filter(c => c.classList.contains('is-playing-tile')).sort((a, b) => dist(a) - dist(b))[0] ||
         cards.find(c => tileSlugOf(c) === key);
       if (!card) return;
-      centerTile(card);
+      // 必须是 centerTileAnywhere：centerTile 只会滚到边界就停，卡在左右两端的播放卡
+      // 永远贴边（实测偏了 295px），看着就是“点了没居中”。Anywhere 会先换一列再落镜头，
+      // 跟 Folia「取离视口最近的那份副本、把镜头移过去」是同一件事。
+      centerTileAnywhere(card);
       
       const flash = () => {
         card.classList.remove('locate-flash');

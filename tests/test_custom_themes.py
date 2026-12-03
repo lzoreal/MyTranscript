@@ -403,6 +403,26 @@ class CustomThemeTests(unittest.TestCase):
         self.assertIn("counter(folia-poster", pack["css"], "themes/folia-poster.json 未重新生成")
         self.assertNotIn("rgba(7, 7, 9, 0.95)", pack["css"], "themes/folia-poster.json 未重新生成")
 
+    def test_folia_playing_tile_mark_is_an_overlay_border(self):
+        """播放中的 accent 描边必须画在覆盖层上，不能靠卡片自己的 inset box-shadow。
+
+        卡片自己的 inset 阴影在 .pod-card::after 的渐变暗场（z-index 1）下面，整块被盖住，
+        实测播放卡四边看不到任何强调色，只剩 ::before 那条 3px 线横在标题上方。
+        Folia 的 .lattice-poster.is-current::before 就是 inset:0 + z-index 4 的覆盖层描边。
+        """
+        css = (ROOT / "themes" / "folia-poster.css").read_text(encoding="utf-8")
+        self.assertIn("html[data-theme] .pod-card.is-playing-tile::before {", css, "播放中没有覆盖层描边")
+        ring = css[css.index(".pod-card.is-playing-tile::before {"):]
+        ring = ring[:ring.index("}")]
+        self.assertIn("position: absolute;", ring)
+        self.assertIn("inset: 0;", ring)
+        self.assertIn("z-index: 4;", ring, "描边必须在暗场之上")
+        self.assertIn("border: 2px solid var(--accent);", ring)
+        self.assertIn("pointer-events: none;", ring)
+        self.assertNotIn("box-shadow: inset 0 0 0 2px var(--accent);", css,
+                         "被暗场盖住的 inset 描边又回来了")
+        self.assertNotIn("var(--accent) 3px", css, "标题上方那条 3px 强调线还在")
+
     def test_theme_import_is_wired_and_theme_file_valid(self):
         import json
 
