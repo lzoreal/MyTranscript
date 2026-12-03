@@ -3672,6 +3672,21 @@ localasr.rs → offline_asr.rs → libsherpa-onnx-c-api.so (JNI) → libonnxrunt
 - **装机**：exe 写入时间 2026-12-03 03:51；截图 `docs/design-pass-assets/windows-ux-2026-12-03/`
   的 `wall-home-shipped.png`、`wall-library-shipped.png`、`wall-discover-shipped.png`、
   `wall-podcast-shipped.png`，对照 `wall-before-titles-on-art.png`（旧设计：标题压封面、双份标题）。
+
+### 2026-12-04 · 封面标题去掉实底黑板（用户报「哪来的黑色背景」）
+
+字幕板那套（序号带 / 标题 / 分类行各铺 `rgba(7,7,9,0.95)`）在画面上切出一条硬边黑条，
+把封面下半截整块吃掉。现在三处全部 `background: none`，字直接坐在封面上，只靠
+`.pod-card::after` 一条连续渐变暗场托字：`0 34% → .18 55% → .52 78% → .74 100%`。
+`#homeRecommended` 那条更弱的旧覆写（`.16/.42`）已删掉，首页与库页同一口径；
+播放中的卡只保留顶部 3px 强调线，下面同样透明。
+
+`tests/test_custom_themes.py` 的锁从「必须有实底板」翻成
+`test_folia_wall_caption_sits_on_a_gradient_not_a_plate`：三处必须 `background: none`、
+卡片必须有 `linear-gradient(180deg` 暗场、整份 CSS 不许再出现 `rgba(7, 7, 9, 0.95)`。
+改完跑 `python scripts/build_theme_packs.py`（会把 CSS 同步回 `themes/folia-poster.json` 并重写
+`site/themes-defaults.js`），否则 exe 里还是旧包。
+
 ### 竖轴真正闭环：海报墙「上下无限」（同日三次装机）
 
 用户问的是「为什么还不是上下无限」。实测不是动画问题，是**换行时整墙重排**，共四处：
