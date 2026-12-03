@@ -4251,3 +4251,23 @@ Stream（96 kbps MP3）出声后点字幕，3 秒内页面内字幕条出真实�
 test_folia_playing_tile_mark_is_an_overlay_border` 锁覆盖层描边、禁回 inset 写法和 3px 线。
 截图：`docs/design-pass-assets/windows-ux-2026-12-04/wall-playing-centered.png`
 （整面墙）与 `wall-playing-card-centered.png`（卡片近景）。
+
+### 2026-12-04 · 播放卡标题下面的空场、侧栏静置不收（97a99f67 掉权重）
+
+**① 播放卡「标题栏下面一片空」**：`has-tile-lyric` 那条 `padding-bottom: 112px`
+当年是给歌词条留跑道，结果播放卡把标题顶到离底 112px，下面一大截封面全空着。
+现在改成 44px（和没有歌词的播放卡一致），歌词条改为锚在标题上方
+（`#page-home … .is-playing-tile .tile-live-lyric { bottom: 164px }` = 44 内边距
++ 两行标题 74 + 序号带 36，留 1px 余量），往上滚也不会压到标题。
+实测：标题底距 112 → 44，序号与歌词互不遮挡。
+
+**② 侧栏不自动收起了——`97a99f67` 把选择器权重弄掉了**：静置态原来写
+`html[data-theme] body.nav-auto-idle:not(.nav-collapsed) .sidebar`（4 class + 2 元素），
+挪到元素上以后变成 `html[data-theme] .sidebar.is-idle`（3 class + 1 元素），
+而基础规则 `html[data-theme] body:not(.nav-collapsed) .sidebar` 是 3 class + 2 元素——
+权重更高，静置态的 `opacity / transform / visibility` 整条被盖掉。于是 `.rail-hint`
+照常亮起、侧栏却一动不动，看起来就是「不会自动收起了」。
+修法是把静置态选择器补回 `body:not(.nav-collapsed)` 前缀（同权重、后出现，胜出）。
+实测：静置 10s 后 `.sidebar` 带 `is-idle`、`opacity 0`、`visibility hidden`、
+`rail-hint` 0.78；鼠标推到左边缘（x=4）立刻回来。
+锁：`tests/test_custom_themes.py::test_folia_sidebar_idle_rule_outranks_the_base_rule`。

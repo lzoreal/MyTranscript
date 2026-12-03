@@ -423,6 +423,23 @@ class CustomThemeTests(unittest.TestCase):
                          "被暗场盖住的 inset 描边又回来了")
         self.assertNotIn("var(--accent) 3px", css, "标题上方那条 3px 强调线还在")
 
+    def test_folia_sidebar_idle_rule_outranks_the_base_rule(self):
+        """侧栏「静置自动收起」的选择器必须压过基础规则，否则只亮一根 rail-hint。
+
+        基础规则是 `html[data-theme] body:not(.nav-collapsed) .sidebar`（3 class + 2 元素），
+        97a99f67 把静置态从 `body.nav-auto-idle:not(.nav-collapsed) .sidebar` 挪到
+        `.sidebar.is-idle`（3 class + 1 元素），权重掉了，opacity/transform 全被基础规则盖掉，
+        表现就是「侧栏不再自动收起」。
+        """
+        css = (ROOT / "themes" / "folia-poster.css").read_text(encoding="utf-8")
+        self.assertIn("html[data-theme] body:not(.nav-collapsed) .sidebar.is-idle {", css,
+                      "静置态选择器丢了 body:not(.nav-collapsed)，会被基础规则盖回去")
+        self.assertNotIn("html[data-theme] .sidebar.is-idle {", css, "低权重的静置态选择器又回来了")
+        idle = css[css.index("body:not(.nav-collapsed) .sidebar.is-idle {"):]
+        idle = idle[:idle.index("}")]
+        for decl in ("opacity: 0;", "visibility: hidden;", "pointer-events: none;"):
+            self.assertIn(decl, idle)
+
     def test_theme_import_is_wired_and_theme_file_valid(self):
         import json
 

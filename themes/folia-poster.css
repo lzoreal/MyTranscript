@@ -837,8 +837,12 @@ html[data-theme] #homeRecommended .pod-card.is-playing-tile .pod-art img {
   transform: scale(1.07);
 }
 
-html[data-theme] #page-home #homeRecommended .pod-card.is-playing-tile .pod-card-main { padding: 26px 26px 34px; }
-html[data-theme] #page-home #homeRecommended .pod-card.is-playing-tile.has-tile-lyric .pod-card-main { padding-bottom: 112px; }
+/* 播放中的卡不再为歌词条留 112px 的死区：那是「一块空场」的来源——标题被顶高，
+   下面一大片封面空着。歌词条改成锚在标题上方（bottom 88px = 44 的内边距 + 一行标题），
+   往上滚的时候也不会压到标题；底部只留 44px 给右下角「正在播放」胶囊。 */
+html[data-theme] #page-home #homeRecommended .pod-card.is-playing-tile .pod-card-main { padding: 26px 26px 44px; }
+html[data-theme] #page-home #homeRecommended .pod-card.is-playing-tile.has-tile-lyric .pod-card-main { padding-bottom: 44px; }
+html[data-theme] #page-home #homeRecommended .pod-card.is-playing-tile .tile-live-lyric { bottom: 164px; }
 html[data-theme] #page-home #homeRecommended .pod-card.is-playing-tile .pod-card-main > strong {
   font-size: clamp(22px, 2.2vw, 36px);
   -webkit-line-clamp: 2;
@@ -1421,8 +1425,12 @@ html[data-theme] .sidebar {
 html[data-theme] .brand { display: none; }
 
 /* 静置态挂在元素自己身上，不再靠 <body> 上一颗全局 class —— body 一改，整棵树（含 144 张海报卡）
-   的样式全部失效重算，鼠标每碰一次底栏都要付 100ms。 */
-html[data-theme] .sidebar.is-idle {
+   的样式全部失效重算，鼠标每碰一次底栏都要付 100ms。
+   但选择器必须带上 body:not(.nav-collapsed)：上面那条基础规则就是
+   `html[data-theme] body:not(.nav-collapsed) .sidebar`（3 个 class + 2 个元素），
+   光写 `.sidebar.is-idle`（3 个 class + 1 个元素）权重更低，静置态的 opacity/transform
+   会被基础规则整条盖掉——于是只剩右侧那根 rail-hint 亮着、侧栏一动不动。 */
+html[data-theme] body:not(.nav-collapsed) .sidebar.is-idle {
   
   transform: translate(-140%, -50%);
   opacity: 0;
@@ -2861,6 +2869,8 @@ html[data-theme] .wallpaper[data-wpshade] .wp-title {
   font-size: clamp(26px, 3.2vw, 60px);
   max-width: 62vw;
 }
+
+
 
 
 
