@@ -2075,7 +2075,7 @@ function renderDownloads() {
     if (activeDl) parts.push(activeDl + ' 个下载中');
     if (activeAsr) parts.push(activeAsr + ' 集转写中');
     if (errors) parts.push(errors + ' 个失败');
-    hint.textContent = parts.length ? parts.join(' · ') : '还没有下载到本机的单集。';
+    hint.textContent = parts.length ? parts.join(' · ') : '离线下载的单集会按节目分组列在这里。';
   }
   const q = $('downloadsFilter') ? $('downloadsFilter').value : '';
   const batchBox = $('downloadsBatch');

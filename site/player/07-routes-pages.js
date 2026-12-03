@@ -1049,60 +1049,130 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
 else bindCoverStage();
 
 
-function flipTile(card, mutate) {
-  if (typeof motionReduced === 'function' && motionReduced()) { mutate(); return card.getBoundingClientRect(); }
-  const wall = card.closest('#homeRecommended');
-  const cards = wall ? [...wall.querySelectorAll('.pod-card')].filter(c => {
-    const r = c.getBoundingClientRect();
-    
-    return r.width > 0 && r.bottom > -40 && r.top < window.innerHeight + 40;
-  }) : [card];
-  const before = new Map(cards.map(c => [c, c.getBoundingClientRect()]));
-  mutate();
-  let finalRect = null;
-  cards.forEach(c => {
-    const a = before.get(c);
-    const b = c.getBoundingClientRect();
-    if (c === card) finalRect = b;
-    if (!a || !b.width || !a.width) return;
-    const dx = a.left - b.left;
-    const dy = a.top - b.top;
-    const sx = a.width / b.width;
-    const sy = a.height / b.height;
-    const scaled = Math.abs(sx - 1) > 0.02 || Math.abs(sy - 1) > 0.02;
-    
-    const distorted = Math.abs(sx / sy - 1) > 0.08;
-    if (distorted) {
-      
-      if (c === card && a.width > 0 && b.width > 0 && (Math.abs(dx) > 1 || Math.abs(dy) > 1)) {
-        c.animate([
-          { transform: 'translate(' + dx + 'px,' + dy + 'px)' },
-          { transform: 'translate(0,0)' }
-        ], {
-          duration: 320,
-          easing: 'cubic-bezier(0.22, 0.9, 0.2, 1)'
-        });
-        return;
-      }
-      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-      c.animate([
-        { transform: 'translate(' + dx + 'px,' + dy + 'px)' },
-        { transform: 'translate(0,0)' }
-      ], {
-        duration: 260,
-        easing: 'cubic-bezier(0.22, 0.9, 0.2, 1)'
-      });
-      return;
+// 展开/收回：真宽高飞行。
+//
+// 卡片是 grid 子项，轨道尺寸由容器宽（cqw）算出来，跟卡片自身尺寸无关；所以直接逐帧插值
+// width/height 不会推动别的格子——尺寸变了只重排卡片自己内部的文字，位置用 transform 平移。
+// 以前是「一帧跳到终尺寸 + 平移 320ms」，看着是啪一下变大再慢慢滑一点，没有重量；
+// 现在是尺寸真的从旧值长到新值，曲线用 folia 那条弹簧（stiffness 300 / damping 34，
+// ζ≈0.98 不回弹）现场积分采样，块内所有卡同一时刻起步、同一条曲线。
+const WALL_FLIGHT = { stiffness: 300, damping: 34, mass: 1, restDelta: 0.5, restSpeed: 2 };
+const WALL_FLIGHT_MS = { min: 260, max: 720, step: 4 };
+
+function wallSpringTrack(distance) {
+  const span = Math.max(1, Math.abs(distance));
+  const h = 1 / 240;
+  let x = 0, v = 0, t = 0;
+  const points = [0];
+  let nextAt = WALL_FLIGHT_MS.step / 1000;
+  // 弹簧拉的是「离目标的剩余距离」：从静止起步时 e = span，力最大；越过目标会减速，阻尼比 ≈0.98 不回弹。
+  while (t < 3) {
+    const e = span - x;
+    const a = (WALL_FLIGHT.stiffness * e - WALL_FLIGHT.damping * v) / WALL_FLIGHT.mass;
+    v += a * h;
+    x += v * h;
+    t += h;
+    while (t >= nextAt) {
+      points.push(Math.max(0, Math.min(1, x / span)));
+      nextAt += WALL_FLIGHT_MS.step / 1000;
     }
-    if (!scaled && Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-    c.animate([
-      { transformOrigin: 'top left', transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + (scaled ? sx : 1) + ',' + (scaled ? sy : 1) + ')' },
-      { transformOrigin: 'top left', transform: 'translate(0,0) scale(1,1)' }
-    ], {
-      duration: c === card ? 440 : 360,
-      easing: c === card ? 'cubic-bezier(0.2, 0.9, 0.2, 1)' : 'cubic-bezier(0.25, 0.9, 0.2, 1)'
-    });
+    if (t > 0.08 && Math.abs(span - x) <= WALL_FLIGHT.restDelta && Math.abs(v) <= WALL_FLIGHT.restSpeed) break;
+  }
+  points.push(1);
+  const durationMs = Math.max(WALL_FLIGHT_MS.min, Math.min(WALL_FLIGHT_MS.max, Math.round(t * 1000)));
+  points.length = Math.max(2, Math.round(durationMs / WALL_FLIGHT_MS.step) + 1);
+  points[points.length - 1] = 1;
+  const ease = (elapsedMs) => {
+    const at = Math.max(0, Math.min(points.length - 1, elapsedMs / WALL_FLIGHT_MS.step));
+    const i = Math.floor(at);
+    const f = at - i;
+    const a = points[i];
+    const b = points[Math.min(i + 1, points.length - 1)];
+    return a + (b - a) * f;
+  };
+  return { durationMs, ease };
+}
+
+const wallFlights = new Map();
+
+function flipTile(card, mutate) {
+  if (!card || !card.isConnected) return null;
+  const reduced = typeof motionReduced === 'function' && motionReduced();
+  const col = card.closest('#homeRecommended');
+  const all = col ? [...col.querySelectorAll('.pod-card')] : [card];
+  const running = col ? wallFlights.get(col) : null;
+  if (running) running.finish();   // 上一段还没收尾就再来一次：先把它落到终点，别叠着跑
+
+  const before = new Map();
+  all.forEach(c => before.set(c, c.getBoundingClientRect()));
+  mutate();
+  const after = new Map();
+  all.forEach(c => after.set(c, c.getBoundingClientRect()));
+  const finalRect = after.get(card) || card.getBoundingClientRect();
+  if (reduced || !col) return finalRect;
+
+  let reach = 0;
+  const moving = [];
+  all.forEach(c => {
+    const a = before.get(c), b = after.get(c);
+    if (!a || !b || !a.width || !b.width) return;
+    const dx = a.left - b.left, dy = a.top - b.top;
+    const dw = a.width - b.width, dh = a.height - b.height;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(dw) < 0.5 && Math.abs(dh) < 0.5) return;
+    reach = Math.max(reach, Math.hypot(dx, dy), Math.abs(dw), Math.abs(dh));
+    moving.push({ el: c, dx, dy, dw, dh, w: b.width, h: b.height });
   });
+  if (!moving.length) return finalRect;
+
+  const art = card.querySelector('.pod-art img');
+  moving.forEach(m => {
+    m.el.style.width = (m.w + m.dw) + 'px';
+    m.el.style.height = (m.h + m.dh) + 'px';
+    m.el.style.transformOrigin = '0 0';
+    m.el.style.transform = 'translate(' + m.dx + 'px,' + m.dy + 'px)';
+    m.el.classList.add('is-tile-flight');
+    if (m.el === card) m.el.style.zIndex = '8';
+  });
+  if (art) card.style.setProperty('--fly-art', '1.06');
+
+  const track = wallSpringTrack(reach);
+  console.log('[DEBUG-fly] start moving=' + moving.length + ' reach=' + Math.round(reach) + ' dur=' + track.durationMs +
+    ' first=' + moving.map(m => Math.round(m.w) + 'x' + Math.round(m.h) + '/dw' + Math.round(m.dw) + '/dh' + Math.round(m.dh)).slice(0, 3).join(' '));
+  const t0 = performance.now();
+  let raf = 0, done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    if (raf) cancelAnimationFrame(raf);
+    moving.forEach(m => {
+      m.el.style.removeProperty('width');
+      m.el.style.removeProperty('height');
+      m.el.style.removeProperty('transform');
+      m.el.style.removeProperty('transform-origin');
+      m.el.style.removeProperty('z-index');
+      m.el.classList.remove('is-tile-flight');
+    });
+    card.style.removeProperty('--fly-art');
+    wallFlights.delete(col);
+    if (typeof syncPlayingTiles === 'function') syncPlayingTiles();
+  };
+  wallFlights.set(col, { finish });
+
+  const tick = (now) => {
+    const p = track.ease(now - t0);
+    const k = 1 - p;
+    if (tick.n === undefined) tick.n = 0;
+    if (tick.n++ % 8 === 0) console.log('[DEBUG-fly] tick ' + Math.round(now - t0) + ' p=' + p.toFixed(3) + ' k=' + k.toFixed(3));
+    moving.forEach(m => {
+      if (Math.abs(m.dw) > 0.5) m.el.style.width = (m.w + m.dw * k) + 'px';
+      if (Math.abs(m.dh) > 0.5) m.el.style.height = (m.h + m.dh * k) + 'px';
+      m.el.style.transform = 'translate(' + (m.dx * k) + 'px,' + (m.dy * k) + 'px)';
+    });
+    if (art) card.style.setProperty('--fly-art', String(1 + 0.06 * k));
+    if (p >= 1) { finish(); return; }
+    raf = requestAnimationFrame(tick);
+  };
+  raf = requestAnimationFrame(tick);
   return finalRect;
 }
 
@@ -3044,8 +3114,8 @@ function renderLocal() {
         esc(ep.localPath || '') + ' · ' + fmtBytes(ep.size) + (ep.kind === 'video' ? ' · 视频' : '') + '</span></div>' +
         '<button class="mini-btn" data-del-local="' + esc(ep.id) + '" title="从列表移除">✕</button></div>').join('')
     : emptyLine(android
-      ? '还没有本地音频。点右上角「选择音频」，或者在文件管理器里「用其他应用打开」。'
-      : '还没有本地音频。点右上角「导入文件夹」，会递归扫描 3 层内的音频文件。');
+      ? '还没有本地音频。点页面上方「选择音频」，或者在文件管理器里「用其他应用打开」。'
+      : '还没有本地音频。点页面上方「导入文件夹」，会递归扫描 3 层内的音频文件。');
   });
   enhanceClickableRows();
   scheduleImportSync();
@@ -3955,7 +4025,7 @@ function renderBookmarks() {
       esc(item.show || '') + ' · ' + esc(item.title || '') + (item.zh ? ' · ' + esc(item.zh) : '') +
         (playTarget(item.key, item.ep).ok ? '' : ' · ' + playTargetLabel(playTarget(item.key, item.ep))) +
       '</span></div><button class="mini-btn" data-del-bookmark="' + esc(item.id) + '">✕</button></div>').join('')
-    : emptyLine('还没有书签。播放时点右上角 ☆ 收藏当前句。');
+    : emptyLine('还没有书签。播放时点 ☆ 收藏当前句。');
   });
   enhanceClickableRows();
 }

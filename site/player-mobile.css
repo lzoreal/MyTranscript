@@ -52,7 +52,9 @@
   --variant: #767a86;
   --line: #e3e4ea;
   --line-strong: #cfd1da;
-  --primary: #17181d;
+  /* MD3 只允许一个 primary：之前 filled 按钮和开关吃 --primary（近黑），
+     选中态/滑块/进度条吃 --accent（蓝），两个强调色同屏出现。统一到蓝。 */
+  --primary: #2f5fe0;
   --on-primary: #ffffff;
   --accent: #2f5fe0;
   --accent-ink: #1c3f9f;
@@ -79,6 +81,21 @@
   --md-sys-color-on-secondary-container: var(--accent-ink);
   --md-sys-color-error: var(--danger);
   --md-sys-color-error-container: var(--danger-container);
+  /* 桌面令牌别名：radio.css 与内置插件样式表吃的是 --panel/--ink/--muted，
+     手机端这张表没有定义它们，卡片底色和文字色会整条失效（表现为白底 + 继承色）。
+     这里只做映射，值仍由上面的浅/深色令牌决定。 */
+  --ink: var(--on-surface);
+  --bright: var(--on-surface);
+  --muted: var(--on-surface-variant);
+  --dim: var(--variant);
+  --soft: var(--on-surface-variant);
+  --meta: var(--variant);
+  --panel: var(--surface-1);
+  --panel2: var(--surface-2);
+  --card: var(--surface-1);
+  --card2: var(--surface-2);
+  --line2: var(--line);
+  --accentText: var(--on-primary);
   --md-sys-shape-corner-small: 12px;
   --md-sys-shape-corner-medium: 16px;
   --md-sys-shape-corner-extra-large: 22px;
@@ -104,8 +121,8 @@
     --variant: #8f93a0;
     --line: #292b33;
     --line-strong: #3a3d47;
-    --primary: #f2f3f6;
-    --on-primary: #14151a;
+    --primary: #93b1ff;
+    --on-primary: #0a1330;
     --accent: #93b1ff;
     --accent-ink: #c9d8ff;
     --accent-container: #1e2a4d;
@@ -128,8 +145,8 @@ html[data-scheme="dark"] {
   --variant: #8f93a0;
   --line: #292b33;
   --line-strong: #3a3d47;
-  --primary: #f2f3f6;
-  --on-primary: #14151a;
+  --primary: #93b1ff;
+  --on-primary: #0a1330;
   --accent: #93b1ff;
   --accent-ink: #c9d8ff;
   --accent-container: #1e2a4d;
@@ -283,17 +300,20 @@ textarea {
   width: 100%;
   max-width: 100%;
   padding: 10px 12px;
-  border: 1px solid var(--line);
+  /* 与下拉框统一成 MD3 filled field：surface-2 底 + 透明描边，
+     获得焦点时描边点亮。之前输入框是 outlined 白框、下拉是 filled 灰底，
+     同一个表单里两种形态并存。 */
+  border: 1px solid transparent;
   border-radius: var(--r-s);
-  background: var(--surface-1);
+  background: var(--surface-2);
   color: var(--on-surface);
   font-size: 15px;
   outline: none;
 }
 input:focus,
 select:focus,
-textarea:focus { border-color: var(--accent); }
-textarea { min-height: 88px; resize: vertical; }
+textarea:focus { border-color: var(--accent); background: var(--surface-1); }
+textarea { min-height: 104px; resize: none; }
 /* 下拉框走「填充式」：和 search-bar / chip 一样是 surface-2 底，不再画白框 */
 select {
   appearance: none;
@@ -331,8 +351,8 @@ input[type="range"]::-webkit-slider-thumb {
 .switch {
   position: relative;
   flex: 0 0 auto;
-  width: 48px;
-  height: 28px;
+  width: 52px;
+  height: 32px;
   border-radius: var(--r-full);
   background: var(--surface-3);
   transition: background var(--dur-1) var(--ease);
@@ -342,8 +362,8 @@ input[type="range"]::-webkit-slider-thumb {
   position: absolute;
   top: 3px;
   left: 3px;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
@@ -464,6 +484,10 @@ input[type="range"]::-webkit-slider-thumb {
   background: var(--surface-2);
   border-radius: var(--r-m);
 }
+/* 空态是 --surface-2 底，ghost 按钮也是 --surface-2，按钮就「消失」成一行粗体字。
+   空态里的按钮改用卡片底色，边界重新可见。 */
+.card .empty .btn.ghost,
+.card .empty-line .btn.ghost { background: var(--surface-1); }
 /* 空列表时连外层卡片壳一起收掉，只留一块灰底提示 */
 .card:has(> .empty:only-child),
 .card:has(> .empty-line:only-child) {
@@ -496,11 +520,26 @@ input[type="range"]::-webkit-slider-thumb {
 /* ---------- 03 外壳 ---------- */
 #shellMount { height: 100%; overflow: hidden; }
 .app {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
   padding-top: var(--safe-t);
   overflow: hidden;
+}
+
+/* 状态栏补色。顶栏靠负 margin 顶进状态栏，但它挂在 .main 里，.main 的
+   overflow:hidden 会把越界那截裁掉，于是状态栏区露出的是 --bg：
+   浅色主题实测 #F7F7F9 压在顶栏 #FFFFFF 上，顶端一条比下面暗一档的边。
+   补一块 --surface-1，跟顶栏同色；顶栏真铺上来时它就藏在下面，看不出接缝。 */
+.app::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: var(--safe-t);
+  background: var(--surface-1);
+  z-index: 1;
+  pointer-events: none;
 }
 
 .main {
@@ -520,6 +559,13 @@ input[type="range"]::-webkit-slider-thumb {
   gap: 6px;
   height: var(--appbar-h);
   padding: 0 8px 0 6px;
+  /* 沉浸式状态栏：.app 的那条 --safe-t 上内边距会让状态栏区露出 --bg，
+     比顶栏的 --surface-1 暗一档，看上去像"顶上压了一条黑带"。
+     把顶栏用等量负 margin 顶进状态栏、并加同值上内边距，
+     顶栏底色就一路铺到屏幕顶端，图标由 Kotlin 侧按 --bg 亮度切深浅。 */
+  margin-top: calc(-1 * var(--safe-t));
+  height: calc(var(--appbar-h) + var(--safe-t));
+  padding-top: var(--safe-t);
   /* MD3 顶栏用 tonal surface + outline-variant 分隔，不用毛玻璃：
      blur 在低端安卓上掉帧，暗色下还会和 --bg 混出灰边 */
   background: var(--surface-1);
@@ -2831,3 +2877,203 @@ html[data-ui="mobile"] *::-webkit-scrollbar {
   height: 0 !important;
   display: none !important;
 }
+
+/* =====================================================================
+   13 MD3 重排（2026-12-04 全界面审计）
+   ---------------------------------------------------------------------
+   这一段的每一条都对着截图里的具体症状，不再新增设计语言：
+   13.1 列表项网格   13.2 动作按钮   13.3 设置项密度   13.4 页边距
+   13.5 文本字段     13.6 电台页     13.7 详情页芯片   13.8 下载管理
+   13.9 笔记表单     13.10 统计数字  13.11 触控区
+   ===================================================================== */
+
+/* 13.1 订阅 / 插件列表塌陷。
+   .ep-row 的网格是「封面 48 + 正文 + 时长 + 动作」四列，订阅行只有
+   「正文 + 标签 + 删除」，正文被塞进 48px 那一列，标题只能一个字一行地竖着排。
+   没有 .ep-art 的行改成三列，开关型（插件）两列。 */
+.ep-row:not(:has(.ep-art)) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+}
+#pluginList .ep-row:not(:has(.ep-art)) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: flex-start;
+  padding: 14px 0;
+}
+#settingsSubs .ep-row:not(:has(.ep-art)) { padding: 14px 0; }
+#settingsSubs .ep-title { font-size: 15px; font-weight: 600; line-height: 1.4; -webkit-line-clamp: 1; }
+#settingsSubs .ep-sub { margin-top: 2px; }
+#pluginList .ep-title { font-size: 15px; font-weight: 600; line-height: 1.4; -webkit-line-clamp: 3; }
+#pluginList .ep-sub { margin-top: 4px; font-size: 12.5px; line-height: 1.55; }
+/* 标签是行内小药丸，不该跟着标题一起被裁 */
+#settingsSubs .pill,
+#pluginList .pill {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  margin-top: 1px;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+#pluginList .switch { margin-top: 2px; }
+#settingsSubs .mini-btn { width: 44px; height: 44px; }
+
+/* 13.2 同一组动作按钮等宽。之前每个按钮按文字长度取宽，
+   换行后右边参差，看着像没对齐的表格。 */
+.page-head .head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1 0 100%;
+  width: 100%;
+}
+.page-head .head-actions > .btn {
+  flex: 1 1 calc(50% - 4px);
+  width: auto;
+  min-width: 0;
+}
+/* 只有一个按钮时保持内容宽度，别拉成整行横幅 */
+.page-head .head-actions > .btn:only-of-type { flex: 0 0 auto; }
+.detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.detail-actions > .btn { flex: 1 1 calc(50% - 4px); min-width: 0; }
+/* 设置项里横排的按钮组（插件工具条四个按钮）同样两列等宽 */
+.setting-row > div[style*="flex-wrap"] { gap: 8px; }
+.setting-row > div[style*="flex-wrap"] > .btn { flex: 1 1 calc(50% - 4px); }
+
+/* 13.3 设置项：MD3 list item 的最小高度与内边距，标题 15 / 说明 13 */
+.setting-row { min-height: 56px; padding: 12px 0; gap: 6px; }
+.setting-row strong { font-size: 15px; line-height: 1.38; }
+.setting-row p { margin-top: 2px; font-size: 13px; line-height: 1.5; }
+.setting-row > select,
+.setting-row > input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+.setting-row > .study-model-ctl { width: 100%; }
+/* 13.4 页边距回到 MD3 的 16dp（原来 20，卡片和列表都偏内缩） */
+.page { padding: 6px 16px 0; }
+
+/* 13.5 文本字段：MD3 filled field 52dp，圆角 12。
+   range 不能吃输入框的描边/内边距（通用 input 规则特异度更高），
+   在它出现的三个容器里各压一条，滑块才是 MD3 的裸轨道。 */
+input:not([type="checkbox"]):not([type="radio"]),
+select,
+textarea { min-height: 52px; border-radius: var(--r-s); }
+.setting-row > input[type="range"],
+.rrow > input[type="range"],
+.drow input[type="range"],
+.dsrange {
+  width: 100%;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.search-box { height: 52px; }
+.search-box button { height: 40px; padding: 0 16px; }
+.tabs button,
+.ep-filter-row button,
+.online-chips button,
+.idx-bar button,
+.pod-filter button { min-height: 36px; }
+
+/* 13.6 电台页：radio.css 吃的是桌面令牌，移动端版式要自己定。
+   问题集中在「卡片背景透明、收藏按钮 32dp、芯片挤到右边界」。 */
+#page-radio .radio-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+#page-radio .rs-card {
+  background: var(--surface-1);
+  border-color: var(--line);
+  border-radius: var(--r-m);
+}
+#page-radio .rs-main { padding: 10px 4px 10px 10px; gap: 10px; }
+#page-radio .rs-logo { width: 44px; height: 44px; border-radius: 10px; }
+/* 台标没下下来时露出首字母，不要留一块灰占位 */
+#page-radio .rs-logo img { background: transparent; }
+#page-radio .rs-name { font-size: 14.5px; font-weight: 600; line-height: 1.35; }
+#page-radio .rs-meta { font-size: 12px; }
+#page-radio .rs-fav,
+#page-radio .rs-del {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-right: 2px;
+  border-radius: 50%;
+  color: var(--variant);
+  font-size: 16px;
+}
+#page-radio .rs-fav.on { color: var(--accent); }
+#page-radio .radio-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 12px; }
+#page-radio .radio-tabs .chip { min-height: 36px; }
+#page-radio .radio-now { border-radius: var(--r-m); }
+#page-radio .radio-search input { min-height: 48px; border-radius: var(--r-full); }
+#page-radio .radio-mine { border-radius: var(--r-m); }
+
+/* 13.7 详情页：封面收窄 8dp，三个 meta 芯片能排进一行；
+   之前第三颗总掉到第二行，跟左边留白对不齐。 */
+.detail-hero {
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--r-m);
+}
+.detail-hero .pod-art { width: 84px; height: 84px; }
+.detail-meta { gap: 4px; margin-top: 6px; }
+.detail-meta span { padding: 2px 8px; font-size: 11px; line-height: 1.5; }
+
+/* 13.8 下载管理：外层卡片只留一层，节目分组用分隔线，不再卡中卡 */
+#page-downloads .card.card-pad { padding: 12px 14px; }
+#page-downloads .dl-pod {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+#page-downloads .dl-pod:first-child { padding-top: 2px; border-top: 0; }
+#page-downloads .dl-pod-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 4px;
+}
+#page-downloads .dl-pod-head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+#page-downloads .dl-pod-meta { flex: 0 0 auto; font-size: 12px; color: var(--variant); }
+#page-downloads .dl-rows > .ep-row:not(:has(.ep-art)) { grid-template-columns: minmax(0, 1fr) auto; }
+
+/* 13.9 笔记：保存按钮跟随表单左缘，不再单独右对齐 */
+.note-form > div[style] { justify-content: flex-start !important; }
+.note-form > div[style] > .btn { flex: 1 1 auto; }
+
+/* 13.10 统计数字：长值（日期）不再比数字大一号地溢出，
+   三个格子共用一条基线，标签 / 数值 / 注释各一档字号 */
+.grid.three .stat > strong,
+.grid.three .stat > b {
+  font-size: 19px;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.grid.three .stat > em,
+.grid.three .stat > small { font-size: 11.5px; line-height: 1.35; }
+/* 最近 7 天：和历史列表一样给行分隔线，否则 7 行数字飘在一起 */
+#statsDays .stat-bar { padding: 10px 0 8px; border-top: 1px solid var(--line); }
+#statsDays .stat-bar:first-child { border-top: 0; }
+/* 索引工具条三个按钮：两列等宽，第三个占满一行 */
+.idx-bar > div { flex-wrap: wrap; }
+.idx-bar > div > .btn { flex: 1 1 calc(50% - 4px); }
+
+/* 13.11 触控区：列表右侧播放 / 队列按钮补到 44dp */
+.ep-actions .mini-btn { width: 44px; height: 44px; }
+.ep-actions { gap: 0; }
+
+/* 13.12 底部迷你播放器与内容的安全距离：内容区多留 8dp，
+   最后一条滚到底时能完全停在药丸上方，不会被遮住半行 */
+.shell-main { padding-bottom: calc(var(--nav-h) + var(--safe-b) + 100px); scroll-padding-bottom: 100px; }
+.mini-main { padding: 10px 12px 8px; }

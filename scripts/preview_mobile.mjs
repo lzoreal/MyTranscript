@@ -18,6 +18,7 @@
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const ROUTE = process.argv[2] || '#/home';
@@ -28,6 +29,9 @@ const argOf = name => {
 };
 const WAIT = Number(argOf('--wait') || 1200);
 const THEME = argOf('--theme');
+// 截设置页第 N 个分组这类「要先点一下」的界面：--eval 里直接写页面内 JS
+const EVAL = argOf('--eval');
+const KEEP = process.argv.includes('--keep');
 const W = Number(argOf('--width') || 375);
 const H = Number(argOf('--height') || 834);
 const DPR = Number(argOf('--dpr') || 2);
@@ -97,26 +101,65 @@ const url = /^https?:\/\//i.test(ROUTE)
   ? ROUTE
   : `http://127.0.0.1:${SERVE_PORT}/player.html${hash}`;
 
-const child = spawn(
-  edge,
-  [
-    '--headless=new',
-    `--remote-debugging-port=${CDP_PORT}`,
-    '--disable-gpu',
-    '--hide-scrollbars',
-    `--window-size=${W},${H}`,
-    `--force-device-scale-factor=${DPR}`,
-    `--user-agent=${UA}`,
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--disable-features=Translate',
-    'about:blank',
-  ],
-  { stdio: 'ignore' }
-);
+// 必须给独立 profile：不给的话 Edge 会用你真实的 User Data，
+// headless 实例反复替换 OneAuth/WebView 缓存，旧文件全被丢进回收站
+// （实测一轮预览就在 %LOCALAPPDATA%\Microsoft\OneAuth 下留 381 条）。
+const profileDir = path.join(os.tmpdir(), 'myt-preview-profile');
+
+// 复用已开的实例就完全不碰 Edge 的启动路径，也就不会再往回收站扔东西。
+// 日常用法：第一次 `--keep` 开着，后面都不带参数，直接复用。
+async function existingPage() {
+  try {
+    const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`);
+    const list = await res.json();
+    return list.find(t => t.type === 'page') || null;
+  } catch {
+    return null;
+  }
+}
 
 let exited = false;
-child.on('exit', () => { exited = true; });
+let child = null;
+let spawned = false;
+// 默认先找现成的实例：Edge 每启动一次都会往回收站扔 30 条左右，
+// 能复用就别再起。--fresh 强制新开，--keep 让这次起的实例留着给下次复用。
+let page = process.argv.includes('--fresh') ? null : await existingPage();
+
+if (page) {
+  console.error('复用已开的 Edge');
+} else {
+  fs.rmSync(profileDir, { recursive: true, force: true });
+  child = spawn(
+    edge,
+    [
+      '--headless=new',
+      `--user-data-dir=${profileDir}`,
+      `--disk-cache-dir=${path.join(profileDir, 'cache')}`,
+      '--disable-sync',
+      '--no-service-autorun',
+      // Edge 启动会刷新 %LOCALAPPDATA%\Microsoft\OneAuth 下的账户元数据，
+      // 替换式删除 → 旧文件进回收站（实测每次 29–41 条）。
+      // 实测这些 feature 关掉也拦不住，所以真正的解法是少启动：见上面的 --keep。
+      '--disable-background-networking',
+      '--disable-component-update',
+      '--disable-client-side-phishing-detection',
+      '--disable-default-apps',
+      '--disable-features=msEdgeIdentity,msEdgeSync,msSingleSignOnService,msImplicitSignin,Translate',
+      `--remote-debugging-port=${CDP_PORT}`,
+      '--disable-gpu',
+      '--hide-scrollbars',
+      `--window-size=${W},${H}`,
+      `--force-device-scale-factor=${DPR}`,
+      `--user-agent=${UA}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      'about:blank',
+    ],
+    { stdio: 'ignore' }
+  );
+  child.on('exit', () => { exited = true; });
+  spawned = true;
+}
 
 async function waitTargets() {
   for (let i = 0; i < 60; i++) {
@@ -134,7 +177,7 @@ async function waitTargets() {
 
 let ws;
 try {
-  const page = await waitTargets();
+  if (!page) page = await waitTargets();
   ws = new WebSocket(page.webSocketDebuggerUrl);
   let seq = 0;
   const pending = new Map();
@@ -193,6 +236,12 @@ try {
     await sleep(600);
   }
 
+  if (EVAL) {
+    const val = await evaluate(EVAL);
+    if (val !== undefined) console.log(`eval: ${typeof val === 'string' ? val : JSON.stringify(val)}`);
+    await sleep(700);
+  }
+
   const ui = await evaluate('document.documentElement.dataset.ui');
   const nav = await evaluate("!!document.getElementById('mobileNav')");
   if (ui !== 'mobile') console.error(`警告：data-ui=${ui}，UA 可能没生效`);
@@ -203,6 +252,16 @@ try {
   console.log(`ok ${OUT}  ui=${ui}  nav=${nav}  ${hash || '/'}`);
 } finally {
   try { ws && ws.close(); } catch {}
-  try { child.kill(); } catch {}
-  await new Promise(r => server.close(r));
+  if (spawned && !KEEP) {
+    try { child.kill(); } catch {}
+  }
+  // --keep 时浏览器还挂着 keep-alive 连接，server.close 会一直等它们断；
+  // 不管有没有 keep，先把连接全部掐掉，脚本才能退出。
+  const closed = new Promise(r => server.close(r));
+  server.closeAllConnections?.();
+  await closed;
+  if (spawned && !KEEP) {
+    // 临时 profile 直接删干净，别留在 %TEMP% 里占地
+    try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch {}
+  }
 }
