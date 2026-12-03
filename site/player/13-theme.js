@@ -614,7 +614,45 @@ function mobileTokenBridge(css) {
   const line = packVar(source, 'line');
   if (!bg && !ink && !accent) return '';
   const base = bg || '#101014';
-  const mix = (color, pct) => 'color-mix(in srgb, ' + color + ' ' + pct + '%, ' + base + ')';
+  // 混色必须在 JS 里算成不透明 rgb()：Android WebView 没有 color-mix()，
+  // 那条声明会整条作废，于是 --surface-1/2/3 变成"没有背景"，手机端所有
+  // 浮层（更多面板、modal、卡片、开关轨道）都会透明穿底、文字互相叠。
+  const rgbOf = value => {
+    const s = String(value || '').trim();
+    let m = /^#([0-9a-f]{3,8})$/i.exec(s);
+    if (m) {
+      let hex = m[1];
+      if (hex.length === 3 || hex.length === 4) hex = hex.slice(0, 3).split('').map(c => c + c).join('');
+      if (hex.length < 6) return null;
+      return [
+        parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16),
+        hex.length >= 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1,
+      ];
+    }
+    m = /^rgba?\(([^)]+)\)$/i.exec(s);
+    if (m) {
+      const parts = m[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+      if (parts.length >= 3 && parts.slice(0, 3).every(n => Number.isFinite(n))) {
+        return [parts[0], parts[1], parts[2], parts.length > 3 && Number.isFinite(parts[3]) ? parts[3] : 1];
+      }
+    }
+    return null;
+  };
+  const mix = (color, pct) => {
+    const fg = rgbOf(color);
+    const back = rgbOf(base);
+    if (!fg || !back) return 'color-mix(in srgb, ' + color + ' ' + pct + '%, ' + base + ')';
+    // 前景自带 alpha（rgba 强调色很常见）先按底色压平，避免混出半透明结果
+    const flat = fg[3] >= 1 ? fg : [
+      fg[0] * fg[3] + back[0] * (1 - fg[3]),
+      fg[1] * fg[3] + back[1] * (1 - fg[3]),
+      fg[2] * fg[3] + back[2] * (1 - fg[3]),
+      1,
+    ];
+    const t = Math.max(0, Math.min(100, pct)) / 100;
+    const ch = i => Math.round(flat[i] * t + back[i] * (1 - t));
+    return 'rgb(' + ch(0) + ', ' + ch(1) + ', ' + ch(2) + ')';
+  };
   const rows = [];
   if (bg) rows.push('--bg:' + bg);
   if (ink) {

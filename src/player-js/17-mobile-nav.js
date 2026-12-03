@@ -377,7 +377,9 @@ function centerActiveChip(page, key) {
     const anchors = page.querySelector('.settings-anchors');
     const chip = page.querySelector('[data-settings-anchor="' + key + '"]');
     if (!anchors || !chip) return;
-    if (anchors.scrollWidth <= anchors.clientWidth) return;
+    const scrollable = anchors.scrollWidth > anchors.clientWidth + 1;
+    anchors.classList.toggle('is-scroll', scrollable);
+    if (!scrollable) return;
     anchors.scrollLeft = Math.max(0, chip.offsetLeft - (anchors.clientWidth - chip.offsetWidth) / 2);
   };
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(place);
