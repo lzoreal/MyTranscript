@@ -4,6 +4,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { inflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -28,6 +29,70 @@ const check = (name, ok, detail = '') => {
   console.log(`${ok ? '[ok]  ' : '[FAIL]'} ${name}${detail ? '  — ' + detail : ''}`);
 };
 const info = msg => console.log('[info] ' + msg);
+
+// 极简 PNG 读取（8bit、非隔行、RGB/RGBA）。只为做像素采样：
+// 「描边规则写对了」和「描边真的画出来了」是两件事，后者只能看像素。
+function readPng(buf) {
+  if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('不是 PNG');
+  let off = 8, w = 0, h = 0, depth = 0, color = 0, interlace = 0;
+  const idat = [];
+  while (off + 8 <= buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString('ascii', off + 4, off + 8);
+    const data = buf.subarray(off + 8, off + 8 + len);
+    if (type === 'IHDR') {
+      w = data.readUInt32BE(0); h = data.readUInt32BE(4);
+      depth = data[8]; color = data[9]; interlace = data[12];
+    } else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+    off += 12 + len;
+  }
+  if (depth !== 8 || interlace !== 0 || (color !== 2 && color !== 6)) {
+    throw new Error(`不支持的 PNG：depth=${depth} color=${color} interlace=${interlace}`);
+  }
+  const bpp = color === 6 ? 4 : 3;
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = w * bpp;
+  const out = Buffer.alloc(h * stride);
+  let pos = 0;
+  for (let y = 0; y < h; y++) {
+    const filter = raw[pos++];
+    const cur = out.subarray(y * stride, (y + 1) * stride);
+    const prev = y ? out.subarray((y - 1) * stride, y * stride) : null;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? cur[x - bpp] : 0;
+      const b = prev ? prev[x] : 0;
+      const c = prev && x >= bpp ? prev[x - bpp] : 0;
+      let v = raw[pos++];
+      if (filter === 1) v += a;
+      else if (filter === 2) v += b;
+      else if (filter === 3) v += (a + b) >> 1;
+      else if (filter === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+      cur[x] = v & 0xff;
+    }
+  }
+  return {
+    width: w, height: h,
+    px(x, y) { const i = y * stride + x * bpp; return [out[i], out[i + 1], out[i + 2]]; },
+  };
+}
+
+function parseColor(text) {
+  const s = String(text || '').trim();
+  let m = /^#([0-9a-f]{3})$/i.exec(s);
+  if (m) return m[1].split('').map(c => parseInt(c + c, 16));
+  m = /^#([0-9a-f]{6})$/i.exec(s);
+  if (m) return [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16));
+  m = /^rgba?\(([^)]+)\)$/i.exec(s);
+  if (m) return m[1].split(',').slice(0, 3).map(v => Math.round(parseFloat(v)));
+  return null;
+}
+const nearColor = (a, b, tol = 70) =>
+  !!a && !!b && Math.abs(a[0] - b[0]) <= tol && Math.abs(a[1] - b[1]) <= tol && Math.abs(a[2] - b[2]) <= tol;
 
 
 function killApp() {
@@ -280,6 +345,77 @@ async function main() {
       check('定位「正在播放」落在视口正中', !!locate && Math.abs(locate.dx) <= 6 && Math.abs(locate.dy) <= 6,
         locate ? `dx=${locate.dx} dy=${locate.dy}` : 'null');
     }
+
+    // 播放记号必须真的看得见：覆盖层描边（::before, 2px, z-index 4）写对了不算数，
+    // 以前那条 inset box-shadow 就被卡片自己的暗场整块盖住，计算样式完全正常。
+    // 所以再截卡片这一块做四边像素采样。
+    if (locate && !locate.skip) {
+      const mark = await cdp.eval(`(() => {
+        const c = document.querySelector('#homeRecommended .pod-card.is-playing-tile');
+        if (!c) return null;
+        const r = c.getBoundingClientRect();
+        const before = getComputedStyle(c, '::before');
+        const title = c.querySelector('.pod-card-main > strong');
+        const tr = title ? title.getBoundingClientRect() : null;
+        return {
+          rect: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)],
+          borderW: before.borderTopWidth, borderC: before.borderTopColor, z: before.zIndex,
+          titleGap: tr ? Math.round(r.bottom - tr.bottom) : -1,
+          accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
+        };
+      })()`);
+      check('播放卡记号线写在覆盖层上', !!mark && mark.borderW === '2px' && mark.z === '4',
+        mark ? `border=${mark.borderW} z=${mark.z}` : 'null');
+      check('播放卡标题贴底 38–50px', !!mark && mark.titleGap >= 38 && mark.titleGap <= 50,
+        mark ? `gap=${mark.titleGap}` : 'null');
+      if (mark) {
+        const [x, y, w, h] = mark.rect;
+        try {
+          const shotMark = await cdp.send('Page.captureScreenshot', {
+            format: 'png', clip: { x, y, width: w, height: h, scale: 1 },
+          });
+          const img = readPng(Buffer.from(shotMark.data, 'base64'));
+          const accent = parseColor(mark.accent) || parseColor(mark.borderC);
+          const mx = Math.floor(img.width / 2), my = Math.floor(img.height / 2);
+          const picks = [img.px(2, my), img.px(img.width - 3, my), img.px(mx, 2), img.px(mx, img.height - 3)];
+          const hits = picks.filter(p => nearColor(p, accent)).length;
+          check('播放卡四边像素能看到 accent 描边', hits >= 3,
+            `hits=${hits}/4 accent=${mark.accent} 采样=${picks.map(p => p.join('/')).join(' ')}`);
+        } catch (e) {
+          check('播放卡四边像素能看到 accent 描边', false, String((e && e.message) || e));
+        }
+      }
+    }
+
+    // 侧栏「静置自动收起」是状态样式：选择器一旦掉权重，计算样式仍然 opacity 1，
+    // 只有把指针挪开、等过 IDLE（10s）再量才看得出来。97a99f67 就是这么坏的。
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved', x: Math.round(base.viewport[0] * 0.7), y: Math.round(base.viewport[1] * 0.45), buttons: 0,
+    });
+    await sleep(11600);
+    const idle = await cdp.eval(`(() => {
+      const s = document.querySelector('.sidebar'); if (!s) return null;
+      const h = document.querySelector('.rail-hint');
+      const cs = getComputedStyle(s);
+      return { cls: s.className, opacity: cs.opacity, vis: cs.visibility, pe: cs.pointerEvents,
+        hint: h ? getComputedStyle(h).opacity : '-' };
+    })()`);
+    check('静置 10s 后侧栏自己收起',
+      !!idle && /is-idle/.test(idle.cls) && idle.opacity === '0' && idle.vis === 'hidden' && idle.pe === 'none',
+      idle ? `cls=${idle.cls} opacity=${idle.opacity} vis=${idle.vis} pe=${idle.pe}` : 'null');
+    check('收起后右缘提示条亮着', !!idle && Math.abs(parseFloat(idle.hint) - 0.78) < 0.08,
+      idle ? `hint=${idle.hint}` : 'null');
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved', x: 4, y: Math.round(base.viewport[1] / 2), buttons: 0,
+    });
+    await sleep(700);
+    const wake = await cdp.eval(`(() => {
+      const s = document.querySelector('.sidebar'); if (!s) return null;
+      const cs = getComputedStyle(s);
+      return { opacity: cs.opacity, vis: cs.visibility };
+    })()`);
+    check('指针到左缘侧栏立刻回来', !!wake && wake.opacity === '1' && wake.vis === 'visible',
+      wake ? `opacity=${wake.opacity} vis=${wake.vis}` : 'null');
   }
 
   

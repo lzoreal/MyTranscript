@@ -4271,3 +4271,37 @@ test_folia_playing_tile_mark_is_an_overlay_border` 锁覆盖层描边、禁回 i
 实测：静置 10s 后 `.sidebar` 带 `is-idle`、`opacity 0`、`visibility hidden`、
 `rail-hint` 0.78；鼠标推到左边缘（x=4）立刻回来。
 锁：`tests/test_custom_themes.py::test_folia_sidebar_idle_rule_outranks_the_base_rule`。
+
+## 2026-12-04 · 防这类回归的三道闸
+
+背景：12-03 到 12-04 连出三个「源码看着对、渲染不对」的缺陷（黑板、播放记号被暗场盖住、
+侧栏静置掉权重）。共性不是写错值，而是**层叠顺序和可见性都是隐式的**。补了三条：
+
+**① `scripts/check_theme_specificity.mjs`（源码级，秒级）**
+对 `themes/*.css` 里每条含状态标记（`.is-*` / `.has-*` / `:hover` / `:focus` / `[data-state]`）
+的规则，逐个属性去找「主体相同、无状态标记、上下文是它的子集」的基础规则，
+算四元组权重后比较：基础更高、或相同但排在后面，就报红。
+判定刻意保守——只比较主体元素相同、且基础规则的祖先上下文是状态规则子集的情况，
+避免 `#page-podcast .ep-filter-row button` 这类页面内规则拿来跟全局按钮比。
+自证：`tests/test_theme_specificity.py` 会把侧栏选择器改回 `.sidebar.is-idle` 跑一遍，
+必须报红并指名该选择器，否则测试失败。
+
+**② `check_ui.mjs` 增加三条「状态态」断言（真 exe + CDP）**
+- 静置 11.6s 后 `.sidebar` 必须 `is-idle / opacity 0 / visibility hidden / pointer-events none`，
+  `rail-hint` 0.78，指针到 x=4 立刻恢复；
+- 播放卡 `::before` 必须 `2px` + `z-index 4`，并截卡片这一块做**四边像素采样**，
+  至少三边取到 accent 色（`#fd5c47`）——这条才抓得住「inset box-shadow 被暗场盖住」，
+  只看计算样式永远看不出来；
+- 播放卡标题底距必须落在 38–50px，防止 112px 那种「给歌词留跑道」的写死值回来。
+
+**③ 规则写进 AGENTS.md**
+动了选择器结构（不只是数值）必须跑 `check_ui --launch --diff`；
+新增/改动状态样式，权重脚本必须为 0。
+
+**被否掉的方案：`@layer`**
+本想用层叠层把 base/state 顺序显式化，实测不行：`site/player.css` 的
+`html[data-theme="…"] .sidebar` 是**未分层**样式，而未分层样式永远压过分层样式。
+在运行的 exe 里注入 `@layer probe { html[data-theme] .sidebar { background-color: rgb(255,0,0); padding-bottom: 77px } }`
+——计算结果 `rgba(0,0,0,0)`、`padding-bottom: 0px`，一个字节没变；同一条规则去掉 `@layer` 立刻生效。
+要用 `@layer` 必须把整个站点 CSS 一起分层，代价和风险都远超收益，所以改为
+「状态规则重复基础规则前缀 + 权重脚本兜住」。
