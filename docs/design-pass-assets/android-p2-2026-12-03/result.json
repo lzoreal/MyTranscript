@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-03",
+  "device": "MuMu x86_64 (127.0.0.1:16384)",
+  "apk": {
+    "size_bytes": 63319498,
+    "sha256": "56100BDE0F344E0F49906954723A35CB6B7946CAE07FBFB38798D7BD637D614B",
+    "note": "本机 build_android.ps1 -Target x86_64 -Profile release 出的清理版；装机后实时字幕可用"
+  },
+  "p2_1_live_asr": {
+    "status": "verified",
+    "evidence": [
+      "01-live-model-installed.png：设置 → 模型管理，英文·迷你（streaming-zipformer-en-20M）已安装 42 MB",
+      "02-live-running.png：阅读页「◉ 实时识别」运行中，正文被流式英文行替换，chip 变「■ 停止实时」",
+      "03-live-stopped.png：点停止后 toast「已停止实时识别」，原文中文字稿恢复"
+    ],
+    "code": [
+      "platform.rs: native_asr = cfg!(any(windows, android))，videoAsr 仍仅 Windows",
+      "lib.rs: asr 模块对 android 编真实现，其余走 asr_stub",
+      "site/player.css / player-mobile.css：移除安卓隐藏 live-row、livebar 按 [hidden] 显示",
+      "03-native-asr-service-worker.js: mountLiveQuick() 在 .reader-top-right 挂「◉ 实时识别」按钮（platformReady + 重试）"
+    ],
+    "quality": "en-20M 迷你模型，识别有错字属预期"
+  },
+  "p2_3_batch_queue": {
+    "status": "partial",
+    "done": [
+      "本地文件页「⚡ 批量预转写」按钮（07 renderLocal + 10 点击代理），跳过已有稿并 toast 计数",
+      "队列 hold 语义：pump 遇 res.hold 回退 attempt、holdTranscribe 每 15s device_status 复查、条件恢复续跑",
+      "电量 <20% 未充电 / thermal>=3 时 hold，文案「⏸ 批量转写已挂起：…」",
+      "pump 不再用 subtitlePluginOn() 清空队列（本地文件不走订阅字幕插件）",
+      "批量按钮与「N 个文件」重叠修复（内联 flex + margin-left:auto）"
+    ],
+    "blocked": "装机复测：点批量后队列 3 个被 pump 取走但无 run 日志/无状态行，判定为安装在跑的资源与源码不一致（build_android 多次 2s 完成、cargo Fresh，site 改动未进 .so）；需下轮先强制重嵌资源（clean 该 crate 或 cargo clean -p）再复测低电挂起/充电续跑"
+  }
+}

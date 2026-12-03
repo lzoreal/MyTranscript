@@ -1,7 +1,7 @@
 import { $, ASR_MODEL_DEFAULT, LIVE, LIVE_RATE, audio, box, host, listBox, prefs, setState, state, tauriHost } from './00-runtime.js';
 import { closeDrawer, cuesFromJson, deriveTimingsUrl, deriveZhUrl, esc, fmt, getJson, getText, isJsonTranscript, liveFollow, loaderHTML, mergeCues, paint, parseVttSmart, parseZhVTT, preferredAudioUrl, progressKey, readProgress, reader, renderCues, resetImportUI, resetWordPanelForEpisode, saveProgress, seekTo, showToast, sitePath, status, syncJumpPill, updateTimeScale, vttFromSidecar, wallpaperRefresh } from './01-theme-reader-shell.js';
 import { LIVE_ENGINE_KIND, clearLiveBarTimer, liveEmitTokens, liveLoadEngine, liveMediaOf, liveMseBegin, liveMseCapable, liveMseReanchor, liveMseStop, livePlayhead, liveProbeAudio, liveRetry, liveSetText, liveSherpaStream, liveStartPump, liveStopPump, liveUpdateMeter, liveWaitAudioReady } from './02-live-caption-wasm.js';
-import { cap } from './18-platform.js';
+import { cap, platformReady } from './18-platform.js';
 
 
 
@@ -1128,5 +1128,48 @@ function selectEpisode(item, keepDrawer = false) {
       (reader.lang !== 'en' && !zhVtt ? ' 该集暂无中文，已显示英文。' : ''), 'good');
   }).catch(err => { if (seq === state.transcriptSeq) transcriptFailure(err); });
 }
+// 安卓没有桌面那套 dock 工具面板，在阅读器右上角放一颗「实时识别」直达按钮，
+// 免得去翻「更多」里那行极不显眼的开关。
+let liveQuickTries = 0;
+function mountLiveQuick() {
+  // 能力表是异步拉的：DOMContentLoaded 时还可能没就绪，先等 platformReady。
+  if (!platformReady()) {
+    if (liveQuickTries++ < 20) setTimeout(mountLiveQuick, 600);
+    return;
+  }
+  if (document.documentElement.dataset.platform !== 'android') return;
+  if (!cap('nativeAsr')) return;
+  const rail = document.querySelector('.reader-top-right');
+  if (!rail) {
+    if (liveQuickTries++ < 20) setTimeout(mountLiveQuick, 600);
+    return;
+  }
+  if (rail.querySelector('#liveQuickBtn')) return;
+  const btn = document.createElement('button');
+  btn.id = 'liveQuickBtn';
+  btn.type = 'button';
+  btn.className = 'reader-rail-btn';
+  btn.textContent = '◉ 实时识别';
+  btn.title = '用本机流式模型边听边转（不写回文字稿）';
+  btn.onclick = () => {
+    const on = !!($('liveBtn') && $('liveBtn').classList.contains('on'));
+    if (on) liveDisable('已停止实时识别');
+    else liveEnable();
+  };
+  const pill = rail.querySelector('#readerShowPill');
+  rail.insertBefore(btn, pill || null);
+  const sync = () => {
+    const on = !!($('liveBtn') && $('liveBtn').classList.contains('on'));
+    btn.classList.toggle('on', on);
+    btn.textContent = on ? '■ 停止实时' : '◉ 实时识别';
+  };
+  const target = $('liveBtn');
+  if (target && window.MutationObserver) {
+    new MutationObserver(sync).observe(target, { attributes: true, attributeFilter: ['class'] });
+  }
+  sync();
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountLiveQuick);
+else setTimeout(mountLiveQuick, 0);
 export { AD_RE, applyEpisodeData, buildSkipPlan, detectAdRanges, findSkipRange, liveAdvance, liveClearRows, liveCloseStream, liveConcatFloat, liveDisable, liveEnable, liveEnsureIsolation, liveFollowCurrentEpisode, liveNativeLoad, liveNativeStream, liveRebuildStream, liveRenderLine, liveRowZh, liveTranslateRow, liveTrimRowsAfter, liveWordTimes, loadSkipPlan, localAudioOn, mergeAdRanges, nearestCueIndex, sanitizeAdRanges, selectEpisode, skipEligible, skipUrlOf, skipWanted, studyAdRangesFromData, studyApplyAiAdRanges, studyApplyCachedAdRanges, transcriptFailure };
 registerLayer('03-native-asr-service-worker', { AD_RE, applyEpisodeData, buildSkipPlan, detectAdRanges, findSkipRange, liveAdvance, liveClearRows, liveCloseStream, liveConcatFloat, liveDisable, liveEnable, liveEnsureIsolation, liveFollowCurrentEpisode, liveNativeLoad, liveNativeStream, liveRebuildStream, liveRenderLine, liveRowZh, liveTranslateRow, liveTrimRowsAfter, liveWordTimes, loadSkipPlan, localAudioOn, mergeAdRanges, nearestCueIndex, sanitizeAdRanges, selectEpisode, skipEligible, skipUrlOf, skipWanted, studyAdRangesFromData, studyApplyAiAdRanges, studyApplyCachedAdRanges, transcriptFailure });

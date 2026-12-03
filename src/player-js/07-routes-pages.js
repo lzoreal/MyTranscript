@@ -3,7 +3,7 @@ import { closeOverlays, closeTypeSheet, emptyLine, esc, fmt, isBracket, isJsonTr
 import { syncLiveLeadSelect } from './02-live-caption-wasm.js';
 import { selectEpisode } from './03-native-asr-service-worker.js';
 import { PLUGIN_PAGES, applySlotMounts, backfillWallArt, coverFallbackAllowed, coverSrc, destroyV2Page, emitPlugin, loadShow, pluginPlayerState, pluginReportError, refreshPluginSettings, renderPluginPage, renderV2Page, smallArtwork, subtitlePluginOn } from './04-local-audio-plugin-host.js';
-import { BACK_PAGES, LOCAL_KEY, PAGE_NAMES, QUEUE_KEY, THEME_NAMES, absoluteFeed, app, catalogLatest, epStatusBadges, episodeFilterMatch, episodesOf, firstShowKey, fmtBytes, fmtDuration, formatDate, hash32, hostOf, idxGetAll, inboxCount, isFavorite, isPlayed, isSubscribed, moduleOn, navigate, notifyPlayTargetFailure, offlineKeyFor, parseRoute, plainText, playTarget, playTargetLabel, readAllProgress, readJSON, refreshShows, renderAfterStateChange, refreshOffline, renderDownloads, renderOfflineList, renderPlaylists, returnToCue, routeHash, routeModuleAllows, showByKey, showPrefFor, syncDockBadge, syncDockSleep, syncIndexCount, syncRateSeg, writeJSON } from './05-transport-transcript-nav.js';
+import { BACK_PAGES, LOCAL_KEY, PAGE_NAMES, QUEUE_KEY, THEME_NAMES, absoluteFeed, app, catalogLatest, epStatusBadges, episodeFilterMatch, episodesOf, firstShowKey, fmtBytes, fmtDuration, formatDate, hash32, hostOf, idxGetAll, inboxCount, isFavorite, isPlayed, isSubscribed, moduleOn, navigate, notifyPlayTargetFailure, offlineKeyFor, parseRoute, plainText, playTarget, playTargetLabel, readAllProgress, readJSON, refreshShows, renderAfterStateChange, refreshOffline, renderDownloads, renderOfflineList, renderPlaylists, returnToCue, routeHash, routeModuleAllows, showByKey, showPrefFor, syncDockBadge, syncDockSleep, syncIndexCount, syncRateSeg, writeJSON, localBatchText, transcribeLocalBatch } from './05-transport-transcript-nav.js';
 import { coverHTML, ensureShowFeed, episodeCover, hasFreshFeed, memoryFeed, renderChartPanel, renderOnlineResults } from './06-catalog-feeds-search.js';
 import { motionFlip, motionReduced } from './11-motion.js';
 import { motionFlipEnter } from './19-motion-physics.js';
@@ -2917,9 +2917,12 @@ function renderLocal() {
   const importBtn = $('localImportBtn');
   if (importBtn) importBtn.textContent = android ? '＋ 选择音频' : '＋ 导入文件夹';
   const localBox = $('localList');
+  const batchNow = localBatchText();
   motionFlipEnter(localBox, '.ep-row', () => {
   localBox.innerHTML = app.local.length
-    ? '<div class="ep-filter-row"><span class="smalltext">' + app.local.length + ' 个文件</span></div>' +
+    ? '<div class="ep-filter-row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><span class="smalltext">' + app.local.length + ' 个文件</span>' +
+      '<button class="mini-btn" data-transcribe-local-all="1" style="margin-left:auto">⚡ 批量预转写</button></div>' +
+      (batchNow ? '<div class="smalltext" style="margin:6px 0 10px">' + esc(batchNow) + '</div>' : '') +
       app.local.map(ep => '<div class="ep-row" data-motion-key="' + esc(ep.id) + '" ' + (ep.kind === 'video'
         ? 'data-open-video="' + esc(ep.id) + '"'
         : 'data-play-episode data-key="local-files" data-ep="' + esc(ep.id) + '"') + '>' +
@@ -2933,7 +2936,20 @@ function renderLocal() {
   });
   enhanceClickableRows();
   scheduleImportSync();
+  // 批量预转写在跑就每 2 秒重画一次这一页，进度/挂起状态不用切页也能看到。
+  const busy = !!(app.transcribeJob || (app.transcribeQueue && app.transcribeQueue.length) || app.transcribeHold);
+  if (busy && !localBatchTimer) {
+    localBatchTimer = setTimeout(() => {
+      localBatchTimer = 0;
+      const page = $('page-local');
+      if (page && page.classList.contains('active')) renderLocal();
+    }, 2000);
+  } else if (!busy && localBatchTimer) {
+    clearTimeout(localBatchTimer);
+    localBatchTimer = 0;
+  }
 }
+let localBatchTimer = 0;
 let importSyncAt = 0;
 let importSyncing = false;
 // 安卓：从文件管理器「用其他应用打开」进来的音频落在 Import 目录，

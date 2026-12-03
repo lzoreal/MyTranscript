@@ -119,12 +119,17 @@ libsherpa-onnx-c-api.so + libonnxruntime.so（arm64-v8a / x86_64）
 
 ## 六、P2：可选增强
 
-- [ ] **P2-1 实时字幕**：装流式 zipformer 20M/69M，打开 Android `nativeAsr`，复用现有实时字幕前端；先用 20M 验证帧率/延迟。
+- [x] **P2-1 实时字幕**：装流式 zipformer 20M/69M，打开 Android `nativeAsr`，复用现有实时字幕前端；先用 20M 验证帧率/延迟。
+  - 实现：`platform.rs` 的 `native_asr` 改为 `cfg!(any(windows, android))`（`videoAsr` 仍仅 Windows，安卓视频旁路未接）；`lib.rs` 的 `mod asr` 对 android 编真实现，其他端才走 `asr_stub`。前端 `03-native-asr-service-worker.js` 新增 `mountLiveQuick()`：`platformReady()` 就绪后在阅读页 `.reader-top-right` 插「◉ 实时识别」按钮（20×600ms 重试），点击切 `liveEnable()/liveDisable()`，用 `MutationObserver` 跟随 `#liveBtn` 同步；顺带删掉 `site/player.css` 里 P0 时对安卓硬藏的 `.live-row`、把 `player-mobile.css` 的 `.livebar` 改成 `[hidden]` 才隐藏。
+  - 验收（2026-12-03，MuMu x86_64）：设置 → 模型管理装「英文·迷你」`sherpa-onnx-streaming-zipformer-en-20M`（42 MB）→ The Daily 44:14 集点「◉ 实时识别」，正文实时被流式英文行替换（如 "which was set in this fictional version of my …"），chip 变「■ 停止实时」；再点即 toast「已停止实时识别」、原文中文字稿恢复。截图见 `docs/design-pass-assets/android-p2-2026-12-03/01..03`。
+  - 质量：20M 迷你模型错字偏多，属预期；69M 未测。
+- [~] **P2-3 批量队列**：多集排队 + WorkManager 约束（充电/Wi-Fi）；长任务仍由前台服务承载，不靠普通 Worker。
+  - 已做：① 本地文件页「⚡ 批量预转写」——遍历 `app.local`，先用 `local_transcript_load` 探已有稿跳过，其余 `enqueueTranscribe(key, path, null, true)` 入队；按钮与「N 个文件」同行 flex 排版，队列忙时每 2s 重画状态行。② 队列加约束感知：`pumpTranscribe` 遇 `res.hold` 回退 attempt 并 `holdTranscribe()`（每 15 秒 `device_status` 复查，条件恢复续跑，被停止则 settle）；`local_transcribe_start` 报「已拦下」、轮询 `local_transcribe_status` 的 `st.error` 以「已暂停」开头都算 hold；文案「⏸ 批量转写已挂起：电量 12%，插上充电线后自动继续」。③ 去掉了 `pumpTranscribe` 里 `subtitlePluginOn()` 清空队列的旧守卫——本地文件页不挂订阅字幕插件，会被一脚踢空。
+  - 未完成：装机复测低电挂起/充电续跑未跑通——本机 `build_android.ps1` 多次 2 秒完成、cargo 报 Fresh，`site/` 改动没进 `.so`（`result.json` 里记为 blocked）。下一步先 `cargo clean -p mytranscript-desktop`（或删 `D:\tmp\myt-android-target\x86_64-linux-android\release\.fingerprint` 里本 crate 目录）强制重嵌资源，再验 12% 未充电 → 挂起、`set ac 1` → 15 秒内续跑、3 个文件落稿。
 - [x] **P2-2 分人**：整集转完后跑 `OfflineSpeakerDiarization`，默认关闭。
   - 实现：`diarize.rs` / `diarize_gmm.rs` / `diarization.rs` 的 `cfg` 从 `windows` 放宽到 `windows + android`（sherpa 的 C API 符号两个 ABI 都在）；分割模型 1.5 MB 用 `include_bytes!` 编进二进制，首次用到时落盘到 `app_data_dir()/diarization/segmentation.onnx`（Android 读不到 APK 资源路径）；说话人向量模型仍首次下载（39,593,762 B，实测在 MuMu 上从 GitHub 直连下载约 45 秒，落盘后 SHA-256 通过）。
   - 验收（2026-12-03）：65:05 整集勾选 4 人 → `S1 297 / S2 206 / S3 295 / S4 478` 段，18 段落在说话人切换缝隙里仍为 `None`；正文与不开分人时逐字一致（1294 段 / 12,050 词 / 60,501 字符）；UI 每段上方显示 `S1..S4`。
   - 耗时：不开分人整集约 10 分钟；开分人（4 人 kmeans，151 块 embedding）整集约 21 分钟，其中分人阶段约 10 分钟。手机 CPU 跑 90 分钟节目会更慢，所以保持“默认关闭、用户手选”。
-- [ ] **P2-3 批量队列**：多集排队 + WorkManager 约束（充电/Wi-Fi）；长任务仍由前台服务承载，不靠普通 Worker。
 - [x] **P2-4 文件导入**
   - 实现（2026-12-03，两条入口一起开）：① 应用内「＋ 选择音频」走 SAF `ActivityResultContracts.OpenMultipleDocuments()`（`audio/*,video/*`），选中后 `ContentResolver` 拷进 `files/Import`；② Manifest 给 `MainActivity` 加 VIEW/SEND + `audio/*`、`video/*` intent-filter，支持“用其他应用打开 / 分享到”，`onNewIntent` 直接收 `content://` 或 `file://`。两条都按文件名去重（同名加 `1_` 前缀）。
   - 只写应用自己的 `files/Import`，不申请全盘存储权限（Android 11+ 普通用户也进不去 `Android/data/`，所以两条入口是“能不能投喂音频”的必答题，不是锦上添花）。

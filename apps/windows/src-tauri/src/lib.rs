@@ -1,7 +1,7 @@
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "android"))]
 mod asr;
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "android")))]
 #[path = "asr_stub.rs"]
 mod asr;
 mod captions;
