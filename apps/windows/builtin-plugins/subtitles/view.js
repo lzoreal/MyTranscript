@@ -1,10 +1,15 @@
 
 
 const SUBTITLE_WINDOW_SIZE = 240;
-// 长按查词前系统已经选中了那个词，蓝底和手柄会浮在词义卡上，打开前先清掉选区
+// 长按查词前系统已经选中了那个词，蓝底和手柄会浮在词义卡上。
+// 注意 Chromium 的长按识别在 ~500ms 才落地，这里触发后要再补清一次，否则手柄是后画上去的
 function subtitleOpenWord(host, word) {
-  const sel = typeof getSelection === 'function' ? getSelection() : null;
-  if (sel && !sel.isCollapsed) sel.removeAllRanges();
+  const clearSel = () => {
+    const sel = typeof getSelection === 'function' ? getSelection() : null;
+    if (sel && !sel.isCollapsed) sel.removeAllRanges();
+  };
+  clearSel();
+  setTimeout(clearSel, 90);
   host.lookupWord(word);
 }
 function subtitleAlignZhLines(host) {
@@ -59,8 +64,9 @@ function subtitleCueNode(host, cue, ci) {
           if (state.alignMode) { host.alignToCue(cue); return; }
           host.seekTo(w.s + state.offset);
         });
-        // 触屏没有 alt/右键，长按 450ms 才等于桌面端的「查这个词」；短按仍然是跳时间。
-        // 注意安卓 WebView 会在长按识别时发 pointercancel，所以 touch 序列不跟着取消定时器；
+        // 触屏没有 alt/右键，长按才等于桌面端的「查这个词」；短按仍然是跳时间。
+        // 阈值要压过 Chromium 自己的长按识别（约 500ms），否则手柄会在我们清完选区之后再画上去。
+        // 安卓 WebView 长按识别时会发 pointercancel，所以 touch 序列不跟着取消定时器；
         // 手指抖动会带出大量 touchmove，位移超过 10px 才认为是在滚动。
         let px = 0, py = 0;
         const press = e => {
@@ -70,7 +76,7 @@ function subtitleCueNode(host, cue, ci) {
           sp._press = setTimeout(() => {
             sp._press = 0; sp.dataset.looked = '1';
             subtitleOpenWord(host, w.t);
-          }, 450);
+          }, 560);
         };
         const release = () => { if (sp._press) { clearTimeout(sp._press); sp._press = 0; } };
         const drift = e => {

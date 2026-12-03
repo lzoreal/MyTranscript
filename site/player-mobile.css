@@ -1908,8 +1908,19 @@ body.player-open .dock {
 .word-sense i { margin-right: 6px; font-style: normal; color: var(--variant); }
 .chapter-list { display: flex; flex-direction: column; }
 .chapter-item { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
-.study-tabs { display: flex; gap: 8px; padding: 4px 16px 10px; overflow-x: auto; scrollbar-width: none; }
-.study-tabs button { min-height: 34px; padding: 0 14px; border-radius: var(--r-full); background: var(--surface-2); font-size: 13px; font-weight: 600; white-space: nowrap; }
+/* 六个 tab 在 360dp 下排不下一行（生词本会被挤出右边界，横滑又不明显），
+   改成按宽度换行；chip 底色用 ink 7% 才有块感，surface-2 在本主题里和背景分不开。 */
+.study-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 16px 10px; }
+.study-tabs button {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .study-tabs button.active { background: var(--accent-container); color: var(--accent-ink); }
 .study-section { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .study-section p { font-size: 14px; line-height: 1.6; }
@@ -2590,8 +2601,17 @@ body.player-open .dock,
   border-color: var(--line);
 }
 
-/* 长按单词 = 查词：别让系统再弹「复制/全选」气泡把人拦住 */
-#transcript .word { -webkit-touch-callout: none; }
+/* 长按单词 = 查词：光靠 560ms 阈值拦不住系统——Chromium 500ms 就把整句变成可选中文本，
+   接着弹出「复制 / 全选 / 网页搜索」并画出两个选区手柄，我们的词义卡反而被压在下面。
+   手机端逐字稿根本不需要原生选择（复制另有人口），整段禁掉 user-select，
+   系统就不会进入选择态，长按只会落到我们的定时器上。 */
+#transcript .word,
+#transcript .cue,
+#transcript .cue-text {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
 
 /* 生词本 / 复习卡：桌面那套写在 player.css（.study-vocab 的卡框、small 独占一行），
    手机端吃不到，一个词条会被压成「reporting学习中To relate…例：…本地文件 · episode」一整段。 */
@@ -2608,7 +2628,44 @@ body.player-open .dock,
 .study-vocab > em { font-style: normal; font-size: 12px; color: var(--variant); }
 .study-vocab > small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.6; color: var(--on-surface-variant); }
 .study-vocab > .study-badge { justify-self: start; margin: 2px 0; }
+/* 徽标在手机端只有描边、字号靠 --fs-micro（player.css 的变量），这里给实底药丸 */
+.study-badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--variant);
+  font-size: 11px;
+  line-height: 1.6;
+}
 .study-vocab > .study-actions { margin-top: 6px; }
+
+/* 词义卡底部状态行（学习中/已掌握/忽略/＋生词本）：整行规约只写在 player.css，
+   手机端 --ctl-h-xs、--fs-micro、--line2 都没定义，四个按钮退化成纯文字挤成一串。 */
+.word-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.word-status button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--variant);
+  font-size: 12.5px;
+}
+.word-status button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--on-surface);
+}
+.word-status .study-badge { align-self: center; }
 
 .study-review-word { margin: 10px 0 4px; font-size: 22px; font-weight: 650; letter-spacing: .01em; color: var(--on-surface); }
 .study-review-meta { font-size: 12px; line-height: 1.5; color: var(--variant); }

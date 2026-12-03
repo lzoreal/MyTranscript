@@ -194,6 +194,30 @@ libsherpa-onnx-c-api.so + libonnxruntime.so（arm64-v8a / x86_64）
   - 未覆盖：整集摘要 / 问答的实际生成依赖在线模型 key，本轮只验到「未配 key 时的缓存未命中提示 + 入口齐备」。
   - 顺带修：学习面板标题预览按 34 字符硬截，会出现「Hillary Clinton i」这种半截词，改成按词边界截断 + 省略号。
 
+- [x] **P2-13 360dp 竖屏下学习面板 tab 溢出，「生词本」点不到**（真机发现，2026-12-03）
+  - 现象：MuMu 切 360dp × 640dp 竖屏（`wm density 480`，physical 1080×1920）后，学习面板 tab 行只显示 5 个 chip，第 6 个「生词本」被挤出右边界；`.study-tabs` 的 `overflow-x: auto` 在 WebView 里横滑不跟手，等于生词本不可达。
+  - 根因：tab 行是单行 `nowrap`，360dp 宽度放不下六个 chip；chip 底用的是 `var(--surface-2)`，本主题下与背景分不开，chip 看着像纯文本。
+  - 实现：`.study-tabs { flex-wrap: wrap }`、去掉 `overflow-x`；chip 补 `1px var(--line)` 描边 + `color-mix(ink 7%)` 底。
+  - 验收：六个 chip 自动两行（当前句/整集/问答/复习 1 + 练习/生词本），生词本可达且词条卡正常（`24-portrait-*.png`、`29-portrait-vocab.png`）。
+
+- [x] **P2-14 长按查词被系统原生文本选择抢走，词义卡出不来**（真机发现，2026-12-03）
+  - 现象：长按正文单词 → 整句变蓝底（「And」被选中），浮出「复制 / 全选 / 网页搜索」气泡和两个灰色选区手柄，词义卡不出现；手柄还会盖在卡标题上。
+  - 根因：只调长按阈值治不了根本。Chromium 约 500ms 就把文本变成可选中状态并画选区与手柄，我们的定时器（450→560ms）抢不过它，`getSelection().removeAllRanges()` 也只能清一次。
+  - 实现：手机端对 `#transcript .word / .cue / .cue-text` 直接 `-webkit-user-select: none`（逐字稿不需要原生选择），系统不进入选择态，长按只落到我们的定时器；阈值提到 560ms；`subtitleOpenWord()` 打开前清选区、90ms 后再清一次，兜住桌面 alt+click / 右键。
+  - 取舍：手机端不能再长按选中复制逐字稿文本，复制走词义卡「本集出现」、学习面板与导出入口。
+  - 验收：长按直接出词义卡，无系统气泡、无蓝底、无手柄（`30-portrait-word-card.png`）。
+
+- [x] **P2-15 词义卡底部状态行在手机端挤成一串**（真机发现，2026-12-03）
+  - 现象：`学习中已掌握忽略＋ 生词本` 连成一片纯文字，看不出是四个按钮。
+  - 根因：`.word-status` 的 flex 布局与按钮样式只写在 `player.css`，手机端 `--ctl-h-xs`、`--fs-micro`、`--line2` 都没有定义，整行退化成裸文本。
+  - 实现：`player-mobile.css` 补 `.word-status`（flex-wrap、gap 6px、顶部细线、32px 高 999px 圆角胶囊、accent 16% 选中底）。
+  - 验收：四枚胶囊 + 分割线，选中态有描边与底色差异（`30-portrait-word-card.png`）。
+
+- [x] **360dp 竖屏整套复查（真机验收，2026-12-03）**
+  - 切竖屏：MuMu 的 `cmd window user-rotation` / `tool func rotate` / `wm size` 全部无效，可行路径是 `MuMuManager setting -v 0 -k resolution_mode -val phone.1` → shutdown → launch，再 `adb shell wm density 480`（`sw360dp w360dp h640dp`、`ROTATION_0`）。
+  - 结论：首页 / 播放页 / 阅读排版面板 / 工具面板在 360dp 都排得开；顶栏四个入口（← 主页 / 剧集 / 笔记 / 精听）全在，**没有挤压**（与早前 Edge headless 360×780 量到的「精听被挤出」不一致，以真机为准）。
+  - 六卡竖屏验收：当前句 `24-portrait-current.png`、整集 `25-portrait-episode.png`、问答 `26-portrait-ask.png`、练习 `27-portrait-practice.png`、复习 `28-portrait-review.png`、生词本 `29-portrait-vocab.png`；词义卡 `30-portrait-word-card.png`。
+
 - [ ] **P2-5 模型加速**：QNN/NNAPI 作为可选后端，按 SoC 分发；参考 TaoSheng，但不要放进第一版。
   - 探查（2026-12-03）：随包 endor/sherpa-android/*/libsherpa-onnx-c-api.so 里确实带 
 napi / qnn 两个 provider 名，但 QNN 要求 --provider=qnn + 专用离线 transducer 产物（*.qnn-context-binary 或 *.so），每个 SoC 都要单独转模型；NNAPI 在 Android 15（API 35）已弃用，且 x86_64 模拟器上是软件翻译，测不出真实收益。结论：没有 arm64 真机前不动，仍按「不放进第一版」处理。
