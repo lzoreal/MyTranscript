@@ -2,6 +2,8 @@
 
 给在本仓库里工作的 AI/人类协作者的作业说明。背景与数据流细节见 [docs/handover.md](docs/handover.md)。
 
+本机工具链（Python/Rust/NDK/JDK 的绝对路径、MuMu adb 与 360dp 竖屏切法、本机出包与门禁命令）见 `LOCAL-TOOLCHAIN.md`（已在 `.gitignore` 里忽略，不随仓库分发）。
+
 ## 这个仓库做什么
 
 把 14 个英文播客做成"带字幕的增强版 RSS"，发布到 GitHub Pages：
