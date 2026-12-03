@@ -4312,7 +4312,7 @@ test_folia_playing_tile_mark_is_an_overlay_border` 锁覆盖层描边、禁回 i
 
 | 来源 | 条数 | 说明 |
 | --- | --- | --- |
-| 用户自己删的 rar / 游戏包 | 5 | 占 6.4 GB 里的 6.1 GB（2 月、6 月各一次） |
+| 用户自己删的 rar / 游戏包 | 5 | 元数据里记的逻辑大小最大（3.8 GB 的 rar、1.9 GB 的游戏目录），但实际数据早已不在（见下） |
 | `AppData\Local\Microsoft\OneAuth` | 1579 | 微软账户/Edge 的 token 临时文件，几乎每小时一批，属后台噪声 |
 | `C:\cargo-target-myt` 指纹小文件 | 250 | 11-30 那次 `CARGO_TARGET_DIR` 指到盘根的事故残尾，合计约 0 MB |
 | `D:` 回收站 | 2 | 一个 `.git/index.lock` 和一个 11 月的 edge-cdp 临时目录 |
@@ -4327,3 +4327,9 @@ test_folia_playing_tile_mark_is_an_overlay_border` 锁覆盖层描边、禁回 i
 （在 `C:\` 根建临时文件直接 Access denied，虽然 SID 目录 ACL 上是 FullControl），
 所以清空回收站这件事只能由用户自己执行，不要试图用计划任务/提权 COM 绕。
 `Clear-RecycleBin -Force` 在这种受限 token 下也会「成功返回但一条没删」，别被它的退出码骗了。
+
+**更正（12-04 晚）**：一直说的「6.45 GB」是 `$I` 元数据里记的逻辑大小，不是磁盘占用。
+用户清空后实测：C 盘回收站 `$I` 2103 个、`$R` **0 个**、整目录实际占用 0.45 MB，
+C: 可用空间前后没变——**数据文件早就不在了，只剩孤儿元数据**，Explorer 不显示，也不必清。
+今后统计回收站体积要数 `$R`，别数 `$I`；`$I` 只用来还原「谁删了什么、什么时候删的」。
+D 盘回收站另有 2 条真实条目（`.git/index.lock` + 一个 edge-cdp 临时目录，共 0.17 MB）。
