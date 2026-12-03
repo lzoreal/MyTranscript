@@ -143,6 +143,12 @@ libsherpa-onnx-c-api.so + libonnxruntime.so（arm64-v8a / x86_64）
   - 验收（Edge headless + CDP，Android UA 412×915，MuMu 关闭时代用）：移动 UA 点 `#play` → `#drawer` 计算样式 `display:none`、hash 跳 `#/library`；桌面 UA 仍 `on=true` 正常开抽屉。工具面板 `.dstile svg` 计算样式 `fill:none / stroke:rgb(...) / 26px`，pill `nowrap` 单行。截图 `07-mobile-drawer-fixed.png`、`08-mobile-tools-sheet.png`。
   - 踩坑：`Start-Process -ArgumentList` 会把含空格的 `--user-agent=` 拆散，UA 必须走 CDP `Emulation.setUserAgentOverride`；`--dump-dom` 在 headless 下常空返/卡死，用 `Runtime.evaluate` + `Page.captureScreenshot`。
 
+- [x] **P2-7 底部面板内部结构**（详情 / 阅读排版 / 章节，2026-12-03）
+  - 现象：三个面板能弹出，但内部结构全散。`#details` 的 `Episode notes`、标题、统计格、偏移行、配色 swatch 全是裸文本，内容还溢出面板；`#chapterSheet` 的「章节 / 无章节 / ✕」挤成一行；`#typeSheet` 的「实验数据」行把标签、两个按钮和说明挤成竖排；三个面板的关闭按钮都渲染成黑色实心块（`.btn-ico` 在桌面靠各组件写 `stroke`，手机端没有）。
+  - 实现：`player-mobile.css` 新增 11.7 段，按手机节奏重排——`#details` 改 `flex` + `8px 16px` 内边距 + `max-height: 86dvh` 内部滚动；`.dhead2` 回 flex 行、`.dtitle` 19px、`.dstats` 四宫格（`--surface-2` 圆角块）、`.drow` 双列网格 + 36px 输入/下拉（下拉 `min-width: 132px`，否则「当前句居中」被截成「当前」）、`.swatch` 竖排色卡并补回 6 组 `--sw-bg/--sw-accent`（桌面那份在 player.css 里，手机读不到）；`.chapter-sheet/.study-sheet/.word-panel header` 补 flex 行 + 36px 圆形关闭按钮；`.typesheet .importrow` 改 `flex column`（标签、按钮、说明三行）；所有面板 `.btn-ico/.iconbtn svg` 统一 `fill:none;stroke:currentColor;stroke-width:1.8`；`.typesheet/.chapter-sheet/.study-sheet/.word-panel` 加 `max-height: 86dvh; overflow-y:auto`。
+  - 验收（Edge headless + CDP，Android UA 412×915）：`details` 的 `dhead2` 为 flex、`dstats` 为 grid、关闭按钮 `blackSvg` 计数 0；`typeSheet` 实验数据三行排开、×  可见；`chapterSheet` 头部 flex 56px、标题与关闭分开。截图 `09-mobile-details-sheet.png`、`10-mobile-type-sheet.png`、`11-mobile-chapter-sheet.png`。
+  - 未覆盖：`#studySheet`（要当前句才开）与 `#wordPanel`（要词级稿）在无字幕数据时打不开，只核到 header 的计算值，等内容就绪再补图。
+
 - [ ] **P2-5 模型加速**：QNN/NNAPI 作为可选后端，按 SoC 分发；参考 TaoSheng，但不要放进第一版。
 
 ## 七、CI 与验收

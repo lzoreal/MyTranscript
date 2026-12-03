@@ -3957,3 +3957,26 @@ Android UA、`setDeviceMetricsOverride(412×915, mobile:true)`，本地 `python 
 
 证据图：`docs/design-pass-assets/android-p2-2026-12-03/07-mobile-drawer-fixed.png`、
 `08-mobile-tools-sheet.png`。清单里登记为 P2-6。
+
+### 安卓：底部面板的内部结构也要在 phone 端重写一遍（2026-12-03）
+
+`data-ui="mobile"` 下 `player.css` 整张不生效，这条不只坑按钮和图标，**面板里的排版也一起没了**。
+`#details`（剧集信息）最典型：`Episode notes` 标题行、标题、四个统计格、偏移/滚动策略行、
+深色浅色色卡、逐词图例在桌面上都是逐组件写的，手机上全退化成一条条裸文本，还溢出面板。
+同样的还有 `#chapterSheet` 的「章节 / 当前章节 / ✕」被挤成一行、`#typeSheet` 的「实验数据」行。
+
+`player-mobile.css` 11.7 段按手机节奏重排了一遍，几个要点：
+
+- 面板自己给 `max-height: 86dvh; overflow-y: auto;`，不然内容一多就顶出屏幕；
+- `.drow` 里那个滚动策略 `<select>` 要给 `min-width: 132px`，否则「当前句居中」被截成「当前」；
+- `.swatch` 的配色来自 `--sw-bg/--sw-accent`，这组变量只写在 `player.css` 的 `data-theme` 选择器上，
+  手机端必须照抄，否则六个色卡是同一个灰渐变；
+- `.btn-ico { fill:none; stroke:currentColor; stroke-width:1.8 }` 一条通吃所有面板的关闭按钮，
+  别再一个组件一条；
+- `#studySheet`（要当前句）和 `#wordPanel`（要词级稿）在无字幕数据时打不开，验证时只能核 header。
+
+**验证环境两个坑**（都是 headless Edge + CDP）：
+1. **每次必须新 profile**：复用旧 profile 时浏览器会用 HTTP 缓存里的旧 `player-mobile.css`，
+   改了 CSS 却量到旧值（`select` 宽度一直是 48% 的旧规则），极易误判成"没生效"。
+2. **进程会在命令结束后被回收**：`Start-Process` 起的 Edge 在 PowerShell 调用返回后就被杀掉，
+   所以「起 Edge → 跑探针 → 截图 → 关 Edge」必须写在同一次调用里，不能分两次。

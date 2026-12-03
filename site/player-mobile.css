@@ -2428,3 +2428,123 @@ body.msheet-open .msheet-panel { transform: none; }
 /* player-mobile.css 只在 data-ui="mobile" 时加载，所以这里不需要再套壳判断。 */
 #drawer,
 .scrim { display: none !important; }
+
+/* 11.7 播放器底部面板：详情 / 章节 / 类型 / 学习 / 生词
+   这些面板共用 .anim-sheet 壳子，内部结构（封面行、统计格、配色 swatch、章节头、关闭按钮）
+   在桌面是按 .details / .chapter-sheet / .typesheet 逐组件写的，手机端整张 player.css 失效后
+   就散成纯文本。这里按手机节奏重排一遍。 */
+
+#details {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 16px calc(16px + var(--safe-b));
+  max-height: 86dvh;
+  overflow-y: auto;
+}
+#details .dhead2 { display: flex; align-items: center; gap: 8px; padding: 2px 0 8px; }
+#details .dhead2 h3 {
+  margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .16em;
+  text-transform: uppercase; color: var(--variant);
+}
+#details .dhead2 .spacer { flex: 1; }
+#details .dtitle {
+  margin: 2px 0 4px; font-size: 19px; line-height: 1.35; font-weight: 650;
+  color: var(--on-surface);
+}
+#details .dmeta { margin-bottom: 12px; font-size: 12px; color: var(--variant); }
+#details .dstats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px; }
+#details .stat { padding: 8px 10px; border-radius: var(--r-m); background: var(--surface-2); min-width: 0; }
+#details .stat b {
+  display: block; font-size: 17px; font-weight: 650; line-height: 1.2;
+  color: var(--on-surface); font-variant-numeric: tabular-nums;
+}
+#details .stat span { font-size: 10.5px; color: var(--variant); }
+#details .status { margin-bottom: 10px; font-size: 12px; color: var(--variant); }
+#details .drow {
+  display: grid; grid-template-columns: 1fr auto; align-items: center;
+  gap: 8px 10px; margin-bottom: 12px;
+}
+#details .drow label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--variant); }
+#details .drow input[type="number"] {
+  width: 76px; height: 36px; padding: 0 8px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--surface-2); color: var(--on-surface); font-size: 14px;
+}
+#details .drow select {
+  min-width: 132px; max-width: 52%; height: 36px; padding: 0 10px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--surface-2); color: var(--on-surface); font-size: 13px;
+  text-overflow: ellipsis;
+}
+#details .drowActions { grid-column: 1 / -1; display: flex; gap: 16px; }
+#details .drow.themes { grid-template-columns: auto minmax(0, 1fr); }
+#details .swatches { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+#details .swatch {
+  display: inline-flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 5px 7px; border-radius: 12px; background: var(--surface-2);
+  font-size: 10.5px; color: var(--variant);
+}
+#details .swatch .sw-cap {
+  width: 34px; height: 22px; border-radius: 6px;
+  background: linear-gradient(135deg, var(--sw-bg, var(--surface-3)), var(--sw-accent, var(--accent)));
+}
+#details .swatch[aria-checked="true"] { box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent-ink); }
+#details .legend {
+  margin-top: 2px; padding-top: 10px; border-top: 1px solid var(--line);
+  font-size: 11.5px; line-height: 1.7; color: var(--variant);
+}
+/* swatch 的配色来自桌面那份 data-theme 变量，这里照抄，否则色块全是同一个灰 */
+#details .swatch[data-theme="plate"] { --sw-bg: #15140f; --sw-accent: #c8b98f; }
+#details .swatch[data-theme="spotify"] { --sw-bg: #121212; --sw-accent: #1db954; }
+#details .swatch[data-theme="console"] { --sw-bg: #0f1112; --sw-accent: #d8a33c; }
+#details .swatch[data-theme="prototype"] { --sw-bg: #f5f6fb; --sw-accent: #6558ee; }
+#details .swatch[data-theme="apple"] { --sw-bg: #ffffff; --sw-accent: #7d2bbd; }
+#details .swatch[data-theme="news"] { --sw-bg: #faf8f3; --sw-accent: #8a5a15; }
+
+/* 这几个面板在桌面上靠 .anim-sheet 的固定高度吃住内容，手机上内容一多就顶到屏幕外：
+   统一给个可视高度上限 + 内部滚动，标题栏留在顶部不滚。 */
+.typesheet,
+.chapter-sheet,
+.study-sheet,
+.word-panel { max-height: 86dvh; overflow-y: auto; overscroll-behavior: contain; }
+
+/* 章节 / 学习 / 生词：header 在桌面是 flex 行，手机端没有规则就被挤成一串 */
+.chapter-sheet header,
+.study-sheet header,
+.word-panel header { display: flex; align-items: center; gap: 10px; padding: 12px 16px 8px; }
+.chapter-sheet header span,
+.study-sheet header span {
+  font-size: 11px; font-weight: 700; letter-spacing: .16em;
+  text-transform: uppercase; color: var(--variant);
+}
+.chapter-sheet header b,
+.study-sheet header b {
+  flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600;
+  color: var(--on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.word-panel header strong { flex: 1; min-width: 0; font-size: 16px; font-weight: 650; color: var(--on-surface); }
+.chapter-sheet header button,
+.study-sheet header button,
+.word-panel header button {
+  flex: 0 0 auto; width: 36px; height: 36px; display: grid; place-items: center;
+  border-radius: var(--r-full); background: var(--surface-2); color: var(--on-surface); font-size: 15px;
+}
+
+/* 阅读排版里的「实验数据」行：标签一宽就把两个按钮和说明挤成竖排 */
+.typesheet .importrow {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+}
+.typesheet .import-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.typesheet .import-actions .textbtn { padding: 4px 6px; font-size: 12px; }
+.typesheet .import-note { margin-top: 2px; font-size: 11.5px; line-height: 1.55; color: var(--variant); }
+.typesheet .import-note.on { color: var(--accent-ink); }
+.typesheet .import-note.err { color: var(--warn); }
+
+/* 所有面板的关闭按钮：桌面把描边写在各组件上（.dhead2 .iconbtn svg 等），手机端会退回 SVG 默认
+   fill:black，看着是个黑疙瘩。这里统一按描边画。 */
+.btn-ico,
+.iconbtn svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
