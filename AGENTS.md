@@ -103,6 +103,10 @@ node scripts/check_ui.mjs --launch --update-baseline  # 接受当前布局为新
 
 # 主题 CSS 的「状态样式能不能赢」：算权重，不让 .is-* / :hover 被基础规则盖掉
 node scripts/check_theme_specificity.mjs            # 默认扫 themes/，失败退出码 1
+
+# 编译前后对比回收站条目：证明构建没往里扔东西（有新条目 → 退出码 1 并列出原始路径）
+pwsh -File scripts/check_recycle_quiet.ps1 -Snapshot
+pwsh -File scripts/check_recycle_quiet.ps1 -Check
 ```
 
 本地跑真实转写要用 Python 3.10（3.14 上装不了 faster-whisper）：
@@ -139,6 +143,8 @@ WHISPER_MODEL="D:/tmp/tmlt-align/ct2-turbo" \
 | 本地 `cargo build` 把 target 留在仓库内 `target/` 时，`proc-macro2` / `thiserror` / `anyhow` 的 build script 反复报 `Failed to clean up ...\out\probe: 目录不是空的 (os error 145)`，手动删得掉、编译期又长回来（目录被实时监听/杀软占用），降并发、重试都无效 | 本地验收编译把 `CARGO_TARGET_DIR` 放到仓库外临时盘（如 `%TEMP%\myt-target`）；用 `Remove-Item` 直删产物，不进回收站；正式出包仍只走 Actions |
 | 主题 CSS 里的状态规则（`.is-idle` / `:hover`）悄悄输给基础规则：`97a99f67` 把 `body.nav-auto-idle:not(.nav-collapsed) .sidebar`（4 class + 2 元素）改成 `.sidebar.is-idle`（3 class + 1 元素），整条被基础规则盖掉，侧栏静置不再收起——源码看着全对，计算样式纹丝不动 | 状态规则重复基础规则的前缀（同权重靠后出现才赢）；提交前跑 `node scripts/check_theme_specificity.mjs` |
 | 想在主题 CSS 里用 `@layer` 分层解决权重：**不行**。`site/player.css` 的 `html[data-theme="…"] .sidebar` 是未分层样式，未分层永远压过分层，主题规则整体失效（实测：`@layer` 里的规则改了背景/内边距，计算样式一个字节都没变） | 层叠顺序只能靠「同前缀 + 顺序」，用上面的权重脚本兜住；真要分层得把站点 CSS 一起分层，属于大改 |
+| 「编译完回收站一堆垃圾」：查证 2200 条元数据后确认与构建无关（大头是用户自己删的包 + OneAuth 每小时产生的 token 临时文件；`C:\cargo-target-myt` 只剩 250 个指纹小文件） | 用 `pwsh -File scripts/check_recycle_quiet.ps1 -Snapshot/-Check` 拿证据，别靠观感 |
+| agent 的 shell 对 `C:\` 根与 `C:\$Recycle.Bin` 没有写权限（ACL 上是 FullControl 也白搭），`Clear-RecycleBin -Force` 会「成功返回、一条没删」 | 清空回收站交给用户自己做；不要用计划任务/提权 COM 绕过写限制 |
 
 ## 改动完成后
 

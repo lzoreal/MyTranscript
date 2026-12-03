@@ -4305,3 +4305,25 @@ test_folia_playing_tile_mark_is_an_overlay_border` 锁覆盖层描边、禁回 i
 ——计算结果 `rgba(0,0,0,0)`、`padding-bottom: 0px`，一个字节没变；同一条规则去掉 `@layer` 立刻生效。
 要用 `@layer` 必须把整个站点 CSS 一起分层，代价和风险都远超收益，所以改为
 「状态规则重复基础规则前缀 + 权重脚本兜住」。
+
+## 2026-12-04 · 「编译完回收站一堆垃圾」的查证与守卫
+
+用 `$I*` 元数据（原始路径 + 删除时间）把回收站 2200 条全量归类，结论是编译不产生回收站条目：
+
+| 来源 | 条数 | 说明 |
+| --- | --- | --- |
+| 用户自己删的 rar / 游戏包 | 5 | 占 6.4 GB 里的 6.1 GB（2 月、6 月各一次） |
+| `AppData\Local\Microsoft\OneAuth` | 1579 | 微软账户/Edge 的 token 临时文件，几乎每小时一批，属后台噪声 |
+| `C:\cargo-target-myt` 指纹小文件 | 250 | 11-30 那次 `CARGO_TARGET_DIR` 指到盘根的事故残尾，合计约 0 MB |
+| `D:` 回收站 | 2 | 一个 `.git/index.lock` 和一个 11 月的 edge-cdp 临时目录 |
+
+机制上：`cargo` / `rustc` 删旧产物走 `unlink`，`Remove-Item` 直接永久删除，都不进回收站；
+只有走 shell `IFileOperation` 的删除（资源管理器、部分应用自己的清理）才进 `$Recycle.Bin`。
+
+新增 `scripts/check_recycle_quiet.ps1`：`-Snapshot` 记基线、`-Check` 比对，
+有新条目就打印原始路径并以 1 退出。实测（临时文件走 `SendToRecycleBin` 删除）能准确报出那一条。
+
+**环境限制（重要）**：agent 的 shell 对 `C:\` 根和 `C:\$Recycle.Bin` 没有写权限
+（在 `C:\` 根建临时文件直接 Access denied，虽然 SID 目录 ACL 上是 FullControl），
+所以清空回收站这件事只能由用户自己执行，不要试图用计划任务/提权 COM 绕。
+`Clear-RecycleBin -Force` 在这种受限 token 下也会「成功返回但一条没删」，别被它的退出码骗了。
