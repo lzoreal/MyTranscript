@@ -40,6 +40,7 @@ mod punct;
 mod punct;
 mod translate;
 mod video_asr;
+mod radio;
 #[cfg(target_os = "android")]
 mod android_bridge;
 #[cfg(target_os = "android")]
@@ -958,6 +959,18 @@ async fn captions_set_zh(app: tauri::AppHandle, on: bool) {
     set_caption_zh(&app, on);
 }
 
+// 电台字幕会临时打开中文翻译；关掉时要还原用户原来在字幕插件里选的开关，
+// 所以得能读当前值，不能只写不读。
+#[tauri::command]
+fn captions_zh_state(app: tauri::AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    let zh = *state
+        .captions_zh
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    zh
+}
+
 #[tauri::command]
 async fn captions_set_opacity(app: tauri::AppHandle, alpha: f64) {
     let state = app.state::<AppState>();
@@ -1455,6 +1468,7 @@ pub fn run() {
             models::asr_close,
             open_mini,
             close_mini,
+            radio::radio_icy_now,
             mini_tint,
             mini_fit,
             captions_start,
@@ -1469,6 +1483,7 @@ pub fn run() {
             captions_export_vocab,
             captions_translate,
             captions_set_zh,
+            captions_zh_state,
             captions_set_commit,
             captions_stop,
             captions_active,

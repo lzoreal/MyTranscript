@@ -50,6 +50,10 @@
   .track::before{content:"";position:absolute;left:0;right:0;height:3px;border-radius:2px;background:var(--line)}
   .fill{position:relative;height:3px;border-radius:2px;background:var(--accent);width:0}
   .empty .txt strong{color:var(--muted);font-weight:500}
+  /* 直播态：没有时间轴也没有上下集，底栏整条收掉，只留一个大一点的播放键。 */
+  body.live .foot{display:none}
+  body.live .ctl{padding-bottom:8px}
+  body.live .ctl .play{flex:1 1 100%;font-size:14px}
   /* 字幕区：跟着播放位置走，句间停顿保持上一句；实时识别开启时显示识别输出。 */
   .cap{padding:3px 10px 0;border-top:1px solid var(--line);margin-top:3px;min-width:0}
   .cap[hidden]{display:none}
@@ -97,8 +101,7 @@
     <span id="pos">0:00</span>
     <div class="track" id="track"><div class="fill" id="fill"></div></div>
     <span id="dur">0:00</span>
-  </div>
-<script>
+  </div><script>
 (function () {
   const T = window.__TAURI__;
   const $ = (id) => document.getElementById(id);
@@ -208,6 +211,13 @@
     $('play').textContent = playing ? '❚❚' : '▶';
     $('play').title = playing ? '暂停' : '播放';
     $('play').setAttribute('aria-label', playing ? '暂停' : '播放');
+    // 直播：没有上下集、没有可跳的时间轴，只留播放/暂停。
+    const live = !empty && !!s.live;
+    document.body.classList.toggle('live', live);
+    $('prev').hidden = live;
+    $('next').hidden = live;
+    $('seekb').hidden = live;
+    $('seekf').hidden = live;
     $('prev').disabled = empty || !s.canPrev;
     $('next').disabled = empty || !s.canNext;
     $('seekb').disabled = empty;

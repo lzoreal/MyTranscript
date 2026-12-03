@@ -115,13 +115,14 @@ import { pause as transportPause, play as transportPlay, rate as transportRate, 
         meta: (state.show?.name || '') + (state.current.date ? ' · ' + formatDate(state.current.date) : ''),
         cover: img ? (smallArtwork(img) || img) : '',
         pos: audio.currentTime || 0,
-        dur: audio.duration || 0,
+        dur: Number.isFinite(audio.duration) ? audio.duration : 0,
         playing: !audio.paused,
         canPrev: index > 0,
         canNext: index >= 0 && index < list.length - 1,
         cap,
         capZh,
         capLive,
+        live: !!state.stream,
         steps: { back: 15, fwd: 30 },
         theme,
       });
@@ -132,8 +133,9 @@ import { pause as transportPause, play as transportPlay, rate as transportRate, 
     if (p.cmd === 'toggle') { transportToggle(); }
     else if (p.cmd === 'prev') stepEpisode(-1);
     else if (p.cmd === 'next') stepEpisode(1);
-    else if (p.cmd === 'seekRel') jump(Number(p.value) || 0);
+    else if (p.cmd === 'seekRel') { if (!state.stream) jump(Number(p.value) || 0); }
     else if (p.cmd === 'seekTo') {
+      if (state.stream) return;
       const dur = audio.duration || 0;
       if (dur > 0) { rawSeek(Math.max(0, Math.min(1, Number(p.value) || 0)) * dur); paint(true); }
     }

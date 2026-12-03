@@ -91,6 +91,15 @@ const LIVE_HOST = (() => {
     offlineSkipLoad: key => call('offline_skip_load', { key }),
     offlineList: () => call('offline_list', {}),
     offlineRemove: key => call('offline_remove', { key }),
+    // 电台「台上在播」：Rust 侧读 ICY 头，浏览器拿不到 icy-metaint。
+    radioIcy: url => call('radio_icy_now', { url }),
+    // 电台实时字幕：走桌面已有的系统内录（WASAPI loopback）+ 悬浮字幕窗。
+    captionsStart: () => call('captions_start', {}),
+    captionsStop: () => call('captions_stop', {}),
+    captionsActive: () => call('captions_active', {}),
+    // 字幕窗的中文翻译开关（overlay 的 zh 参数由它决定）。
+    captionsSetZh: on => call('captions_set_zh', { on }),
+    captionsZhState: () => call('captions_zh_state', {}),
     pluginList: () => call('plugin_list', {}),
     pluginSetEnabled: (id, enabled) => call('plugin_set_enabled', { id, enabled }),
     pluginOpenDir: () => call('plugin_open_dir', {}),

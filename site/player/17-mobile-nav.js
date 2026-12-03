@@ -21,6 +21,7 @@ const NAV_DESTS = [
   { id: 'home', label: '首页', icon: 'i-home' },
   { id: 'library', label: '播客', icon: 'i-library' },
   { id: 'discover', label: '发现', icon: 'i-spark' },
+  { id: 'radio', label: '电台', icon: 'i-radio' },
   { id: 'search', label: '搜索', icon: 'i-search' },
   { id: 'inbox', label: '收件箱', icon: 'i-inbox' },
   { id: 'queue', label: '队列', icon: 'i-queue' },
@@ -38,7 +39,7 @@ const NAV_DESTS = [
 // sheet 里除插件外的分组
 const SHEET_GROUPS = [
   { title: '收听', ids: ['inbox', 'queue', 'history', 'favorites', 'bookmarks', 'notes', 'stats'] },
-  { title: '资料与工具', ids: ['local', 'downloads', 'listening', 'settings'] },
+  { title: '资料与工具', ids: ['radio', 'local', 'downloads', 'listening', 'settings'] },
 ];
 
 function navDest(id) {

@@ -613,7 +613,7 @@ function syncMini() {
     $('miniCover').innerHTML = (img ? '<img src="' + esc(coverSrc(img, 128)) + '"' + coverAttrs(img, 128) + ' alt="" decoding="async" referrerpolicy="no-referrer" onerror="__coverErr(this)">' : '') +
       '<span>' + esc(initialsOf(state.show?.name || '')) + '</span>';
   }
-  const duration = audio.duration || 0;
+  const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
   const current = audio.currentTime || 0;
   const pct = duration > 0 ? Math.min(100, current / duration * 100) : 0;
   const bucket = Math.round(pct * 10);
@@ -621,7 +621,9 @@ function syncMini() {
     miniPctBucket = bucket;
     $('miniFill').style.width = pct + '%';
   }
-  const timeText = fmt(current) + ' / ' + fmt(duration);
+  // 直播没有总时长：连接中 / 已暂停 / 直播中三态，跟 20-radio 的 ticker 用同一套文案。
+  const liveText = !state.stream ? '' : (audio.readyState === 0 ? '连接中…' : (audio.paused ? '直播已暂停' : '直播中 · LIVE'));
+  const timeText = state.stream ? liveText : fmt(current) + ' / ' + fmt(duration);
   if (timeText !== miniTimeText) {
     miniTimeText = timeText;
     $('miniTime').textContent = timeText;

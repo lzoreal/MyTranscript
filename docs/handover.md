@@ -4014,6 +4014,112 @@ SHA-256 `35626767118E58D5BF6B4D6E3779BEA366BDAF44F33FCAC159ECEA808B27FFC2`。这
 且 x86_64 模拟器上是软件翻译、量不出真实收益。没有 arm64 真机之前不动这块，仍按清单里
 「不放进第一版」处理。
 
-**2026-12-03 19:13 重新出包**：删 fingerprint 后 `.so` 19:13:31 重链，APK 63,319,498 B，
-SHA-256 `8E30B561C68D49893549FC216325DBE433267D2CCB9F906ED65EE3702EA9EE7D`。这一版含
-P2-6/P2-7 的手机壳修复 + P2-8 的顶栏/传输条留白，MuMu 横屏回归通过。
+**2026-12-03 20:41 重新出包（本轮最终）**：删 fingerprint 后 `.so` 20:41 重链，APK 63,368,650 B，
+SHA-256 `3E01C7AC27C855B6EED4DC77EC12D04DC55EDB38108A085E3E4B5B41E8E305C3`。这一版含
+P2-6 → P2-12 的全部手机壳修复（chrome 留白、面板实色、词义卡触屏、生词/复习卡样式、工具面板滚动）。
+
+### 安卓：三个「看起来是样式、其实是接线」的坑（2026-12-03 真机）
+
+1. **令牌带 alpha ≠ 规则缺失**。主题把 `--surface-1` 做成玻璃质感时，`background: var(--surface-1)`
+   在手机端（没有 `backdrop-filter` 兜底）就是全透，面板会「消失」在逐字稿上。修法是先铺
+   `background-color: var(--bg)` 再叠 `linear-gradient(var(--surface-1), var(--surface-1))`，
+   实色主题不受影响（`player-mobile.css` 11.9 段）。
+2. **`lazyFn('某层','某函数')` 要对着导出表核**。`12-subtitle.js` 曾把 `lookupWord` 绑到
+   `04-local-audio-plugin-host`，而 04 从来没导出这个名字——返回的是个永远抛错的桩，词义卡在任何平台
+   都打不开，而且不报错、只在点下去时静默失败。加跨片调用前先看目标层 `return {...}` 里有没有这个名字。
+3. **触屏没有 alt/右键，长按还会被系统抢走**。安卓 WebView 长按会先起文本选择并发 `pointercancel`：
+   定时器不能挂在 `pointercancel` 上清，要挂 `pointerup/touchend`（位移 >10px 才取消）；
+   触发后要置一个「刚查过词」的标记拦掉紧随的 `click`（否则会再 seek 一次），并
+   `getSelection().removeAllRanges()`，否则蓝底和选区手柄浮在词义卡上。
+
+**验学习面板要词级稿，网页版给不了**：`site/` 不带 subtitles/study 插件（`body` 恒 `subs-off study-off`），
+`subtitleKernel()` 为空、`cuesFromJson()` 直接抛错；feed 里 `podcast:transcript` 也不会被请求。
+走安卓的办法是「阅读排版 → 实验数据 → 导入 JSON / VTT」：把 `{audio_seconds, segments:[{start,end,text,words}], vtt}`
+push 到 `/sdcard/Download`，系统选择器选它即可，导入当场生效（不落盘，重启/重装就没了）。
+
+## 2026-12-03 · 网络电台（核心模块 20-radio.js，Windows/Android 共用）
+
+把 iOS 上 Radioo 那类「网络电台」做进播放器：侧栏多一个「电台」，点卡片就开始放公共台，
+底栏/药丸/迷你窗/媒体键照旧工作。它**不是插件**（插件默认不随应用安装，双端开箱即用做不到），
+是核心模块，靠 `hashchange` 自渲染进 `#page-radio`，`07-routes-pages.js` 没有分支。
+
+**文件**
+
+- `src/player-js/20-radio.js`：目录、搜索、收藏、历史、自建台、直播播放、底栏绘制、看门狗；
+- `site/radio.css`：卡片网格、骨架屏、正在直播条、`body.live-stream` 底栏直播态（含窄窗紧凑壳）；
+- `src/skeletons/base.html`：`#page-radio` 容器、侧栏入口、`#liveTag`；
+- `src/skeletons/{a,c}/shell.html`：变体侧栏入口（c 变体整体重排过序号）；
+- `05`：PAGE_NAMES/BACK_PAGES/SIDEBAR_TOP/SIDEBAR_META/MODULE_ROUTES + 三处单集逻辑守卫
+  （`applySkipRules`/`skipSilenceTick`/`markCurrentPlayed` 遇 `state.stream` 直接 return，
+  `seekBy` 同样挡住，键盘和插件路径不漏）；
+- `17-mobile-nav.js`：NAV_DESTS + SHEET_GROUPS；`09`：`#miniTime` 只在 `Number.isFinite` 时显示时长；
+  `10`：pushMini 带 `live` 与 `dur` 护栏、mini 的 seek 指令在直播态丢弃；
+- `site/mini.html`：直播态 `body.live` 收掉 ±秒/上下集/进度条，播放键拉满。
+
+**数据源**：`de1`/`de2.api.radio-browser.info`（`nl1` DNS 不通、`all` TLS 失败，别再试）。
+`/json/stations/search`，`limit=60&hidebroken=true&order=…`，加 `name=`/`countrycode=`/`tag=`。
+CORS 是 `*`，双端都不需要代理，`tauri.conf.json` 的 CSP 与 Rust 一行没改，
+`18-platform.js` 也没加能力键——电台不依赖任何新平台能力。
+
+**存储（都走 15-store 的 readJSON/writeJSON，没有版本迁移）**：`myt-radio-prefs`、`myt-radio-fav`、
+`myt-radio-history`、`myt-radio-mine`、`myt-radio-cache`（结果按参数缓存 6 小时，最多 12 组；
+失败回落 6 个内置公共台）。
+
+**播放模型**：复用宿主唯一 `<audio>`，写 `state.stream` + 一集伪 `current`（`kind:'radio'`,
+`duration:0`），`show` 写成「电台 · 直播」；同时清空 cues/nodes/skipPlan/adRanges/chapters、
+`audioKey=''`、bump `audioToken`。直播态靠 `body.live-stream` 切底栏；停止时用 `radioStore.prev`
+还原进来前那一集。
+
+**踩过的坑**
+
+- 修改 `site/**` 后必须重新 `cargo build --release` 才会进 exe（frontendDist 是打包嵌入的），
+  否则探针看到的是旧资源；
+- 底栏有两套壳（`#dock` 与窄窗的 `#miniPlayer`），直播态两套都要藏进度条/棋子，只改一套会露馅；
+- 切单集时 `loadstart` 可能早于 `state.current` 更新，单靠它摘不掉直播态；现在 `loadstart`
+  只认 `audio.dataset.ep`，另加 1 秒 ticker 兜底（`state.current.kind !== 'radio'` 即摘）；
+- 死链很多，但「连得慢」和「连不上」不是一个东西：watchdog 15 秒一轮、`networkState===2`
+  再等一轮（约 30 秒），实测 DLF 128k MP3 从点到出声要 17–18 秒；
+- `audio.duration` 在直播里是 `Infinity`，`|| 0` 会漏过去，一律 `Number.isFinite`。
+
+### 2026-12-03 · 电台 Premium 三件（在播 / 自建台 / 字幕入口）
+
+**台上在播（ICY，不做麦克风指纹）**
+
+- `apps/windows/src-tauri/src/radio.rs`：`radio_icy_now(url)`，reqwest 带 `Icy-MetaData: 1`，
+  读 `icy-metaint`/`icy-name`，`resp.chunk()` 凑够 `metaint + 1 + block` 再解析 `StreamTitle='…';`
+  （总限 10 秒、每块 4 秒）；`lib.rs` 里 `mod radio;` + `invoke_handler` 注册；
+- `00-runtime.js` 的 `LIVE_HOST.radioIcy`；`20-radio.js` 的 `radioPollSong`（25 秒节流、
+  暂停不拉、换台清空）、`radioPaintSong`、`radioSyncMediaSession`（写系统媒体面板），
+  ticker 每秒驱动；
+- 国内台大多 `ok:true, title:""`（不报歌名），「在播」行不出现是正常的；国外音乐台
+  （SomaFM / Radio Paradise / FIP / Qmusic）当前网络不可达，别拿它们当回归样本。
+
+**自建台**：不限条数（原来 `slice(0, 50)` 已删），按 URL 去重、卡片带 `×` 删除，
+`导出`/`导入` 走 `myt-radio-stations.json`（数组或 `{stations:[]}`，只认 `url/stream/src`）。
+
+**实时字幕翻译**：电台直播条加「字幕」按钮，**复用桌面已有的系统内录链路**
+（`captions_start` → `captions.rs` 的 WASAPI loopback + 悬浮字幕窗 + 翻译），
+不另做采集，也不走插件版 `liveEngine`（它要抓音频字节，跨域电台流会 CORS 失败）。
+按钮只在 `cap('systemAudioCapture') && cap('floatingCaptions')` 时出现，点击失败会把
+Rust 的错误原样 toast 出来（常见：字幕插件未启用、英文识别模型没下载）。
+`platform.rs` 的 `systemAudioCapture` 改成 `cfg!(target_os = "windows")`——**安卓还没有
+`MediaProjection`/`AudioRecord` 采集实现，不能跟着 `nativeAsr` 一起报 true**。
+
+字幕的翻译开关：点「字幕」前先 `captions_zh_state` 记下用户原来的 zh 值，再用
+`captions_set_zh(true)` 打开译文，关的时候还原（`apply_caption_ui` 只更新已存在的窗口，
+所以要在 `captions_stop` 之前还原，否则不会把窗弹回来）。Rust 侧为此新增
+`captions_zh_state` 命令——只写不读会导致插件那边用户的翻译开关被电台永久改掉。
+
+**实测（2026-12-03）**：NPR 直播出声后点「字幕」，overlay 逐句出英文
+（`T was pretty good department of justice was terrible…`），`#zh` 同步出中文
+（MyMemory 翻，滞后一句）。开关往返正常：关掉后 overlay 窗口收走、`captions_zh_state`
+回到 `false`、按钮回到「字幕」。
+
+**手动装 en-mini 的坑**：`asr.rs` 的 `ModelSpec::load` 默认找的是**长文件名**
+（`encoder-epoch-99-avg-1.int8.onnx`），短名（`encoder.onnx`）只有 `model.json` 的
+`files` 映射才认。往 `C:\ProgramData\MyTranscript\models\en-mini` 手放模型却不写
+`model.json`，会在 `SherpaOnnxCreateOnlineRecognizer` 处失败，报「sherpa 识别器创建失败」
+（症状：字幕窗开着、一直「正在听…」）。目录里必须是 `encoder.onnx`/`decoder.onnx`/
+`joiner.onnx`/`tokens.txt` 四个文件 + 一份 `type:"transducer"` 的 `model.json`。
+huggingface.co 当前网络不通，走 `hf-mirror.com`（同一路径，支持 `curl -C -` 续传）。
+

@@ -56,8 +56,9 @@ fn caps_value() -> Value {
         "clipTranscribe": local_asr,
         // 视频旁路转写：Windows 已实测；Android 这轮只开了实时字幕，视频旁路未验，先不虚报
         "videoAsr": cfg!(target_os = "windows"),
-        // 系统内录（WASAPI）
-        "systemAudioCapture": native_asr,
+        // 系统内录（WASAPI）：只有 Windows 接了真实现；安卓的 MediaProjection 采集还没接，
+        // 不能跟着 nativeAsr 一起报 true，否则电台页会挂一个点了没反应的字幕入口。
+        "systemAudioCapture": cfg!(target_os = "windows"),
         // 悬浮字幕窗、迷你窗、托盘：桌面壳独有
         "floatingCaptions": desktop,
         "miniWindow": desktop,
@@ -96,10 +97,12 @@ mod tests {
         if cfg!(target_os = "windows") {
             assert_eq!(caps["nativeAsr"], true, "Windows 必须报告原生识别可用");
             assert_eq!(caps["localTranscribe"], true, "Windows 必须报告离线整集可用");
+            assert_eq!(caps["systemAudioCapture"], true, "Windows 必须报告系统内录可用");
         } else if cfg!(target_os = "android") {
             assert_eq!(caps["nativeAsr"], true, "Android 必须报告流式实时识别可用");
             assert_eq!(caps["localTranscribe"], true, "Android 必须报告离线整集可用");
             assert_eq!(caps["videoAsr"], false, "Android 视频旁路还没实测，不能虚报");
+            assert_eq!(caps["systemAudioCapture"], false, "Android 系统内录还没接，不能虚报");
         } else {
             assert_eq!(caps["nativeAsr"], false, "非 Windows 端不能虚报原生识别");
             assert_eq!(caps["localTranscribe"], false, "未接离线引擎的端不能虚报整集转写");

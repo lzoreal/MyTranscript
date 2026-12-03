@@ -114,12 +114,14 @@ audio.addEventListener('error', () => { onAudioError(); });
 window.addEventListener('pagehide', () => saveProgress(true));
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveProgress(true); });
 function seekBy(seconds) {
+  if (state.stream) return;   // 直播不能前后跳；底栏按钮已经藏了，键盘和插件路径也别漏
   const t = (audio.currentTime || 0) + (state.timeScale - 1) * state.seekRaw + seconds;
   rawSeek(t / (state.timeScale || 1));
   paint(true);
 }
 function applySkipRules() {
   if (!state.current || audio.paused) return;
+  if (state.stream) return;   // 直播没有片头/广告/片尾区间，别按单集的偏好去 seek
   const pref = showPrefFor(state.show?.slug);
   const dur = Number(audio.duration) || 0;
   const now = audio.currentTime || 0;
@@ -373,6 +375,7 @@ function applyLoudness(enabled) {
 }
 function skipSilenceTick(now) {
   if (!prefs.skipSilence) return;
+  if (state.stream) return;   // 直播没有「静音段」这回事，别把电台当广告去跳
   const graph = webAudioGraph;
   if (!graph || !graph.analyser) return;
   if (audio.paused || audio.seeking) return;
@@ -2281,15 +2284,15 @@ const app = {
 const PAGE_NAMES = {
   home: '首页', library: '播客库', local: '本地文件', downloads: '下载管理', video: '视频播放', discover: '发现', search: '搜索', podcast: '节目详情',
   episode: '单集详情', player: '播放器', inbox: '收件箱', queue: '播放队列', history: '收听历史',
-  favorites: '收藏', bookmarks: '书签', notes: '笔记', listening: '收听模式', settings: '设置', stats: '统计与回顾', plugin: '插件',
+  favorites: '收藏', bookmarks: '书签', notes: '笔记', listening: '收听模式', settings: '设置', stats: '统计与回顾', plugin: '插件', radio: '电台',
 };
 
-const BACK_PAGES = ['home', 'library', 'search', 'discover', 'local', 'downloads', 'inbox', 'queue', 'history',
+const BACK_PAGES = ['home', 'library', 'search', 'discover', 'radio', 'local', 'downloads', 'inbox', 'queue', 'history',
   'stats', 'favorites', 'bookmarks', 'notes', 'listening', 'settings'];
-const SIDEBAR_TOP = ['home', 'library', 'local', 'downloads', 'discover', 'search'];
+const SIDEBAR_TOP = ['home', 'library', 'local', 'downloads', 'discover', 'radio', 'search'];
 const SIDEBAR_BOTTOM = ['inbox', 'queue', 'history', 'stats', 'favorites', 'bookmarks', 'notes', 'listening', 'settings'];
 const SIDEBAR_META = {
-  home: ['⌂', '首页'], library: ['▦', '播客库'], local: ['▤', '本地文件'], downloads: ['⤓', '下载管理'], discover: ['✦', '发现'], search: ['⌕', '搜索'],
+  home: ['⌂', '首页'], library: ['▦', '播客库'], local: ['▤', '本地文件'], downloads: ['⤓', '下载管理'], discover: ['✦', '发现'], radio: ['◉', '电台'], search: ['⌕', '搜索'],
   inbox: ['◫', '收件箱'], queue: ['☷', '播放队列'], history: ['◷', '收听历史'], stats: ['▥', '统计与回顾'],
   favorites: ['★', '收藏'], bookmarks: ['☆', '书签'], notes: ['▤', '笔记'], listening: ['♫', '收听模式'], settings: ['⚙', '设置'],
 };
@@ -2659,6 +2662,7 @@ function setPlayed(showKey, epId, value) {
   renderAfterStateChange();
 }
 function markCurrentPlayed() {
+  if (state.stream) return;
   if (!state.show?.slug || !state.current?.id) return;
   app.played[epKey(state.show.slug, state.current.id)] = Date.now();
   savePlayed();
@@ -2718,7 +2722,7 @@ function routeHash(page, args = [], params = {}) {
 const MODULE_ROUTES = {
   discover: 'discover', search: 'search', local: 'local', inbox: 'inbox', queue: 'queue',
   history: 'history', stats: 'stats', favorites: 'favorites', bookmarks: 'bookmarks',
-  notes: 'notes', listening: 'listening', video: 'video', downloads: 'offline',
+  notes: 'notes', listening: 'listening', video: 'video', downloads: 'offline', radio: 'radio',
 };
 function moduleOn(key) { return !prefs.modules || prefs.modules[key] !== false; }
 function routeModuleAllows(page) { const key = MODULE_ROUTES[page]; return !key || moduleOn(key); }
