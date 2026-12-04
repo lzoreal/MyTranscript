@@ -3128,8 +3128,8 @@ function renderLocal() {
         esc(ep.localPath || '') + ' · ' + fmtBytes(ep.size) + (ep.kind === 'video' ? ' · 视频' : '') + '</span></div>' +
         '<button class="mini-btn" data-del-local="' + esc(ep.id) + '" title="从列表移除">✕</button></div>').join('')
     : emptyLine(android
-      ? '还没有本地音频。点页面上方「选择音频」，或者在文件管理器里「用其他应用打开」。'
-      : '还没有本地音频。点页面上方「导入文件夹」，会递归扫描 3 层内的音频文件。');
+      ? '还没有本地音频。'
+      : '还没有本地音频，导入文件夹会递归扫描 3 层内的音频文件。');
   });
   enhanceClickableRows();
   scheduleImportSync();
@@ -3910,7 +3910,7 @@ function addToQueue(show, ep) {
   saveQueue(); showToast('已加入播放队列。'); renderAfterStateChange();
 }
 function renderQueue() {
-  $('queueHint').textContent = app.queue.length ? app.queue.length + ' 集待播' : '队列是空的。';
+  $('queueHint').textContent = app.queue.length ? app.queue.length + ' 集待播' : '按加入顺序依次播放。';
   const queueBox = $('queueList');
   motionFlipEnter(queueBox, '.ep-row', () => {
   queueBox.innerHTML = app.queue.length
@@ -4175,7 +4175,8 @@ function renderSettings() {
     ['setPending', reader.pending, 'setPendingOut', reader.pending + '%']];
   fields.forEach(([id, value, outId, label]) => { const input = $(id); if (input) input.value = value; const out = $(outId); if (out) out.textContent = label; });
   const proxy = $('corsProxy'); if (proxy) proxy.value = localStorage.getItem('myt-cors-proxy') || '';
-  const aboutShows = $('aboutShows'); if (aboutShows) aboutShows.textContent = app.builtinShows.length + ' 个';
+  // 「内置节目 15 个」这行已从关于页移除：它数的是清单条数，而发现页数的是带 feed 的
+  // 可播节目（14），两个数并排放着怎么都对不上，干脆只留发现页一处口径。
   renderAutoSettings();
   syncThemeSwatches();
   if (typeof syncTranslateSettings === 'function') syncTranslateSettings();
