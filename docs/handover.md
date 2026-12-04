@@ -4422,3 +4422,31 @@ D 盘回收站另有 2 条真实条目（`.git/index.lock` + 一个 edge-cdp 临
 
 
 
+
+### 2026-12-04 · 纵向无限换行为什么"又"没了
+
+症状：海报墙上下滚到底就死住，不换行 —— 这个回归反复出现，因为它**从来没有门禁**。
+
+真凶不是换行逻辑，而是 `.main` 的基础样式 `scroll-behavior: smooth`（`site/player.css`）。
+滚轮缓动是 JS 自己积分的（`bindFoliaCamera` 里的 `pending` 帧循环），每帧 `sc.scrollTop = want`；
+一旦元素是 `smooth`，这行只是**起一段动画**，紧接着读回来的 `sc.scrollTop` 还在半路，
+`pending -= want - from` 就把没走完的位移当成走完了扣掉。结果一格 120px 实际只走十几像素，
+永远碰不到上下边界，`rotateWallRows` 也就不触发。
+
+旧代码在 `setupFoliaPlane` 里临时设 `scrollBehavior = 'auto'`，铺完布局又改回 `''`（回落到 CSS 的
+smooth），窗口一 resize 重铺就再犯一次。另外 `rotateWallRows` 内部也是临时改 `auto` 再还原，
+所以"换行本身能跑"，只是永远轮不到它。
+
+修法：整段墙面生命周期都保持即时写入 —— `setupFoliaPlane` 设 `sc.style.scrollBehavior = 'auto'`
+后**不再还原**，`teardownFoliaPlane` 里才恢复。`centerTileAnywhere` 的平滑定位用
+`scrollTo({ behavior: 'smooth' })` 显式指定，不受影响。
+
+门禁补了四条（以前一条都没有）：
+- `滚轮一格有缓动中间帧` / `滚轮一格位移仍在 120px 量级` —— **去掉了测试自己塞的
+  `sc.style.scrollBehavior='auto'`**，那行正好把这类回归盖住（历史上一路全绿，用户却滚不动）；
+- `纵向滚到底会换行接着走`（`top < max - 40`）+ `纵向换行真的轮转了卡片`（首卡记号变化）；
+- `纵向滚到顶也会换行接着走`（`top > 40`）+ `纵向向上换行也轮转了卡片`。
+
+实测（1180×880，max=2508）：连滚 26 格下行，`scrollTop` 在 1376/1175/1783/1594/1405 之间来回、
+首卡记号 99% Invisible → The Psychology → The Aspi… → Office L…；26 格上行原路回到 99% Invisible。
+`check_ui --launch --diff` 43 通过 / 0 失败。

@@ -2007,14 +2007,17 @@ function setupFoliaPlane() {
   layoutFoliaPlane();
   const sc = wallScroller(host);
   if (sc) {
-    
+    // 整段墙面生命周期都保持「即时写入」：基础样式里 .main 是 scroll-behavior:smooth，
+    // 而滚轮缓动由 JS 自己积分（bindFoliaCamera 的 pending 帧循环）——两边都缓就会打架：
+    // 每帧写 scrollTop 只是「起一段动画」，紧接着读回来还在半路，待走量被多扣掉，
+    // 一格 120px 实际只走十几像素、永远到不了上下边界，rotateWallRows 不触发，
+    // 纵向无限换行就表现为「滚到底就死住」。teardownFoliaPlane 里再还原。
     sc.style.scrollBehavior = 'auto';
     sc.scrollLeft = W;
     // 竖轴也错开一格：让上下两侧都留着一块内容，开屏就看不到墙的顶边，
     // 往下滚也有东西可回，不用等第一次换行才「接上」。
     const bh0 = blockHeightOf(host);
     if (bh0 && sc.scrollTop < bh0 * 0.5 && sc.scrollHeight > sc.clientHeight + bh0) sc.scrollTop = bh0;
-    sc.style.scrollBehavior = '';
     sc.dataset.foliaCamera = '1';
     bindFoliaCamera(sc);
     bindWallDragPan(sc);

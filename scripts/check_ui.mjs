@@ -420,9 +420,10 @@ async function main() {
 
     // 滚轮一格要看得见中间帧：以前是原生滚动一帧到位（40ms 采样里一个中间值都没有），
     // 手感是「跳」而不是「滑」。同时一格的位移还得是 120px 上下，别把输入吞了。
+    // 注意：这里**不能**替页面临时改成 scroll-behavior:auto 再测——那正好掩盖了
+    // 「CSS 的 smooth 和 JS 缓动打架」这一类回归（历史上一路全绿，用户却滚不动）。
     await cdp.eval(`(() => {
       const sc = document.querySelector('.main');
-      sc.style.scrollBehavior = 'auto';
       sc.scrollTop = Math.round((sc.scrollHeight - sc.clientHeight) * 0.35);
       window.__wt = [];
       window.__wtIv = setInterval(() => window.__wt.push(Math.round(sc.scrollTop)), 16);
@@ -443,6 +444,37 @@ async function main() {
     check('滚轮一格有缓动中间帧', !!wheel && wheel.steps >= 3, wheel ? `steps=${wheel.steps}` : 'null');
     check('滚轮一格位移仍在 120px 量级', !!wheel && Math.abs((wheel.to - wheelFrom) - 120) <= 20,
       `delta=${wheel ? wheel.to - wheelFrom : '-'}`);
+
+    // 纵向无限换行：滚到边界必须「换一行接着走」。这条以前完全没门禁，所以
+    // 「上下滚动又不无限了」回回都是用户先发现。判据：既不钉在 max/0 上，卡片顺序也真的轮转过。
+    const wallSig = `(() => {
+      const sc = document.querySelector('.main');
+      const cards = [...document.querySelectorAll('#homeRecommended .pod-card')].slice(0, 3);
+      return { top: Math.round(sc.scrollTop), max: Math.round(sc.scrollHeight - sc.clientHeight),
+               sig: cards.map(c => (c.dataset.key || c.textContent.trim().slice(0, 12))).join('|') };
+    })()`;
+    const rollWheel = async (dir, n) => {
+      for (let i = 0; i < n; i++) {
+        await cdp.send('Input.dispatchMouseEvent', {
+          type: 'mouseWheel', x: Math.round(base.viewport[0] / 2), y: Math.round(base.viewport[1] / 2),
+          deltaX: 0, deltaY: dir * 120, modifiers: 0,
+        });
+        await sleep(70);
+      }
+      await sleep(500);
+      return cdp.eval(wallSig);
+    };
+    const rowsBefore = await cdp.eval(wallSig);
+    const rowsDown = await rollWheel(1, 16);
+    check('纵向滚到底会换行接着走', !!rowsDown && rowsDown.max > 100 && rowsDown.top < rowsDown.max - 40,
+      rowsDown ? `top=${rowsDown.top} max=${rowsDown.max}` : 'null');
+    check('纵向换行真的轮转了卡片', !!rowsDown && rowsDown.sig !== rowsBefore.sig,
+      rowsBefore && rowsDown ? `${rowsBefore.sig.slice(0, 18)} → ${rowsDown.sig.slice(0, 18)}` : 'null');
+    const rowsUp = await rollWheel(-1, 16);
+    check('纵向滚到顶也会换行接着走', !!rowsUp && rowsUp.top > 40,
+      rowsUp ? `top=${rowsUp.top}` : 'null');
+    check('纵向向上换行也轮转了卡片', !!rowsUp && rowsUp.sig !== rowsDown.sig,
+      rowsDown && rowsUp ? `${rowsDown.sig.slice(0, 18)} → ${rowsUp.sig.slice(0, 18)}` : 'null');
 
     // 窗口尺寸变了，取景不能漂：以前偏移会逐次累积（-120 → 缩窗 -390 → 复原 -254）。
     const anchorOf = `(() => {
