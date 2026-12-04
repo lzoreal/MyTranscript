@@ -13,6 +13,7 @@ import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,6 +30,14 @@ import java.io.File
  * Android 11+ 已经进不去 Android/data/，所以这里是真机唯一可用的投喂入口。
  */
 class MainActivity : TauriActivity() {
+    private var backCallback: OnBackPressedCallback? = null
+
+    private companion object {
+        /** 返回 boolean，evaluateJavascript 的回调值就是 "true" / "false"（字符串会被 JSON 再包一层引号）。 */
+        const val BACK_PROBE =
+            "(function(){try{return !!(window.__mtAndroidBack&&window.__mtAndroidBack())}catch(e){return false}})()"
+    }
+
     private val pickAudio =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (uris.isNullOrEmpty()) return@registerForActivityResult
@@ -55,6 +64,41 @@ class MainActivity : TauriActivity() {
         ImportBridge.attach(this)
         handleIntent(intent)
         SystemBarSync.attach(this)
+        bindBackKey()
+    }
+
+    /**
+     * 系统返回键交给页面消费。
+     *
+     * 以前没有任何返回处理：在播客库→节目→单集进了三层、或在「更多」面板开着、或正在播放页，
+     * 按返回一律直接杀掉进程（音频跟着没）。这里只做转发，真正的层级顺序在
+     * `src/player-js/17-mobile-nav.js` 的 `handleAndroidBack()`：
+     * 收弹层 → 播放页退回来源页 → 路由后退 → 都没有才返回 false。
+     *
+     * evaluateJavascript 结果只在页面明确回 "true" 时才算处理过；页面没加载完、或脚本抛错，
+     * 一律按「没处理」走系统默认行为（退到后台），不会出现按返回没反应。
+     */
+    private fun bindBackKey() {
+        val callback = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val wv = SystemBarSync.findWebView(window.decorView)
+                if (wv == null) { fallthroughBack(); return }
+                wv.evaluateJavascript(BACK_PROBE) { raw ->
+                    if (raw?.trim() != "true") fallthroughBack()
+                }
+            }
+        }
+        backCallback = callback
+        onBackPressedDispatcher.addCallback(this, callback)
+    }
+
+    /** 依次关掉自己的回调、走系统默认（退出到桌面），再把回调装回来。 */
+    private fun fallthroughBack() {
+        val cb = backCallback ?: run { finish(); return }
+        if (!cb.isEnabled) { finish(); return }
+        cb.isEnabled = false
+        onBackPressedDispatcher.onBackPressed()
+        cb.isEnabled = true
     }
 
     override fun onResume() {
@@ -79,14 +123,32 @@ class MainActivity : TauriActivity() {
             wv.overScrollMode = View.OVER_SCROLL_NEVER
             SystemBarSync.webviewReady = true
         }
+        // 探针既取明暗也取实际渲染色：切浅色主题时图标要变深，窗口底色也得跟着走，
+        // 否则状态栏透明区透出的还是这里写死的深色，又分出一条边。
+        // --bg 可能是 var(--m3-surface) 这种引用（青瓷主题就是），所以要读解析后的
+        // background-color，body 透明就往上找 .app / html。
         val probe = "(function(){try{" +
-            "var bg=getComputedStyle(document.documentElement).backgroundColor||'rgb(10,14,21)';" +
-            "var m=/rgba?\\(([0-9.]+)[, ]+([0-9.]+)[, ]+([0-9.]+)/.exec(bg);" +
-            "if(!m)return 'dark';" +
-            "var l=(0.299*+m[1]+0.587*+m[2]+0.114*+m[3])/255;" +
-            "return l>0.55?'light':'dark'}catch(e){return 'dark'}})()"
+            "var pick=function(el){if(!el)return null;var c=getComputedStyle(el).backgroundColor;" +
+            "if(!c)return null;" +
+            "var m=/rgba?\\(([0-9.]+)[, ]+([0-9.]+)[, ]+([0-9.]+)(?:[, ]+([0-9.]+))?/.exec(c);" +
+            "if(!m)return null;if(m[4]!==undefined&&+m[4]<0.5)return null;" +
+            "return [+m[1],+m[2],+m[3]]};" +
+            "var rgb=pick(document.body)||pick(document.querySelector('.app'))||pick(document.documentElement)||[10,14,21];" +
+            "var hx='#'+rgb.map(function(n){var s=Math.round(Math.max(0,Math.min(255,n))).toString(16);return s.length<2?'0'+s:s}).join('');" +
+            "var l=(0.299*rgb[0]+0.587*rgb[1]+0.114*rgb[2])/255;" +
+            "return (l>0.55?'light':'dark')+'|'+hx}catch(e){return 'dark|#0a0e15'}})()"
         wv.evaluateJavascript(probe) { value ->
-            val lightBg = value != null && value.contains("light")
+            val raw = value ?: ""
+            val hex = Regex("#[0-9a-fA-F]{6}").find(raw)?.value ?: "#0a0e15"
+            if (SystemBarSync.lastBg != hex) {
+                SystemBarSync.lastBg = hex
+                try {
+                    window.setBackgroundDrawable(ColorDrawable(Color.parseColor(hex)))
+                } catch (e: IllegalArgumentException) {
+                    Log.w("MyTranscript", "bad bg color: $hex", e)
+                }
+            }
+            val lightBg = raw.contains("light")
             if (SystemBarSync.lastLight != lightBg) {
                 SystemBarSync.lastLight = lightBg
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -142,8 +204,7 @@ class MainActivity : TauriActivity() {
         }
     }
 
-    private fun displayName(context: Context, uri: Uri): String? {
-        if (uri.scheme == "file") return uri.lastPathSegment
+    private fun displayName(context: Context, uri: Uri): String? {        if (uri.scheme == "file") return uri.lastPathSegment
         return try {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { cursor ->
@@ -163,6 +224,7 @@ class MainActivity : TauriActivity() {
  */
 internal object SystemBarSync {
     var lastLight: Boolean? = null
+    var lastBg: String? = null
     var webviewReady: Boolean = false
     private var host: MainActivity? = null
     private var ticking = false

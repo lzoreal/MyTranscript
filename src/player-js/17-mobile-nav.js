@@ -447,6 +447,118 @@ function paintSettingsMobile() {
   observeSettingsPanes(page);
 }
 
+/* ---------- 安卓系统返回键 ---------- */
+
+/* Kotlin 侧（MainActivity.onBackPressedDispatcher）把按键交给 window.__mtAndroidBack()，
+   只有页面返回 false 才真的退出应用。所以这里必须把「一层一层的后退」自己走完。
+
+   顺序按用户预期排：先收弹层（sheet / 抽屉 / 详情 / 词卡 / 查找条 / 主题弹层 / 更多面板），
+   再是播放页退回来源页，最后是普通路由后退；栈空了才让 Kotlin 退应用。
+   以前按返回在任何页面都是直接杀进程，播客库→节目→单集进三层后按返回等于清空浏览位置。 */
+const OVERLAY_IDS = ['dockSheet', 'drawer', 'details', 'typeSheet', 'chapterSheet', 'studySheet',
+  'wordPanel', 'findBar', 'selTools', 'themePop', 'coverStage', 'clipNowPop'];
+/* 阅读页的剧集栏 / 笔记栏不是独立元素，靠 body 上的 reader-*-open 开合（09 setRailOpen），
+   不在这里收掉的话，按返回会带着整条侧栏退页，回来还在。 */
+const RAIL_NAMES = ['series', 'notes'];
+
+function openRails() {
+  return RAIL_NAMES.filter(name => document.body.classList.contains('reader-' + name + '-open'));
+}
+
+function overlayOpen() {
+  const ids = OVERLAY_IDS.filter(id => {
+    const el = $(id);
+    if (!el) return false;
+    if (el.tagName === 'DIALOG') return !!el.open;
+    if (el.hidden) return false;
+    return el.classList.contains('on') || el.classList.contains('active');
+  });
+  if ($('msheet') && !$('msheet').hidden) ids.push('msheet');
+  return ids;
+}
+
+function closeTopOverlay() {
+  const ids = overlayOpen();
+  if (!ids.length) {
+    const rails = openRails();
+    if (!rails.length) return false;
+    lazySetRailOpen(rails[0], false);
+    return true;
+  }
+  // 一次只收一层：用户连按返回时才逐层退，不会一次清光。
+  const id = ids[ids.length - 1];
+  try {
+    if (id === 'msheet') { closeMoreSheet(); return true; }
+    if (id === 'themePop') { lazyCloseThemePop(); return true; }
+    if (id === 'chapterSheet') { lazyToggleChapterSheet(false); return true; }
+    if (id === 'studySheet') { lazyCloseStudySheet(); return true; }
+    if (id === 'wordPanel') { lazyCloseWordPanel(); return true; }
+    if (id === 'findBar') { lazyCloseFind(); return true; }
+    if (id === 'selTools') { lazyHideSelTools(); return true; }
+    if (id === 'coverStage') { const stage = $('coverStage'); if (stage && stage.open) stage.close(); return true; }
+    if (id === 'clipNowPop') { lazyMotionLeave($('clipNowPop')); return true; }
+    // dockSheet / drawer / details / typeSheet 有一组现成的关门函数
+    if (id === 'typeSheet') { lazyCloseTypeSheet(false); return true; }
+    lazyCloseOverlays(false);
+    return true;
+  } catch (err) { return false; }
+}
+
+/* 路由后退：自己记一层栈，不靠 history.length。
+   仓库是 hash 路由，history.back() 在 Tauri 首帧可能退到 about:blank；而且「有没有上一页」
+   history.length 在应用内不可靠。这里只记「页面级」跳转，设置页切分组不算。 */
+const backStack = [];
+let backSeenHash = location.hash || '#/home';
+let backSuppress = 0;
+function recordBackEntry() {
+  const now = location.hash || '#/home';
+  if (now === backSeenHash) return;
+  if (backSuppress > 0) { backSuppress -= 1; backSeenHash = now; return; }
+  const prev = backSeenHash;
+  backSeenHash = now;
+  if (!prev || prev === now) return;
+  if (backStack[backStack.length - 1] !== prev) backStack.push(prev);
+  if (backStack.length > 24) backStack.shift();
+}
+function goBackRoute() {
+  const prev = backStack.pop();
+  if (!prev || prev === location.hash) return false;
+  backSuppress += 1;
+  backSeenHash = location.hash;
+  location.hash = prev;
+  return true;
+}
+
+/** 返回键总入口：返回 true 表示「页面处理了」，false 才让系统退应用。 */
+function handleAndroidBack() {
+  try {
+    if (closeTopOverlay()) return true;
+    // 播放页（body.player-open）先退出到上一页，音频继续在底栏走。
+    if (document.body.classList.contains('player-open')) {
+      if (!goBackRoute()) location.hash = '#/home';
+      return true;
+    }
+    return goBackRoute();
+  } catch (err) {
+    // 这里的异常不能传出去：Kotlin 只认 "true"，false 会直接退应用。
+    // 宁可这次返回键被吞掉，也不能因为页面脚本的问题把进程杀掉。
+    try { console.warn('[back] 返回键处理异常', err); } catch (e) {}
+    return true;
+  }
+}
+
+// 弹层关闭函数都住在别的层，走 lazyFn 取，避免 17 反向 import 05/10。
+const lazyCloseOverlays = lazyFn('01-theme-reader-shell', 'closeOverlays');
+const lazyCloseTypeSheet = lazyFn('01-theme-reader-shell', 'closeTypeSheet');
+const lazyToggleChapterSheet = lazyFn('05-transport-transcript-nav', 'toggleChapterSheet');
+const lazyCloseStudySheet = lazyFn('08-study-ai', 'closeStudySheet');
+const lazyCloseWordPanel = lazyFn('05-transport-transcript-nav', 'closeWordPanel');
+const lazyCloseFind = lazyFn('05-transport-transcript-nav', 'closeFind');
+const lazyHideSelTools = lazyFn('05-transport-transcript-nav', 'hideSelTools');
+const lazyCloseThemePop = lazyFn('10-desktop-bridge-tail', 'closeThemePop');
+const lazyMotionLeave = lazyFn('11-motion', 'motionLeave');
+const lazySetRailOpen = lazyFn('09-player-integration', 'setRailOpen');
+
 /* ---------- 挂载 ---------- */
 
 /* 外壳挂载容器一次都不该滚。它是 overflow:hidden 的「假视口」，可程序的 scrollIntoView /
@@ -482,16 +594,21 @@ function initMobileNav() {
   document.addEventListener('keydown', event => { if (event.key === 'Escape') closeMoreSheet(); });
   // applyRoute 先跑、这里补一刀：让「更多」在二级页亮起来。
   window.addEventListener('hashchange', () => setTimeout(syncMoreActive, 0));
+  // 返回键：Kotlin 侧 evaluateJavascript 调 window.__mtAndroidBack()，
+  // 只有它返回 false（没有可退的层了）系统才真的退应用。
+  window.__mtAndroidBack = handleAndroidBack;
+  // hashchange 只在 window 上派发、不冒泡到 document，这里必须挂 window。
+  window.addEventListener('hashchange', recordBackEntry);
   // 手机顶栏那颗「侧栏」图标原来拉开桌面抽屉，现在同样开 sheet。
   const railBtn = $('sidebarToggle');
   if (railBtn) railBtn.onclick = () => openMoreSheet();
 }
 
 registerLayer('17-mobile-nav', {
-  NAV_DESTS, BOTTOM_KEY, bottomSlotIds, closeMoreSheet, initMobileNav, navDest,
-  openMoreSheet, renderBottomNav, renderNavSlots, resetBottomSlots,
+  NAV_DESTS, BOTTOM_KEY, bottomSlotIds, closeMoreSheet, handleAndroidBack, initMobileNav, navDest,
+  openMoreSheet, recordBackEntry, renderBottomNav, renderNavSlots, resetBottomSlots,
 });
 export {
-  NAV_DESTS, BOTTOM_KEY, bottomSlotIds, closeMoreSheet, initMobileNav, navDest,
-  openMoreSheet, renderBottomNav, renderNavSlots, resetBottomSlots,
+  NAV_DESTS, BOTTOM_KEY, bottomSlotIds, closeMoreSheet, handleAndroidBack, initMobileNav, navDest,
+  openMoreSheet, recordBackEntry, renderBottomNav, renderNavSlots, resetBottomSlots,
 };
