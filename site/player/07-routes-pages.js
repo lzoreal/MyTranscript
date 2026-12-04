@@ -3122,7 +3122,7 @@ function renderLocal() {
   motionFlipEnter(localBox, '.ep-row', () => {
   localBox.innerHTML = app.local.length
     ? '<div class="ep-filter-row" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><span class="smalltext">' + app.local.length + ' 个文件' + (batchNow ? ' · ' + esc(batchNow) : '') + '</span>' +
-      '<button class="mini-btn" data-transcribe-local-all="1" style="margin-left:auto">⚡ 批量预转写</button></div>' +
+      '<button class="mini-btn mini-btn-label" data-transcribe-local-all="1" style="margin-left:auto">⚡ 批量预转写</button></div>' +
       app.local.map(ep => '<div class="ep-row" data-motion-key="' + esc(ep.id) + '" ' + (ep.kind === 'video'
         ? 'data-open-video="' + esc(ep.id) + '"'
         : 'data-play-episode data-key="local-files" data-ep="' + esc(ep.id) + '"') + '>' +

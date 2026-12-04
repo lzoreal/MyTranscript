@@ -367,7 +367,20 @@ function switchSettingsPane(page, key) {
   }
   syncSettingsChips(page);
   centerActiveChip(page, key);
-  if (page.scrollIntoView) page.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  /* 只把页面自身的滚动容器顶到开头。早先这里用 page.scrollIntoView({block:'start'})，
+     它会把所有能滚的祖先都滚一遍：挂载容器（.app 的父元素）overflow:hidden 但程序化可滚，
+     底栏药丸在流里把它撑到 2114px，于是 scrollIntoView 把挂载容器滚了 80px —— 正好是一个顶栏的高度，
+     整个外壳被顶上去，切完分组顶栏消失（模拟器实测 .app rect.top 从 0 变 -80）。
+     真机同主题没复现是因为那边挂载容器没内容溢出、滚不动，但这属于「碰巧安全」，这里一并压掉。
+     instant 是关键：smooth 会在复位之后继续跑动画，又把挂载容器滚回去。 */
+  if (page.scrollIntoView) {
+    try { page.scrollIntoView({ block: 'start', behavior: 'instant' }); }
+    catch (err) { page.scrollIntoView({ block: 'start' }); }
+    const mount = document.querySelector('.app') && document.querySelector('.app').parentElement;
+    if (mount && mount.scrollTop) mount.scrollTop = 0;
+    try { window.scrollTo({ top: 0, left: 0, behavior: 'instant' }); }
+    catch (err) { window.scrollTo(0, 0); }
+  }
 }
 
 /* 芯片条横向滚动：切组会重排面板，切完那一拍设 scrollLeft 会被布局改写回 0，
@@ -436,8 +449,26 @@ function paintSettingsMobile() {
 
 /* ---------- 挂载 ---------- */
 
+/* 外壳挂载容器一次都不该滚。它是 overflow:hidden 的「假视口」，可程序的 scrollIntoView /
+   scrollTo 在 overflow:hidden 上照样生效：主题包把底栏药丸摆成流内元素后内容溢出到 2114px，
+   任意一处 scrollIntoView（切设置分组、电台条居中……）都能把它顶掉一个顶栏的高度，
+   表现就是顶栏连同标题一起消失（模拟器实测 .app rect.top 0 → -80）。
+   这里钉死：谁滚就立刻归零，代价只有一次赋值。 */
+function lockShellScroll() {
+  const mount = $('shellMount');
+  if (!mount) return;
+  const clamp = () => {
+    if (mount.scrollTop) mount.scrollTop = 0;
+    if (mount.scrollLeft) mount.scrollLeft = 0;
+  };
+  clamp();
+  mount.addEventListener('scroll', clamp, { passive: true });
+  window.addEventListener('resize', clamp);
+}
+
 function initMobileNav() {
   const boot = () => {
+    lockShellScroll();
     renderBottomNav();
     renderNavSlots();
     bindNavSlots();
