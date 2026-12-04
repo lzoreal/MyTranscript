@@ -4354,3 +4354,39 @@ D 盘回收站另有 2 条真实条目（`.git/index.lock` + 一个 edge-cdp 临
 滚动停 220ms 才重新采样（缓动没停时不采样，否则记到半路的中间态）。
 
 **没做的**：安卓触屏拖墙的 `touch-action`（用户明确先不查）；folia 的 `autoFocusOnSongChange`（切歌自动带镜头，用户未表态）。
+
+## 2026-12-04 · 展开动效：真宽高逐帧插值（C 完整版）
+
+旧实现是「一帧到位 + 平移」：点击后 1 帧内卡片 195×294 → 589×589（面积 ×6），
+随后只有整块 `translate(-197px → 0)` 320ms `cubic-bezier(.22,.9,.2,1)`，标题字号另走
+240ms 的 `font-size` 过渡，三套时序互不配合，观感是「啪一下变大再滑一下」。
+
+现在 `flipTile`（`src/player-js/07-routes-pages.js`）整段重写：
+
+1. 同列所有 `.pod-card` 先量 `before` 矩形，`mutate()` 落位后再量 `after`，算 `dx/dy/dw/dh`；
+2. **被展开/收起的那张**逐帧插值真 `width/height`（内部文字逐帧重排，始终清晰），
+   **邻居**只走 `translate + scale(sx,sy)`（`transform-origin: 0 0`）——十几张卡同时改宽高
+   会把 WebView 打到 15fps（实测 68 帧/1s）；
+3. `wallSpringTrack(distance)` 半隐式积分（h=1/240，力按剩余距离 `e = span - x` 施加），
+   采样步长 4ms，`restDelta 0.5 / restSpeed 2`，时长 clamp 260–720ms；
+   常量 `WALL_FLIGHT = { stiffness: 180, damping: 27, mass: 1 }`（比 folia 的 300/34 更沉）；
+4. 每帧直接写 `.pod-art img` 的 `transform`（临时 `transition: none`）+ `contain: layout paint`。
+   早期版本每帧设 `--fly-art` 自定义属性，整棵子树样式重算，long task 53/78/99ms；
+5. 飞行期隐藏 peek 控件行，`finish()` 清掉内联 width/height/transform/z-index、移除类、调
+   `syncPlayingTiles()`；同列重复点击先 `finish()` 落定，不叠跑。
+
+实测（1180×880 真 exe）：展开 111 帧 / 1s、43 档中间宽度、longtask 空、收尾 `dirty=0`；
+收起 122 帧 / 56 档，对称。
+
+主题侧新增 `themes/folia-poster.css` 的 `.pod-card.is-tile-flight` 三条规则。隐藏 peek 那条
+**必须带 `html[data-theme] #homeRecommended`** 前缀（不带 ID 会输给 `#homeRecommended .is-peek .tile-peek`，
+实测飞行中控件会提前露出来）。
+
+`check_ui.mjs` 加了两条断言：「展开是逐帧长尺寸」（`steps >= 8`，实测 47–53 档）与
+「展开收尾不留内联样式」（`dirty === 0`）。
+
+**顺带修的一处门禁误报**：侧栏静置断言原来死等 11.6s 再量，前面的键盘/展开步骤会重新 arm
+那个 10s 计时器，偶尔量到「类名刚加上、240ms 淡出还没走完」的中间态（`opacity=0.04`、
+`visibility` 仍 `visible`）。改成轮询到 `is-idle` 出现、再等 500ms 落定后量，
+并且 `opacity` 用 `<= 0.02` 而不是严格等于 `0`。
+

@@ -501,22 +501,74 @@ async function main() {
       cursorRing.other.style === 'solid' && cursorRing.other.w >= 1.5,
       cursorRing && cursorRing.other ? `${cursorRing.other.style} ${cursorRing.other.w}px` : 'null');
 
+    // 展开必须真的是「逐帧长尺寸」。以前点开是一帧从 195×294 跳到 589×589，随后只有
+    // 320ms 平移，看着是「啪一下变大再滑一下」；现在宽高逐帧插值，至少能看到十几档中间宽度。
+    const grow = await cdp.eval(`(async () => {
+      const vw = innerWidth, vh = innerHeight;
+      const pick = [...document.querySelectorAll('#homeRecommended .pod-card')].find(c => {
+        const r = c.getBoundingClientRect();
+        return r.width > 120 && r.left > 60 && r.right < vw - 20 && r.top > 60 && r.bottom < vh - 90 &&
+          !c.classList.contains('is-playing-tile') && !c.classList.contains('is-peek');
+      });
+      if (!pick) return { skip: true };
+      const col = pick.closest('#homeRecommended');
+      const samples = [];
+      const t0 = performance.now();
+      const snap = () => {
+        samples.push(Math.round(pick.getBoundingClientRect().width));
+        if (performance.now() - t0 < 900) requestAnimationFrame(snap);
+      };
+      requestAnimationFrame(snap);
+      const main = pick.querySelector('.pod-card-main');
+      if (!main) return { skip: true };
+      main.click();
+      await new Promise(r => setTimeout(r, 1000));
+      const end = pick.getBoundingClientRect();
+      const dirty = [...col.querySelectorAll('.pod-card')]
+        .filter(c => c.style.width || c.style.transform || c.classList.contains('is-tile-flight')).length;
+      const back = pick.querySelector('[data-tile-collapse]');
+      if (back) back.click();
+      await new Promise(r => setTimeout(r, 900));
+      return { steps: new Set(samples).size, from: samples[0] || 0, to: Math.round(end.width), dirty };
+    })()`);
+    if (!grow || grow.skip) {
+      info('当前没有可展开的卡，跳过「逐帧长尺寸」断言');
+    } else {
+      check('展开是逐帧长尺寸而不是一帧跳完', grow.steps >= 8 && grow.to > grow.from,
+        `steps=${grow.steps} ${grow.from}→${grow.to}`);
+      check('展开收尾不留内联样式', grow.dirty === 0, `dirty=${grow.dirty}`);
+    }
+
     // 侧栏「静置自动收起」是状态样式：选择器一旦掉权重，计算样式仍然 opacity 1，
     // 只有把指针挪开、等过 IDLE（10s）再量才看得出来。97a99f67 就是这么坏的。
+    // 轮询而不是死等 11.6s：前面的键盘/展开步骤会重新 arm 这个 10s 计时器，
+    // 固定等待容易量到「刚被重新 arm 但还没到点」的那一刻，误报成没收起。
     await cdp.send('Input.dispatchMouseEvent', {
       type: 'mouseMoved', x: Math.round(base.viewport[0] * 0.7), y: Math.round(base.viewport[1] * 0.45), buttons: 0,
     });
-    await sleep(11600);
-    const idle = await cdp.eval(`(() => {
+    const readIdle = `(() => {
       const s = document.querySelector('.sidebar'); if (!s) return null;
       const h = document.querySelector('.rail-hint');
       const cs = getComputedStyle(s);
+      const a = document.activeElement;
       return { cls: s.className, opacity: cs.opacity, vis: cs.visibility, pe: cs.pointerEvents,
-        hint: h ? getComputedStyle(h).opacity : '-' };
-    })()`);
+        hint: h ? getComputedStyle(h).opacity : '-',
+        body: document.body.className,
+        active: a ? (a.className || a.tagName) : '-' };
+    })()`;
+    let idle = null;
+    for (let i = 0; i < 18; i++) {
+      await sleep(1000);
+      idle = await cdp.eval(readIdle);
+      if (idle && /is-idle/.test(idle.cls)) break;
+    }
+    // 类名一到就说明「10s 静置」判对了，但 240ms 的淡出还在路上，
+    // 紧接着量会读到中间态（opacity 0.04 / visibility 仍 visible）。等落定再量。
+    await sleep(500);
+    idle = (await cdp.eval(readIdle)) || idle;
     check('静置 10s 后侧栏自己收起',
-      !!idle && /is-idle/.test(idle.cls) && idle.opacity === '0' && idle.vis === 'hidden' && idle.pe === 'none',
-      idle ? `cls=${idle.cls} opacity=${idle.opacity} vis=${idle.vis} pe=${idle.pe}` : 'null');
+      !!idle && /is-idle/.test(idle.cls) && parseFloat(idle.opacity) <= 0.02 && idle.vis === 'hidden' && idle.pe === 'none',
+      idle ? `cls=${idle.cls} opacity=${idle.opacity} vis=${idle.vis} pe=${idle.pe} body=${idle.body} active=${idle.active}` : 'null');
     check('收起后右缘提示条亮着', !!idle && Math.abs(parseFloat(idle.hint) - 0.78) < 0.08,
       idle ? `hint=${idle.hint}` : 'null');
     await cdp.send('Input.dispatchMouseEvent', {

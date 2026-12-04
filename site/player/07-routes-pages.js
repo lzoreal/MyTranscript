@@ -1056,7 +1056,7 @@ else bindCoverStage();
 // 以前是「一帧跳到终尺寸 + 平移 320ms」，看着是啪一下变大再慢慢滑一点，没有重量；
 // 现在是尺寸真的从旧值长到新值，曲线用 folia 那条弹簧（stiffness 300 / damping 34，
 // ζ≈0.98 不回弹）现场积分采样，块内所有卡同一时刻起步、同一条曲线。
-const WALL_FLIGHT = { stiffness: 300, damping: 34, mass: 1, restDelta: 0.5, restSpeed: 2 };
+const WALL_FLIGHT = { stiffness: 180, damping: 27, mass: 1, restDelta: 0.5, restSpeed: 2 };
 const WALL_FLIGHT_MS = { min: 260, max: 720, step: 4 };
 
 function wallSpringTrack(distance) {
@@ -1120,24 +1120,31 @@ function flipTile(card, mutate) {
     const dw = a.width - b.width, dh = a.height - b.height;
     if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(dw) < 0.5 && Math.abs(dh) < 0.5) return;
     reach = Math.max(reach, Math.hypot(dx, dy), Math.abs(dw), Math.abs(dh));
-    moving.push({ el: c, dx, dy, dw, dh, w: b.width, h: b.height });
+    // 只有展开/收起的那张走真宽高（内部文字逐帧重排，清晰）；块里让位的邻居走合成层上的
+    // translate + scale —— 十几张卡同时改宽高会让 WebView 掉到 15fps（实测 68 帧/1s），
+    // 邻居卡片小、又在焦点外，缩放看不出来，但尺寸变化一多就卡。
+    moving.push({ el: c, dx, dy, dw, dh, w: b.width, h: b.height, real: c === card });
   });
   if (!moving.length) return finalRect;
 
   const art = card.querySelector('.pod-art img');
   moving.forEach(m => {
-    m.el.style.width = (m.w + m.dw) + 'px';
-    m.el.style.height = (m.h + m.dh) + 'px';
+    m.sx = m.real ? 1 : (m.w + m.dw) / m.w;
+    m.sy = m.real ? 1 : (m.h + m.dh) / m.h;
+    if (m.real) {
+      m.el.style.width = (m.w + m.dw) + 'px';
+      m.el.style.height = (m.h + m.dh) + 'px';
+      m.el.style.zIndex = '8';
+    }
     m.el.style.transformOrigin = '0 0';
-    m.el.style.transform = 'translate(' + m.dx + 'px,' + m.dy + 'px)';
+    m.el.style.transform = m.real
+      ? 'translate(' + m.dx + 'px,' + m.dy + 'px)'
+      : 'translate(' + m.dx + 'px,' + m.dy + 'px) scale(' + m.sx + ',' + m.sy + ')';
     m.el.classList.add('is-tile-flight');
-    if (m.el === card) m.el.style.zIndex = '8';
   });
-  if (art) card.style.setProperty('--fly-art', '1.06');
+  if (art) art.style.setProperty('transition', 'none');
 
   const track = wallSpringTrack(reach);
-  console.log('[DEBUG-fly] start moving=' + moving.length + ' reach=' + Math.round(reach) + ' dur=' + track.durationMs +
-    ' first=' + moving.map(m => Math.round(m.w) + 'x' + Math.round(m.h) + '/dw' + Math.round(m.dw) + '/dh' + Math.round(m.dh)).slice(0, 3).join(' '));
   const t0 = performance.now();
   let raf = 0, done = false;
   const finish = () => {
@@ -1153,6 +1160,7 @@ function flipTile(card, mutate) {
       m.el.classList.remove('is-tile-flight');
     });
     card.style.removeProperty('--fly-art');
+    if (art) { art.style.removeProperty('transform'); art.style.removeProperty('transition'); }
     wallFlights.delete(col);
     if (typeof syncPlayingTiles === 'function') syncPlayingTiles();
   };
@@ -1161,14 +1169,17 @@ function flipTile(card, mutate) {
   const tick = (now) => {
     const p = track.ease(now - t0);
     const k = 1 - p;
-    if (tick.n === undefined) tick.n = 0;
-    if (tick.n++ % 8 === 0) console.log('[DEBUG-fly] tick ' + Math.round(now - t0) + ' p=' + p.toFixed(3) + ' k=' + k.toFixed(3));
     moving.forEach(m => {
-      if (Math.abs(m.dw) > 0.5) m.el.style.width = (m.w + m.dw * k) + 'px';
-      if (Math.abs(m.dh) > 0.5) m.el.style.height = (m.h + m.dh * k) + 'px';
-      m.el.style.transform = 'translate(' + (m.dx * k) + 'px,' + (m.dy * k) + 'px)';
+      if (m.real) {
+        if (Math.abs(m.dw) > 0.5) m.el.style.width = (m.w + m.dw * k) + 'px';
+        if (Math.abs(m.dh) > 0.5) m.el.style.height = (m.h + m.dh * k) + 'px';
+        m.el.style.transform = 'translate(' + (m.dx * k) + 'px,' + (m.dy * k) + 'px)';
+        return;
+      }
+      m.el.style.transform = 'translate(' + (m.dx * k) + 'px,' + (m.dy * k) + 'px) scale(' +
+        (1 + (m.sx - 1) * k) + ',' + (1 + (m.sy - 1) * k) + ')';
     });
-    if (art) card.style.setProperty('--fly-art', String(1 + 0.06 * k));
+    if (art) art.style.transform = 'scale(' + (1 + 0.06 * k) + ')';
     if (p >= 1) { finish(); return; }
     raf = requestAnimationFrame(tick);
   };
