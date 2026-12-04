@@ -524,12 +524,18 @@ async function main() {
       main.click();
       await new Promise(r => setTimeout(r, 1000));
       const end = pick.getBoundingClientRect();
+      // 放大后必须落在视口正中：老实现靠 rAF 里量 card.getBoundingClientRect() 来算滚动，
+      // 但那一刻 FLIP 的 translate 还在身上，量到的是半空位置，收尾就偏几十上百像素。
+      const sc = document.querySelector('.main');
+      const sr = sc.getBoundingClientRect();
+      const offX = Math.round(end.left + end.width / 2 - (sr.left + sc.clientWidth / 2));
+      const offY = Math.round(end.top + end.height / 2 - (sr.top + sc.clientHeight / 2));
       const dirty = [...col.querySelectorAll('.pod-card')]
         .filter(c => c.style.width || c.style.transform || c.classList.contains('is-tile-flight')).length;
       const back = pick.querySelector('[data-tile-collapse]');
       if (back) back.click();
       await new Promise(r => setTimeout(r, 900));
-      return { steps: new Set(samples).size, from: samples[0] || 0, to: Math.round(end.width), dirty };
+      return { steps: new Set(samples).size, from: samples[0] || 0, to: Math.round(end.width), dirty, offX, offY };
     })()`);
     if (!grow || grow.skip) {
       info('当前没有可展开的卡，跳过「逐帧长尺寸」断言');
@@ -537,6 +543,8 @@ async function main() {
       check('展开是逐帧长尺寸而不是一帧跳完', grow.steps >= 8 && grow.to > grow.from,
         `steps=${grow.steps} ${grow.from}→${grow.to}`);
       check('展开收尾不留内联样式', grow.dirty === 0, `dirty=${grow.dirty}`);
+      check('放大后的卡落在视口正中', Math.abs(grow.offX) <= 8 && Math.abs(grow.offY) <= 8,
+        `off=${grow.offX}/${grow.offY}`);
     }
 
     // 侧栏「静置自动收起」是状态样式：选择器一旦掉权重，计算样式仍然 opacity 1，

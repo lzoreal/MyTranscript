@@ -1095,7 +1095,7 @@ function wallSpringTrack(distance) {
 
 const wallFlights = new Map();
 
-function flipTile(card, mutate) {
+function flipTile(card, mutate, opts) {
   if (!card || !card.isConnected) return null;
   const reduced = typeof motionReduced === 'function' && motionReduced();
   const col = card.closest('#homeRecommended');
@@ -1108,7 +1108,18 @@ function flipTile(card, mutate) {
   mutate();
   const after = new Map();
   all.forEach(c => after.set(c, c.getBoundingClientRect()));
-  const finalRect = after.get(card) || card.getBoundingClientRect();
+  let finalRect = after.get(card) || card.getBoundingClientRect();
+  // 居中必须在起飞前做：相机的 scroll 一动，所有卡的布局坐标整体位移，
+  // 事后（rAF 里）再滚就等于让整面墙在飞行途中瞬移，卡片会从半空里弹一下。
+  // 这里滚动 + 重新量一次，dx/dy 直接算进这次位移，视觉上从旧位置连续长到新槽位。
+  if (opts && opts.recenter && !reduced) {
+    const seq = foliaWorldSeq;
+    centerTileAnywhere(card, finalRect, { instant: true });
+    // 目标列在墙的两端时会整面墙换列，坐标体系已经换了，飞过去就是长距离横移。
+    if (foliaWorldSeq !== seq) return card.getBoundingClientRect();
+    all.forEach(c => after.set(c, c.getBoundingClientRect()));
+    finalRect = after.get(card) || finalRect;
+  }
   if (reduced || !col) return finalRect;
 
   let reach = 0;
@@ -1228,25 +1239,14 @@ function bindTilePeek() {
       return;
     }
     collapseTiles(card);
+    // 居中交给 flipTile 在处理函数里、飞行开始之前做完（见 opts.recenter）：
+    // 相机一滚，全部布局坐标整体位移，飞行必须按滚后的坐标算，卡片才不会中途弹一下。
     flipTile(card, () => {
       card.classList.add('is-peek');
       applyBlockLayout(card.closest('#homeRecommended'));
       ensureTilePeek(card);
-    });
+    }, { recenter: true });
 
-    // 网格布局要下一帧才提交，这一帧量到的位置是旧的：
-    // 等两帧布局稳定后一次性瞬时居中，不做平滑滑行。
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (!card.isConnected || !card.classList.contains('is-peek')) return;
-      // 此刻卡片还在跑 FLIP 位移，getBoundingClientRect 会把 transform 算进去。
-      // 先把动画临时推到终态量真实布局位置，量完再退回去，动画观感不变。
-      const anims = card.getAnimations ? card.getAnimations() : [];
-      const saved = anims.map(a => [a, a.currentTime]);
-      anims.forEach(a => { try { a.currentTime = a.effect.getComputedTiming().endTime; } catch (err) {} });
-      const layoutRect = card.getBoundingClientRect();
-      saved.forEach(([a, t]) => { try { a.currentTime = t; } catch (err) {} });
-      centerTileAnywhere(card, layoutRect, { instant: true });
-    }));
     
     
     if (!foliaPlane() && !card.classList.contains('is-playing-tile')) {
@@ -2057,6 +2057,7 @@ function syncFoliaPlane() {
   layoutFoliaPlane();
 }
 
+let foliaWorldSeq = 0;   // 每次换列/换行 +1：坐标体系变了，正在飞的 FLIP 就得作废
 function rotateWallWorld(dir) {
   const plane = foliaPlane();
   const sc = wallScroller(foliaWall());
@@ -2081,6 +2082,7 @@ function rotateWallWorld(dir) {
   }
   sorted.forEach(col => { col.style.left = Number(col.dataset.foliaX) + 'px'; });
   sc.style.scrollBehavior = prevBehavior;
+  foliaWorldSeq += 1;
   return true;
 }
 
@@ -2146,6 +2148,7 @@ function rotateWallRows(dir) {
   // 否则下一次 pointermove 会按旧锚点把内容拽回来，底部来回抖、永远推不到头。
   if (wallDragNudge) wallDragNudge(sc.scrollTop - before);
   sc.style.scrollBehavior = prevBehavior;
+  foliaWorldSeq += 1;
   foliaRecycleLock = Date.now() + 300;
   return true;
 }

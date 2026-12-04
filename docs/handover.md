@@ -4390,3 +4390,23 @@ D 盘回收站另有 2 条真实条目（`.git/index.lock` + 一个 edge-cdp 临
 `visibility` 仍 `visible`）。改成轮询到 `is-idle` 出现、再等 500ms 落定后量，
 并且 `opacity` 用 `<= 0.02` 而不是严格等于 `0`。
 
+### 居中必须发生在起飞之前
+
+改完真宽高之后，「放大后不居中」冒出来了。原因是居中代码写在点击处理器的
+`rAF(rAF(...))` 里，用 `card.getBoundingClientRect()` 当布局矩形 —— 那一刻 FLIP 的
+`translate(dx·k, dy·k)` 还在卡片身上（`k` 才降到 0.9 上下），量到的是**半空位置**，
+滚动目标就整体偏了 `dx·k`，收尾自然不居中。老实现能凑合，是因为它当时走的是 WAAPI
+动画，代码先 `a.currentTime = endTime` 把动画推到终态再量；换成 rAF 手写插值后
+`getAnimations()` 是空的，那套把戏整个失效。
+
+真正的修法是**把居中挪到起飞前**（`flipTile(card, mutate, { recenter: true })`）：
+`mutate()` → 量 `after` → `centerTileAnywhere(card, finalRect, { instant: true })` →
+**再量一遍 `after`**。相机一滚，所有卡的布局坐标整体位移，只有重新量过，`dx/dy`
+才和视觉位置连续；否则就是「墙在飞行途中瞬移一下」，卡片看着从半空弹一下。
+`rotateWallWorld` / `rotateWallRows` 每次换列/换行把 `foliaWorldSeq` +1，
+`flipTile` 发现序号变了就放弃飞行动画直接落定（坐标体系都换了，飞过去等于长距离横移）。
+
+`check_ui.mjs` 加了第三条断言「放大后的卡落在视口正中」（`|offX|,|offY| <= 8`），
+实测 0/0；三张不同位置的卡独立探针也是 0/0，飞行中单帧最大位移 23px（就是那次瞬时滚动）。
+
+
