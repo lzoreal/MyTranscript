@@ -689,7 +689,7 @@ body.mobile-more .sidebar {
 }
 .nav-label {
   padding: 14px 10px 6px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -989,8 +989,10 @@ body.mobile-more .mobile-scrim { opacity: 1; }
 #homeContinue {
   display: flex;
   gap: 12px;
-  margin: 0 -20px;
-  padding: 2px 20px 6px;
+  /* 负外边距必须与 .page 的左右内边距等值（13.4 起是 16）：-20 时整条比视口宽 8px，
+     首页右侧多出一条 4px 的可拖动空白。 */
+  margin: 0 -16px;
+  padding: 2px 16px 6px;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
@@ -1822,7 +1824,7 @@ body.player-open .dock {
   height: 44px;
   border-radius: var(--r-full);
   background: transparent;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 500;
   color: var(--on-surface-variant);
 }
@@ -2179,6 +2181,30 @@ body.study-off .study-off-hide { display: none; }
 
 /* 横屏：播放页把底部传输条变窄，逐字稿左右留白更宽 */
 @media (orientation: landscape) and (max-height: 520px) {
+  /* 横屏（834×375 这类）底栏 64 + 顶栏 56 会吃掉三成高度，内容区只剩 255。
+     按 MD3 的横屏做法把底栏竖成左侧 navigation rail：宽 80，内容整体右移 80，
+     上下不再被切走——首页/播客库/设置立刻多出 64px 可视高度。 */
+  :root { --nav-h: 0px; --nav-rail: 80px; }
+  .mobile-bottom {
+    top: 0;
+    bottom: 0;
+    right: auto;
+    width: var(--nav-rail);
+    height: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: 4px;
+    padding: calc(var(--safe-t) + 6px) 6px 10px;
+    border-top: 0;
+    border-right: 1px solid var(--line);
+  }
+  .mobile-bottom > button { flex: 0 0 auto; min-height: 56px; }
+  body:not(.player-open) .app { padding-left: var(--nav-rail); }
+  body:not(.player-open) .mini-player,
+  body:not(.player-open) .dock { left: calc(var(--nav-rail) + 10px); }
+  .msheet-panel { left: var(--nav-rail); }
+  .shell-main { padding-bottom: calc(12px + var(--safe-b)); }
   #readerTop { min-height: calc(48px + var(--safe-t)); }
   .reader { padding-top: calc(48px + var(--safe-t)); padding-bottom: calc(72px + var(--safe-b)); }
   .cue { padding: 6px 12px 8px; }
@@ -2457,7 +2483,7 @@ body.msheet-open .msheet-panel { transform: none; }
 .msheet-body { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 0 12px 10px; }
 .msheet-gtitle {
   padding: 12px 10px 2px;
-  font-size: 10.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
   color: var(--variant);
 }
 .msheet-add {
@@ -2525,16 +2551,22 @@ body.msheet-open .msheet-panel { transform: none; }
 .settings-anchors.is-scroll { -webkit-mask-image: none; mask-image: none; }
 .settings-anchors button {
   min-height: var(--tap);
-  padding: 0 6px;
-  font-size: 12px;
+  padding: 0 5px;
+  font-size: 11px;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 320dp（iPhone SE 一代 / 老安卓）上 4 列每格只有 66dp，「文字稿与字幕」「订阅自动化」
+   会被省略号吃掉——导航标签读不全等于没有。这里退回 3 列，四行排满，
+   标签完整、行高仍是 44dp。375dp 起 4 列刚好放得下。 */
+@media (max-width: 359px) {
+  .settings-anchors { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .settings-gtitle {
   margin: 0 0 6px;
-  font-size: 10.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
   color: var(--variant);
 }
 
@@ -2615,7 +2647,7 @@ body.msheet-open .msheet-panel { transform: none; }
 #details .swatch {
   display: inline-flex; flex-direction: column; align-items: center; gap: 4px;
   padding: 5px 7px; border-radius: 12px; background: var(--surface-2);
-  font-size: 10.5px; color: var(--variant);
+  font-size: 11px; color: var(--variant);
 }
 #details .swatch .sw-cap {
   width: 34px; height: 22px; border-radius: 6px;
@@ -2900,7 +2932,7 @@ body.player-open .dock,
   font-weight: 600;
   color: var(--on-surface);
 }
-#pane-theme .custom-card-scope { font-size: 10.5px; color: var(--variant); }
+#pane-theme .custom-card-scope { font-size: 11px; color: var(--variant); }
 #pane-theme .custom-card-del {
   position: absolute; top: 4px; right: 4px;
   width: 20px; height: 20px;
@@ -2959,7 +2991,7 @@ html[data-ui="mobile"] *::-webkit-scrollbar {
   align-self: flex-start;
   margin-top: 1px;
   padding: 2px 8px;
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.4;
   white-space: nowrap;
 }

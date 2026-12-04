@@ -209,6 +209,14 @@ try {
   };
 
   await send('Page.enable');
+  // Edge 的 --window-size 有最小内容宽度（实测 375 会开出 481 的视口），
+  // 不覆盖设备指标的话，「320/375 窄屏」其实是在 480 上看的。
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: W,
+    height: H,
+    deviceScaleFactor: 2,
+    mobile: true,
+  });
   await send('Page.navigate', { url });
   await sleep(WAIT);
 
