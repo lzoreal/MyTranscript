@@ -134,6 +134,15 @@ function sheetRow(dest) {
 }
 
 function sheetHTML() {
+  /* 高频设置（速度 / 主题 / 下载）在「更多」面板顶部给一排直达：
+     原来改一次要「顶栏设置 → 设置页 → 芯片 → 开关」四步，现在两步。
+     不把它们塞进底栏槽位——底栏是目的地，不是设置开关。 */
+  const quick =
+    '<div class="msheet-quick">' +
+      '<button type="button" data-quick="speed">播放速度</button>' +
+      '<button type="button" data-quick="theme">主题</button>' +
+      '<button type="button" data-quick="downloads">下载</button>' +
+    '</div>';
   const groups = SHEET_GROUPS.map(group => {
     const rows = group.ids.map(navDest).filter(dest => dest && destAllowed(dest.id)).map(sheetRow).join('');
     if (!rows) return '';
@@ -144,7 +153,7 @@ function sheetHTML() {
   const pluginRows = pluginNav && pluginNav.children.length
     ? Array.from(pluginNav.children).map(node => node.outerHTML).join('')
     : '';
-  return groups +
+  return quick + groups +
     (pluginRows
       ? '<div class="msheet-group"><div class="msheet-gtitle">插件</div><nav class="nav">' + pluginRows + '</nav></div>'
       : '') +
@@ -170,6 +179,8 @@ function ensureSheet() {
   const panel = el.querySelector('.msheet-panel');
   el.addEventListener('click', event => {
     if (event.target.closest('[data-msheet-close]')) { closeMoreSheet(); return; }
+    const quick = event.target.closest('[data-quick]');
+    if (quick) { openQuickSetting(quick.dataset.quick); closeMoreSheet(); return; }
     if (event.target.closest('[data-route],[data-action],[data-plugin-page]')) closeMoreSheet();
   });
   bindSheetDrag(panel, el.querySelector('.msheet-handle'));
@@ -351,8 +362,22 @@ function ensureActivePane(page) {
   if (menu) menu.querySelectorAll('[data-pane]').forEach(btn => btn.classList.toggle('active', btn.dataset.pane === key));
 }
 
-function switchSettingsPane(page, key) {
-  /* 先把芯片状态摆好再切组：openSettingsPane 里会挂插件设置面板，插件没就位时它可能抛错，
+/* 「更多」面板顶部的快捷入口：下载直接路由，速度/主题落到对应设置分组。
+   设置页可能是刚切过去、还没渲染完，所以最多重试几次等 #page-settings 出现，
+   而不是写死一个 100ms 的等待。 */
+function openQuickSetting(kind) {
+  if (kind === 'downloads') { location.hash = '#/downloads'; return; }
+  const key = kind === 'theme' ? 'theme' : 'play';
+  const apply = attempt => {
+    const page = $('page-settings');
+    if (page) { switchSettingsPane(page, key); return; }
+    if (attempt < 6) setTimeout(() => apply(attempt + 1), 80);
+  };
+  if (location.hash !== '#/settings') location.hash = '#/settings';
+  apply(0);
+}
+
+function switchSettingsPane(page, key) {  /* 先把芯片状态摆好再切组：openSettingsPane 里会挂插件设置面板，插件没就位时它可能抛错，
      抛在这一步之后芯片就停在上一组了。分组名本身还写在面板顶部（.settings-gtitle），
      芯片条横向可滑，所以不强行把它滚到中间（WebView2 上横向赋值会被切组重排冲掉）。 */
   syncSettingsChips(page, key);
