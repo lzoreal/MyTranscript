@@ -4409,4 +4409,16 @@ D 盘回收站另有 2 条真实条目（`.git/index.lock` + 一个 edge-cdp 临
 `check_ui.mjs` 加了第三条断言「放大后的卡落在视口正中」（`|offX|,|offY| <= 8`），
 实测 0/0；三张不同位置的卡独立探针也是 0/0，飞行中单帧最大位移 23px（就是那次瞬时滚动）。
 
+### 飞行期连右上角那颗 ✓ 一起压住
+
+`.pod-actions`（订阅 / 管理中 / 打开）的显示条件挂在 `.pod-card:hover` 和 `:focus-within`
+上，而点开一张卡的瞬间卡片正被指针悬着、`main` 也刚拿到焦点 —— 于是它会在窗口还只有
+294px 宽时就钉在右上角，比标题还早出现。飞行期同样 `.is-tile-flight` 前缀压住
+（`opacity: 0` + `pointer-events: none` + `translateY(-4px)`，120ms 线性退出），
+落定后按基础规则的 180ms 自己淡回来。
+
+这条是纯权重仗，所以门禁用 CDP `CSS.forcePseudoState(['hover'])` 强制悬停来复现：
+断言「悬浮时 opacity=1 → 挂上 `is-tile-flight` 后 =0 → 摘掉后回 1」。实测 `hover=1 flight=0 back=1`。
+
+
 

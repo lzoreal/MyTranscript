@@ -547,6 +547,38 @@ async function main() {
         `off=${grow.offX}/${grow.offY}`);
     }
 
+    // 右上角的 ✓（订阅/管理中）挂在 :hover / :focus-within 上，点开那一下卡片正被指针悬着，
+    // 不压住就会在窗口还只有 300px 宽时先钉在角上。这里用 CDP 强制 :hover 来复现，
+    // 再把飞行类挂上去，看它是不是真的被压成 0 —— 权重不够的话这条会红。
+    try {
+      const doc = await cdp.send('DOM.getDocument', { depth: 1 });
+      const node = await cdp.send('DOM.querySelector', {
+        nodeId: doc.root.nodeId, selector: '#homeRecommended .pod-card:not(.is-peek)',
+      });
+      if (node && node.nodeId) {
+        await cdp.send('CSS.enable');
+        await cdp.send('CSS.forcePseudoState', { nodeId: node.nodeId, forcedPseudoClasses: ['hover'] });
+        await sleep(260);
+        const readOp = `(() => {
+          const c = document.querySelector('#homeRecommended .pod-card:not(.is-peek)');
+          const a = c && c.querySelector('.pod-actions');
+          return a ? Number(getComputedStyle(a).opacity) : -1;
+        })()`;
+        const hovered = await cdp.eval(readOp);
+        await cdp.eval(`document.querySelector('#homeRecommended .pod-card:not(.is-peek)').classList.add('is-tile-flight')`);
+        await sleep(220);
+        const flying = await cdp.eval(readOp);
+        await cdp.eval(`document.querySelector('#homeRecommended .pod-card:not(.is-peek)').classList.remove('is-tile-flight')`);
+        await sleep(260);
+        const back = await cdp.eval(readOp);
+        await cdp.send('CSS.forcePseudoState', { nodeId: node.nodeId, forcedPseudoClasses: [] });
+        check('飞行期右上角 ✓ 不提前露出来', hovered > 0.9 && flying === 0 && back > 0.9,
+          `hover=${hovered} flight=${flying} back=${back}`);
+      }
+    } catch (err) {
+      info('跳过「飞行期 ✓」断言：' + err.message);
+    }
+
     // 侧栏「静置自动收起」是状态样式：选择器一旦掉权重，计算样式仍然 opacity 1，
     // 只有把指针挪开、等过 IDLE（10s）再量才看得出来。97a99f67 就是这么坏的。
     // 轮询而不是死等 11.6s：前面的键盘/展开步骤会重新 arm 这个 10s 计时器，
