@@ -37,6 +37,9 @@
   /* MD3 navigation bar 建议 80dp；手机上 5 个目的地时 64 是图标 24 + 标签 11 + 上下与安全区的最小合理值 */
   --nav-h: 64px;
   --appbar-h: 56px;
+  /* MD3 最小触控目标。图标按钮、chip、开关一律按这个尺寸立尺，
+     宁可多吃几像素版式，也不让 30–36dp 的键成为误触常客。 */
+  --tap: 44px;
 
   --dur-1: 200ms;
   --dur-2: 300ms;
@@ -234,7 +237,7 @@ b, strong { font-weight: 600; }
 .btn.primary { background: var(--primary); color: var(--on-primary); }
 .btn.ghost { background: var(--surface-2); color: var(--on-surface); }
 .btn.danger { background: var(--danger-container); color: var(--danger); }
-.btn.small { min-height: 36px; padding: 0 14px; font-size: 13px; }
+.btn.small { min-height: var(--tap); padding: 0 16px; font-size: 13px; }
 .btn[disabled],
 .btn[aria-disabled="true"] { opacity: 0.45; pointer-events: none; }
 
@@ -244,8 +247,8 @@ b, strong { font-weight: 600; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: var(--tap);
+  height: var(--tap);
   border-radius: var(--r-full);
   background: transparent;
   color: var(--on-surface-variant);
@@ -272,8 +275,8 @@ b, strong { font-weight: 600; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: var(--tap);
+  height: var(--tap);
   border-radius: var(--r-full);
   background: transparent;
   color: var(--on-surface-variant);
@@ -371,6 +374,14 @@ input[type="range"]::-webkit-slider-thumb {
   border-radius: var(--r-full);
   background: var(--surface-3);
   transition: background var(--dur-1) var(--ease);
+}
+/* MD3 开关的轨道 52×32 是「视觉尺寸」，可点区域要 44 高：
+   用一块透明的伪元素把命中区上下各撑 6px，视觉不动、误触减少。
+   伪元素属于按钮自身，点它等同点开关，所以不需要额外包一层。 */
+.switch::before {
+  content: "";
+  position: absolute;
+  inset: -6px -4px;
 }
 .switch::after {
   content: "";
@@ -793,18 +804,28 @@ body.mobile-more .mobile-scrim { opacity: 1; }
 .mini-caption.on { display: block; }
 .mini-main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-rows: auto 4px;
   align-items: center;
   column-gap: 8px;
   padding: 10px 12px 8px;
 }
-/* 与播放页的传输条一致：手机上不给 mini player 留封面，宽度全给标题 */
+/* 手机上给 40px 的小方图：靠它一眼认出「现在播的是哪一档」，标题只让出 48px，
+   比 MD3 mini player 要求的可辨识度更重要；不放封面时整行只剩文字。 */
 .mini-cover {
-  display: none;
+  grid-column: 1;
+  position: relative;
+  display: block;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border-radius: var(--r-s);
+  background: var(--surface-3);
 }
+.mini-cover:empty { display: none; }
+.mini-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .mini-cover span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; font-weight: 700; color: var(--variant); }
-.mini-info { grid-column: 1; min-width: 0; display: flex; flex-direction: column; }
+.mini-info { grid-column: 2; min-width: 0; display: flex; flex-direction: column; }
 .mini-info strong {
   font-size: 13.5px;
   font-weight: 600;
@@ -817,11 +838,11 @@ body.mobile-more .mobile-scrim { opacity: 1; }
   word-break: break-word;
 }
 .mini-info small { font-size: 11.5px; color: var(--variant); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mini-controls { grid-column: 2; display: flex; align-items: center; gap: 6px; }
-.mini-step { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-full); background: var(--surface-2); color: var(--on-surface-variant); }
-.mini-step svg { width: 17px; height: 17px; fill: currentColor; stroke: none; }
-.mini-play { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r-full); background: var(--primary); color: var(--on-primary); }
-.mini-play svg { width: 20px; height: 20px; fill: currentColor; }
+.mini-controls { grid-column: 3; display: flex; align-items: center; gap: 4px; }
+.mini-step { display: grid; place-items: center; width: var(--tap); height: var(--tap); border-radius: var(--r-full); background: var(--surface-2); color: var(--on-surface-variant); }
+.mini-step svg { width: 20px; height: 20px; fill: currentColor; stroke: none; }
+.mini-play { display: grid; place-items: center; width: var(--tap); height: var(--tap); border-radius: var(--r-full); background: var(--primary); color: var(--on-primary); }
+.mini-play svg { width: 22px; height: 22px; fill: currentColor; }
 .mini-track { grid-column: 1 / -1; grid-row: 2; display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .mini-track .progress { flex: 1; height: 3px; overflow: hidden; border-radius: 2px; background: var(--surface-3); }
 .mini-track small { display: none; }
@@ -923,7 +944,7 @@ body.mobile-more .mobile-scrim { opacity: 1; }
   gap: 8px;
   max-width: 100%;
 }
-.page-head .head-actions .btn { min-height: 36px; padding: 0 14px; font-size: 13px; }
+.page-head .head-actions .btn { min-height: var(--tap); padding: 0 16px; font-size: 13px; }
 /* 详情页的「← 返回播客库」放到页头最前，做小号文字按钮 */
 #page-podcast .page-head .btn[data-route] {
   order: -1;
@@ -1173,8 +1194,8 @@ body.mobile-more .mobile-scrim { opacity: 1; }
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 36px;
-  padding: 0 14px;
+  height: var(--tap);
+  padding: 0 16px;
   border-radius: var(--r-full);
   background: var(--primary);
   color: var(--on-primary);
@@ -1203,7 +1224,7 @@ body.mobile-more .mobile-scrim { opacity: 1; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 34px;
+  min-height: var(--tap);
   padding: 0 14px;
   border: 1px solid transparent;
   border-radius: var(--r-full);
@@ -1521,8 +1542,8 @@ body.player-open #readerTop { display: flex; }
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 36px;
-  padding: 0 12px 0 8px;
+  height: var(--tap);
+  padding: 0 14px 0 10px;
   border-radius: var(--r-full);
   background: var(--surface-2);
   font-size: 13px;
@@ -1533,8 +1554,8 @@ body.player-open #readerTop { display: flex; }
 .reader-back span { max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reader-rail-btn {
   flex: 0 0 auto;
-  height: 34px;
-  padding: 0 13px;
+  height: var(--tap);
+  padding: 0 14px;
   border-radius: var(--r-full);
   background: var(--surface-2);
   font-size: 12.5px;
@@ -1734,7 +1755,7 @@ body.reader-notes-open .reader-notes {
 .rail-note { padding: 10px; border-radius: var(--r-s); background: var(--surface-2); font-size: 13px; }
 .rail-empty { padding: 24px 0; color: var(--variant); font-size: 13px; text-align: center; }
 .rail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.rail-action { min-height: 40px; padding: 0 14px; border-radius: var(--r-full); background: var(--surface-2); font-size: 13px; font-weight: 600; }
+.rail-action { min-height: var(--tap); padding: 0 14px; border-radius: var(--r-full); background: var(--surface-2); font-size: 13px; font-weight: 600; }
 .rail-label { display: flex; justify-content: space-between; margin: 16px 0 6px; font-size: 11.5px; color: var(--variant); }
 
 .dock { display: none; }
@@ -2002,7 +2023,7 @@ body.player-open .dock {
 .rrow input[type="range"] { flex: 1; }
 .rrow output { flex: 0 0 52px; text-align: right; font-size: 12px; color: var(--variant); font-variant-numeric: tabular-nums; }
 .langseg { display: flex; gap: 6px; }
-.langseg button { min-height: 34px; padding: 0 12px; border-radius: var(--r-full); background: var(--surface-2); font-size: 13px; font-weight: 600; }
+.langseg button { min-height: var(--tap); padding: 0 12px; border-radius: var(--r-full); background: var(--surface-2); font-size: 13px; font-weight: 600; }
 .langseg button.on { background: var(--accent-container); color: var(--accent-ink); }
 
 /* 弹窗在手机上一律走底部浮层：桌面那套居中卡片只有 92vw 宽，
@@ -2474,7 +2495,7 @@ body.msheet-open .msheet-panel { transform: none; }
 .settings-anchors::-webkit-scrollbar { display: none; }
 .settings-anchors button {
   flex: 0 0 auto;
-  min-height: 34px; padding: 0 14px;
+  min-height: var(--tap); padding: 0 12px;
   border-radius: 999px;
   background: var(--surface-2);
   font-size: 12.5px; font-weight: 600;
@@ -2489,9 +2510,11 @@ body.msheet-open .msheet-panel { transform: none; }
 /* 11.3b 手机上不再横滑，改为换行全列。真机 WebView（157.0.8103.50）对
    容器内横向过度滚动不响应，adb 注入与手指都滑不动，结果「模型管理」被裁成
    半个「模」字、后面几组根本点不到——用户看到的就是"标签错位"。
-   12 个芯片换行后 3 行内全可见，代价约 90px 高度，换来零学习成本。 */
+   12 组改成 4 列网格：芯片抬到 44dp 后按内容宽度换行会剩「关于」单独一行，
+   网格三行排满、每格等宽，点哪儿都在同一列上，也顺手把 320dp 的挤行问题压住。 */
 .settings-anchors {
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   overflow-x: visible;
   overflow-y: visible;
   gap: 6px;
@@ -2500,7 +2523,15 @@ body.msheet-open .msheet-panel { transform: none; }
   mask-image: none;
 }
 .settings-anchors.is-scroll { -webkit-mask-image: none; mask-image: none; }
-.settings-anchors button { min-height: 32px; padding: 0 12px; font-size: 12px; }
+.settings-anchors button {
+  min-height: var(--tap);
+  padding: 0 6px;
+  font-size: 12px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .settings-gtitle {
   margin: 0 0 6px;
   font-size: 10.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
@@ -3020,7 +3051,7 @@ textarea { min-height: 52px; border-radius: var(--r-s); }
 }
 #page-radio .rs-fav.on { color: var(--accent); }
 #page-radio .radio-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 12px; }
-#page-radio .radio-tabs .chip { min-height: 36px; }
+#page-radio .radio-tabs .chip { min-height: var(--tap); }
 #page-radio .radio-now { border-radius: var(--r-m); }
 #page-radio .radio-search input { min-height: 48px; border-radius: var(--r-full); }
 #page-radio .radio-mine { border-radius: var(--r-m); }
