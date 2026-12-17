@@ -180,8 +180,8 @@ function initNavPill() {
 }
 
 /* ---------- 播放器：药丸封面 → 大封面 ---------- */
-export function mtMarkCoverSource() {
-  const img = $('pillCover');
+export function mtMarkCoverSource(el) {
+  const img = el || $('pillCover');
   if (!img) return;
   const r = rectOf(img);
   openingRect = r.width > 4 && r.height > 4 ? r : null;
@@ -213,20 +213,22 @@ function coverKey() {
 
 export function mtCoverIn(art) {
   const why = (msg) => { try { window.__mtCoverWhy = msg; } catch (err) {} };
-  if (!art) return why('no art');
-  if (!motionOn()) return why('motion off');
+  if (!art) { openingRect = null; return why('no art'); }
+  if (!motionOn()) { openingRect = null; return why('motion off'); }
   const last = rectOf(art);
   const first = openingRect || pillCoverRect();
-  openingRect = null;
   if (!first) return why('no source rect');
   if (!last.width || !last.height) {
     /* 封面内容由 mtPlayerSync 稍后才填进 artbox，第一帧量到 0 高：
-       等一帧再量（最多 3 次），否则 FLIP 会被当成「元素不存在」静默跳过。 */
+       等一帧再量（最多 3 次），否则 FLIP 会被当成「元素不存在」静默跳过。
+       这里的 openingRect 要留到量到真盒子才清，否则重试会退回药丸起点。 */
     const tries = (art.__mtFlipTries || 0) + 1;
     art.__mtFlipTries = tries;
     if (tries <= 3) requestAnimationFrame(() => mtCoverIn(art));
+    else openingRect = null;
     return why('art has no box ' + last.width + 'x' + last.height + ' try=' + tries);
   }
+  openingRect = null;
   art.__mtFlipTries = 0;
   if (!art.animate) return why('no animate api');
   const dx = first.left - last.left;
@@ -274,11 +276,18 @@ export function initMobileMotion() {
     });
   }
   initNavPill();
-  /* 药丸在 body.player-open 之后会被 CSS 藏掉，矩形必须在按下的那一刻量 */
-  document.addEventListener('pointerdown', event => {
-    const t = event.target;
-    if (t && t.closest && t.closest('#dockPill')) mtMarkCoverSource();
-  }, true);
+  /* 药丸在 body.player-open 之后会被 CSS 藏掉，矩形必须在按下的那一刻量。
+     海报墙 hero 的封面同理：点 hero（或里面播放键）就用那张 84 封面当 FLIP 起点，
+     别去用药丸的右下角——那块封面根本不在屏幕画面上。键盘 Enter 触发的 click
+     没有 pointerdown，所以两条都挂。 */
+  const markSourceAt = target => {
+    if (!target || !target.closest) return;
+    if (target.closest('#dockPill')) { mtMarkCoverSource(); return; }
+    const hero = target.closest('.mp-pt-hero');
+    if (hero) mtMarkCoverSource(hero.querySelector('.mp-pt-hero-art') || hero);
+  };
+  document.addEventListener('pointerdown', event => markSourceAt(event.target), true);
+  document.addEventListener('click', event => markSourceAt(event.target), true);
   window.MYT_MOTION = {
     stats: () => Object.assign({}, stats),
     lastKeys: () => lastKeys.slice(),

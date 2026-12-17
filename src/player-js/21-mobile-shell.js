@@ -378,6 +378,122 @@ function mtPosterOn() {
   const el = document.documentElement;
   return el.dataset.theme === 'ct-pack-folia-poster' && el.dataset.ui === 'mobile';
 }
+function mtPosterReduced() {
+  const mq = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return !!mq || document.documentElement.classList.contains('m-off');
+}
+
+/* 海报墙的动效状态（模块级，跨重画保留）：
+   - 进场错峰只在本次页面加载首次画出 /home 时播一次；路由返回 / custom-home /
+     theme-change 重画都不重播；
+   - reveal 记录已经出现过的节目 slug，重画后不再从 opacity:0 重新浮现；
+   - observer / rAF 在重画时先断旧再挂新，不在旧节点上留尾巴。 */
+let posterEnterPlayed = false;
+let posterParallaxRaf = 0;
+let posterRevealIO = null;
+const posterRevealed = new Set();
+
+function mtPosterTeardownReveal() {
+  if (!posterRevealIO) return;
+  try { posterRevealIO.disconnect(); } catch (err) {}
+  posterRevealIO = null;
+}
+
+/* 首次进场：hero 220ms 淡入上移 6px；同屏瓦片按行 min(row,5)*36ms 错峰，总时长 ≤ 420ms。
+   只改 transform / opacity；减弱动效直接到终态。 */
+function mtPosterEnter(host) {
+  const root = host && host.querySelector('.mp-pt');
+  if (!root) return;
+  const shell = $('shellMain');
+  const sr = shell ? shell.getBoundingClientRect() : null;
+  const tiles = [...root.querySelectorAll('.mp-pt-tile')];
+  const rowTops = [];
+  const play = !posterEnterPlayed && !mtPosterReduced();
+  tiles.forEach(tile => {
+    const r = tile.getBoundingClientRect();
+    let row = rowTops.findIndex(v => Math.abs(v - r.top) <= 2);
+    if (row < 0) { rowTops.push(r.top); row = rowTops.length - 1; }
+    const inView = !sr || (r.bottom > sr.top && r.top < sr.bottom);
+    if (!inView) return;
+    const slug = tile.dataset.openPodcast || '';
+    if (slug) posterRevealed.add(slug);
+    if (play) tile.style.setProperty('--mt-enter-delay', (Math.min(row, 5) * 36) + 'ms');
+  });
+  posterEnterPlayed = true;
+  if (!play) return;
+  const hero = root.querySelector('.mp-pt-hero');
+  if (hero) hero.style.setProperty('--mt-enter-delay', '0ms');
+  root.classList.add('is-entering');
+  setTimeout(() => root.classList.remove('is-entering'), 460);
+}
+
+/* 壁内 scroll reveal：观察窗口外的瓦片，进入 #shellMain 视口后 220ms 到位，
+   同批 30ms 错峰；已经出现过 / 已显示的不再重放。 */
+function mtPosterReveal(host) {
+  mtPosterTeardownReveal();
+  const shell = $('shellMain');
+  if (!shell || !mtPosterOn() || mtPosterReduced()) return;
+  if (typeof IntersectionObserver !== 'function') return;
+  const sr = shell.getBoundingClientRect();
+  const pending = [...host.querySelectorAll('.mp-pt-tile')].filter(tile => {
+    const slug = tile.dataset.openPodcast || '';
+    if (slug && posterRevealed.has(slug)) return false;
+    const r = tile.getBoundingClientRect();
+    return !(r.bottom > sr.top && r.top < sr.bottom);
+  });
+  if (!pending.length) return;
+  pending.forEach(tile => tile.classList.add('mp-pt-reveal'));
+  const io = new IntersectionObserver(entries => {
+    const hit = entries.filter(e => e.isIntersecting).map(e => e.target);
+    if (!hit.length) return;
+    hit.sort((a, b) => {
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      return ra.top - rb.top || ra.left - rb.left;
+    });
+    hit.forEach((tile, i) => {
+      tile.style.setProperty('--mt-reveal-delay', (Math.min(i, 8) * 30) + 'ms');
+      tile.classList.add('is-revealed');
+      const slug = tile.dataset.openPodcast || '';
+      if (slug) posterRevealed.add(slug);
+      try { io.unobserve(tile); } catch (err) {}
+    });
+  }, { root: shell, threshold: 0.01, rootMargin: '0px 0px -2% 0px' });
+  posterRevealIO = io;
+  pending.forEach(tile => io.observe(tile));
+}
+
+/* hero 模糊底视差：随 #shellMain.scrollTop 位移 0.35 倍 + scale 1→1.06，
+   只在 hero 可见且未减弱动效时写 transform。 */
+function mtPosterParallax() {
+  const host = $('mtHomeBody');
+  const bg = host && host.querySelector('.mp-pt-hero-bg');
+  if (!bg) return;
+  if (!mtPosterOn() || !host.dataset.mtPoster || mtPosterReduced()) {
+    bg.style.removeProperty('transform');
+    return;
+  }
+  const shell = $('shellMain');
+  const hero = host.querySelector('.mp-pt-hero');
+  if (!shell || !hero) return;
+  const sr = shell.getBoundingClientRect();
+  const hr = hero.getBoundingClientRect();
+  if (hr.bottom <= sr.top || hr.top >= sr.bottom) return;
+  const s = Math.max(0, Number(shell.scrollTop) || 0);
+  if (s <= 0.5) { bg.style.removeProperty('transform'); return; }
+  const h = Math.max(1, hr.height);
+  const y = Math.min(s, h) * 0.35;
+  const p = Math.min(1, s / h);
+  bg.style.transform = 'translate3d(0,' + y.toFixed(2) + 'px,0) scale(' + (1 + p * 0.06).toFixed(3) + ')';
+}
+function mtPosterParallaxSoon() {
+  if (posterParallaxRaf || typeof requestAnimationFrame !== 'function') return;
+  posterParallaxRaf = requestAnimationFrame(() => {
+    posterParallaxRaf = 0;
+    mtPosterParallax();
+  });
+}
 
 /* 本周收听：最近 7 天（今天在右）、按进度换算收听秒数、连续天数。
    首页通用分区和海报墙都读这一份，别再各算一遍（两处口径一旦不同，
@@ -461,7 +577,10 @@ function mtPosterWatchCovers(host) {
     return img.closest('.mp-pt-art') ? img.closest('.mp-pt-tile') : null;
   };
   host.addEventListener('load', e => {
-    const tile = tileOf(e.target);
+    const img = e.target;
+    if (img && img.tagName === 'IMG' && img.closest
+      && img.closest('.mp-pt-art, .mp-pt-hero-art')) img.classList.add('is-loaded');
+    const tile = tileOf(img);
     if (!tile || !tile.dataset.mtArtFallback) return;
     mtPosterSetFallback(tile, false);
   }, true);
@@ -500,6 +619,13 @@ function mtPosterTileHTML(show, i, progByShow) {
      左边留出一块空黑（实测第 3 张后右半屏是空的）。按「2 张小卡 + 1 张宽幅 + 3 行小卡」
      的节奏排（i = 2, 9, 16…），14 档时正好两张宽幅、无空洞。 */
   const wide = i % 7 === 2;
+  const latestAt = Date.parse(latest && latest.date || '') || 0;
+  /* 24h 内更新的节目最多给前两格挂 NEW（只作提示，不改变排序本身）。 */
+  const now = Date.now();
+  const fresh24 = i < 2 && latestAt > 0 && now >= latestAt && now - latestAt < 86400000;
+  /* 已听完：该档最新一集已经听完（app.played 或进度 t≥d-30，与 isPlayed 同一口径）。
+     与「部分收听」的底边 2px 进度线是两个状态，不要混。 */
+  const done = !!(latest && latest.id && isPlayed(show.slug, latest.id));
   const recent = mtPosterRecent(latest && latest.date);
   /* 未读已经在右上角角标里（也写进 aria-label），meta 不再重复「N 集未读」；
      时间太老的也不硬写「1 个月前更新」，退到类别 / 集数，让每一格的副标题有区分度。 */
@@ -508,19 +634,25 @@ function mtPosterTileHTML(show, i, progByShow) {
   const aria = ['打开播客 ' + (show.name || show.slug)];
   if (unread) aria.push(unread + ' 集未读');
   if (prog) aria.push('已听 ' + prog.pct + '%');
+  if (done) aria.push('最新一集已听完');
+  if (fresh24) aria.push('24 小时内有更新');
   return '<button type="button" class="mp-pt-tile' + (wide ? ' is-wide' : '') +
     (hasArt ? '' : ' is-fallback') +
+    (done ? ' is-done' : '') +
     (show.slug === mtPosterNowKey() ? ' is-playing' : '') +
     '" data-open-podcast="' + esc(show.slug) + '"' +
     (latest && latest.date ? ' data-latest="' + esc(latest.date) + '"' : '') +
     ' aria-label="' + esc(aria.join('，')) + '">' +
-    coverHTML(show, 'mp-pt-art', wide ? 480 : 360) +
+    coverHTML(show, 'mp-pt-art', wide ? 720 : 400) +
     '<span class="mp-pt-no" aria-hidden="true">' + String(i + 1).padStart(2, '0') + '</span>' +
     (unread ? '<span class="mp-pt-badge" aria-hidden="true">' + (unread > 99 ? '99+' : unread) + '</span>' : '') +
     '<span class="mp-pt-txt"><span class="mp-pt-live"><i aria-hidden="true"></i>正在播放</span>' +
+    (fresh24 ? '<span class="mp-pt-new" aria-hidden="true">NEW</span>' : '') +
     '<span class="mp-pt-cat" aria-hidden="true">' + esc(cat) + '</span>' +
     '<span class="mp-pt-name">' + esc(show.name || show.slug) + '</span>' +
-    '<span class="mp-pt-meta">' + esc(meta) + '</span></span>' +
+    '<span class="mp-pt-meta">' + esc(meta) + '</span>' +
+    (done ? '<span class="mp-pt-done" aria-hidden="true">已听完</span>' : '') +
+    '</span>' +
     (prog ? '<span class="mp-pt-prog" aria-hidden="true"><i style="width:' + prog.pct + '%"></i></span>' : '') +
     '</button>';
 }
@@ -599,25 +731,56 @@ function paintPosterHome(host, ctx) {
       || String(a.slug).localeCompare(String(b.slug)));
   const stats = mtWeekStats(ctx.progress || {});
   const progByShow = mtPosterProgressByShow(ctx.progress || {});
+  /* 零订阅首屏：不给一面空墙 / 三步卡，改给精选墙预览（最新几档可点进去试听），
+     底下仍是真实出口（添加订阅 / 导入本地 / 去发现页）——只在这档海报墙主题生效。 */
+  const preview = !(app.subs || []).length && !ctx.continuing.length;
   host.dataset.mtPoster = '1';
   /* 目录取不到（首跑离线 / shows.json 拉失败）时不能只画一块黑：给一句说明 + 出口。
      14 档节目是静态目录，正常不会空；但空墙比空态更像坏了。 */
   const grid = catalog.length
-    ? '<div class="mp-pt-grid">' + catalog.map((show, i) => mtPosterTileHTML(show, i, progByShow)).join('') + '</div>'
+    ? '<div class="mp-pt-grid">' +
+      (preview ? catalog.slice(0, 5) : catalog).map((show, i) => mtPosterTileHTML(show, i, progByShow)).join('') +
+      '</div>'
     : '<p class="mp-pt-empty">节目目录还没加载出来。' +
       '<button type="button" class="mp-pt-link" data-route="discover">去发现页添加订阅</button></p>';
+  const previewHead = preview
+    ? '<div class="mp-pt-preview-head">' +
+        '<span class="mp-pt-kicker">还没有订阅 · 先逛一圈</span>' +
+        '<h2>' + (catalog.length ? catalog.length + ' 档带双语文字稿的英文播客' : '带双语文字稿的英文播客') + '</h2>' +
+        '<p>点任意封面进节目页，试听一集再决定订阅；也可以粘贴 RSS 或导入本地音频。</p>' +
+        '<div class="mp-pt-preview-acts">' +
+          '<button type="button" class="mp-pt-link" data-mt-onboard="rss">添加订阅</button>' +
+          '<button type="button" class="mp-pt-link" data-mt-onboard="local">导入本地音频</button>' +
+          '<button type="button" class="mp-pt-link" data-route="discover">去发现页</button>' +
+        '</div>' +
+      '</div>'
+    : '';
   host.innerHTML = '<div class="mp-pt">' +
-    (ctx.continuing.length ? mtPosterHeroHTML(ctx.continuing[0]) : '') +
+    (preview ? previewHead : (ctx.continuing.length ? mtPosterHeroHTML(ctx.continuing[0]) : '')) +
     grid +
-    mtPosterFootHTML(stats) +
-    (catalog.length ? '<p class="mp-pt-note">' + catalog.length + ' 档英文播客 · 每集都有逐词对齐的中英文字幕</p>' : '') +
+    (preview
+      ? (catalog.length ? '<p class="mp-pt-note">订阅后这里变成你的海报墙：继续收听 hero + 两列出血封面 + 本周收听。</p>' : '')
+      : mtPosterFootHTML(stats)) +
+    (!preview && catalog.length ? '<p class="mp-pt-note">' + catalog.length + ' 档英文播客 · 每集都有逐词对齐的中英文字幕</p>' : '') +
     '</div>';
   /* 懒加载失败不会触发任何整页错误：绑定一次捕获监听，把坏图那格切成书封式；
-     已经缓存成失败（complete && naturalWidth === 0）的也要补一刀。 */
+     已经缓存成失败（complete && naturalWidth === 0）的也要补一刀。加载成功的
+     封面立即挂 .is-loaded 淡入（缓存命中直接到终态，不重复闪）。 */
   mtPosterWatchCovers(host);
-  host.querySelectorAll('.mp-pt-art img').forEach(img => {
-    if (img.complete && !img.naturalWidth) mtPosterSetFallback(img.closest('.mp-pt-tile'), true);
+  host.querySelectorAll('.mp-pt-art img, .mp-pt-hero-art img').forEach(img => {
+    if (!img.complete) return;
+    if (img.complete && !img.naturalWidth) {
+      const tile = img.closest('.mp-pt-tile');
+      if (tile) mtPosterSetFallback(tile, true);
+    } else {
+      img.classList.add('is-loaded');
+    }
   });
+  if (mtPosterOn()) {
+    mtPosterEnter(host);
+    mtPosterReveal(host);
+    mtPosterParallaxSoon();
+  }
   mtPosterMarkPlaying();
 }
 
@@ -656,6 +819,7 @@ function paintHomeMobile() {
     const shell = $('shellMain');
     if (shell) shell.addEventListener('scroll', () => {
       if (!isMobile() || !mtPosterOn()) return;
+      mtPosterParallaxSoon();
       const head = $('mtHomeHead');
       if (!head || !head.dataset.mtPoster) return;
       const tight = shell.scrollTop > 48 ? '1' : '0';
@@ -703,6 +867,15 @@ function paintHomeMobile() {
 
   const queue = (app.queue || []).slice(0, 12);
 
+  // 海报墙主题：整页交给墙（继续收听 hero + 出血瓦片墙 + 本周/未读脚注）。
+  // 放在首次启动引导之前：零订阅时墙自己画「精选墙预览 + 真实添加/导入出口」，
+  // 不让通用三步卡把这档主题的首屏整个换走（别的主题仍是三步卡）。
+  if (mtPosterOn()) {
+    paintPosterHome(host, { progress, continuing });
+    mtNavHomeBadge();
+    return;
+  }
+
   // 首次启动（一个订阅都没有）：照原型「开始使用」那张卡——先逛封面墙 / 添加订阅 / 导入本地音频，
   // 底部一句「本地优先：不登录也能用，数据都在本机」。
   if (!subs.length && !continuing.length) {
@@ -720,14 +893,6 @@ function paintHomeMobile() {
         '<p class="mp-onboard-note">本地优先：不登录也能用，数据都在本机。</p></div></section>' +
       '<section class="mp-sec"><div class="mp-head"><h2>为什么是「读」播客</h2></div>' +
         '<div class="mp-note">每集都有逐词对齐的中英文字稿：点句子跳播、长按单词查词、在「笔记」页记下没懂的地方。手机上逐字稿不做文本选中（长按留给查词），笔记统一走「笔记」页「+」。</div></section>';
-    return;
-  }
-
-  // 海报墙主题：整页交给墙（继续收听 hero + 出血瓦片墙 + 本周/未读脚注）。
-  // 放在首次启动引导之后：一个订阅都没有时先给三步卡，别让空墙当第一屏。
-  if (mtPosterOn()) {
-    paintPosterHome(host, { progress, continuing });
-    mtNavHomeBadge();
     return;
   }
 

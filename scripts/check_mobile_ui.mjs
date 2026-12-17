@@ -6108,11 +6108,91 @@ try {
     seededKeys.push({ key: 'myt-inbox', was: posterInboxWas });
     const posterSubsWas = await evalJS("localStorage.getItem('myt-subs')");
     seededKeys.push({ key: 'myt-subs', was: posterSubsWas });
-    /* 先离开播放器再重载：beforeunload 的 saveProgress 会拿内存里的记录覆盖刚种的数据。 */
+    const posterPlayedWas = await evalJS("localStorage.getItem('myt-played')");
+    seededKeys.push({ key: 'myt-played', was: posterPlayedWas });
+    /* 先验零订阅首屏：海报墙主题不给空墙也不退回通用三步卡，而是目录里最新几档的
+       精选墙预览 + 真实出口（添加订阅打开抽屉 / 点封面进节目页 / 去发现页）。 */
+    await evalJS(`(() => {
+      localStorage.setItem('myt-subs', '[]');
+      localStorage.setItem('myt-progress', '{}');
+      localStorage.setItem('myt-inbox', '[]');
+      localStorage.setItem('myt-theme', 'ct-pack-folia-poster');
+      return 1;
+    })()`);
     await evalJS("location.hash = '#/home'");
     await sleep(300);
     await send('Page.reload', { ignoreCache: true });
-    await sleep(DEVICE ? 2400 : 1500);
+    await sleep(DEVICE ? 2600 : 1700);
+    await stubDialogs();
+    await load('#/home');
+    await sleep(800);
+    const preview = await evalJS(`(() => {
+      const host = document.getElementById('mtHomeBody');
+      if (!host) return null;
+      const head = host.querySelector('.mp-pt-preview-head');
+      const tiles = [...host.querySelectorAll('.mp-pt-tile')];
+      const acts = [...host.querySelectorAll('.mp-pt-preview-acts .mp-pt-link')];
+      return {
+        pack: document.documentElement.dataset.theme || '',
+        preview: !!head,
+        kicker: head ? ((head.querySelector('.mp-pt-kicker') || {}).textContent || '') : '',
+        h2: head ? ((head.querySelector('h2') || {}).textContent || '') : '',
+        note: (host.querySelector('.mp-pt-note') || {}).textContent || '',
+        tiles: tiles.length,
+        slugs: tiles.map(t => t.dataset.openPodcast || ''),
+        hero: !!host.querySelector('.mp-pt-hero'),
+        foot: !!host.querySelector('.mp-pt-foot'),
+        onboarding: !!host.querySelector('.mp-onboard'),
+        acts: acts.map(a => ({
+          text: (a.textContent || '').trim(),
+          onboard: a.dataset.mtOnboard || '',
+          route: a.dataset.route || '',
+        })),
+      };
+    })()`);
+    check('poster·零订阅首屏画精选墙预览（最新 5 档可点，不是空墙 / 三步卡）',
+      !!preview && preview.pack === 'ct-pack-folia-poster' && preview.preview
+        && /还没有订阅/.test(preview.kicker) && /14 档/.test(preview.h2)
+        && preview.tiles === 5 && preview.slugs.every(Boolean) && preview.slugs.length === new Set(preview.slugs).size
+        && !preview.hero && !preview.foot && !preview.onboarding
+        && /变成你的海报墙/.test(preview.note),
+      JSON.stringify(preview));
+    check('poster·零订阅预览出口齐全（添加订阅 / 导入本地 / 去发现页）',
+      !!preview && preview.acts.length === 3
+        && preview.acts.some(a => a.onboard === 'rss' && /添加订阅/.test(a.text))
+        && preview.acts.some(a => a.onboard === 'local' && /导入本地音频/.test(a.text))
+        && preview.acts.some(a => a.route === 'discover' && /去发现页/.test(a.text)),
+      JSON.stringify(preview && preview.acts));
+    if (preview && preview.slugs[0]) {
+      await tapOk('poster·零订阅预览：第一张封面可命中', `#mtHomeBody .mp-pt-tile[data-open-podcast="${preview.slugs[0]}"]`);
+      await sleep(700);
+      const previewHash = await hashNow();
+      check('poster·零订阅预览：点封面进节目页（可试听再订阅）',
+        previewHash === '#/podcast/' + preview.slugs[0],
+        `slug=${preview.slugs[0]} hash=${previewHash}`);
+      await load('#/home');
+      await sleep(600);
+    }
+    await tapOk('poster·零订阅预览：「添加订阅」可命中', '#mtHomeBody .mp-pt-preview-acts [data-mt-onboard="rss"]');
+    await sleep(450);
+    const previewSheet = await evalJS(`(() => {
+      const s = document.querySelector('.mt-sht');
+      if (!s) return null;
+      return {
+        title: ((s.querySelector('.mt-sht-head h3') || {}).textContent || '').trim(),
+        input: !!s.querySelector('#mtAddrssInput'),
+      };
+    })()`);
+    check('poster·零订阅预览：「添加订阅」打开添加抽屉（不是死键）',
+      !!previewSheet && previewSheet.title === '添加订阅' && previewSheet.input,
+      JSON.stringify(previewSheet));
+    await evalJS("(() => { const x = document.querySelector('.mt-sht .mt-sht-x'); if (x) x.click(); return 1; })()");
+    await sleep(350);
+    await tapOk('poster·零订阅预览：「去发现页」可命中', '#mtHomeBody .mp-pt-preview-acts [data-route="discover"]');
+    await sleep(700);
+    const previewDiscover = await hashNow();
+    check('poster·零订阅预览：「去发现页」落到发现页', previewDiscover === '#/discover', `hash=${previewDiscover}`);
+
     /* 继续收听那条记录必须指向**真实存在**的单集：playTarget 会核对目录，编出来的 epId
        会让 hero 整块不渲染（门禁看到的「hero 不见了」就是数据造的）。所以先订阅一档，
        在通用首页的真实行里把 key/ep/title 抠出来，再拿它当进度记录。 */
@@ -6150,6 +6230,14 @@ try {
       { key: 'smartless:gate-a', showKey: 'smartless', ep: 'gate-a', show: 'SmartLess', title: '门禁未读甲', date: '', duration: '600', at: Date.now() },
       { key: 'smartless:gate-b', showKey: 'smartless', ep: 'gate-b', show: 'SmartLess', title: '门禁未读乙', date: '', duration: '600', at: Date.now() },
     ]))})`);
+    /* 已听完状态：种「the-daily 最新一集读完」（myt-played），与 smartless 的部分收听
+       进度线区分——已听完挂勾标 + 降饱和，不再画底边进度条。 */
+    const posterCatalog = JSON.parse(fs.readFileSync(path.join(SITE, 'catalog.json'), 'utf8'));
+    const dailyLatest = ((posterCatalog.shows.find(s => s.slug === 'the-daily') || {}).latest || [])[0] || {};
+    const doneKey = 'the-daily:' + (dailyLatest.id || '');
+    if (dailyLatest.id) {
+      await evalJS(`localStorage.setItem('myt-played', ${JSON.stringify(JSON.stringify({ [doneKey]: Date.now() }))})`);
+    }
     const posterClicked = await evalJS(`(() => {
       const b = document.querySelector('#themePop [data-pack="folia-poster"]');
       if (!b) return false;
@@ -6157,11 +6245,100 @@ try {
       return true;
     })()`);
     await sleep(700);
+    /* 首次进场动效探针：记录 mpPtEnter 的 animationstart（含 delay/duration/easing）
+       与所有 Element.animate 调用（用于之后的 hero→播放页封面 FLIP 取证）。 */
+    const enterProbe = await send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        window.__mtEnterLog = [];
+        window.__mtAnimCalls = [];
+        const origAnimate = Element.prototype.animate;
+        if (origAnimate) {
+          Element.prototype.animate = function(frames, opts) {
+            try {
+              const first = frames && frames[0] ? frames[0] : {};
+              const last = frames && frames[1] ? frames[1] : {};
+              window.__mtAnimCalls.push({
+                id: this.id || '',
+                cls: typeof this.className === 'string' ? this.className : '',
+                from: String(first.transform || ''),
+                to: String(last.transform || ''),
+                duration: opts && opts.duration,
+                easing: opts && opts.easing,
+              });
+            } catch (err) {}
+            return origAnimate.apply(this, arguments);
+          };
+        }
+        document.addEventListener('animationstart', e => {
+          if (e.animationName !== 'mpPtEnter') return;
+          const t = e.target;
+          const cs = getComputedStyle(t);
+          window.__mtEnterLog.push({
+            hero: !!(t.classList && t.classList.contains('mp-pt-hero')),
+            slug: (t.dataset && t.dataset.openPodcast) || '',
+            delay: cs.animationDelay,
+            dur: cs.animationDuration,
+            ease: cs.animationTimingFunction,
+          });
+        }, true);
+      })();`,
+    });
     await send('Page.reload', { ignoreCache: true });
     await sleep(DEVICE ? 2600 : 1700);
     await stubDialogs();
     await load('#/home');
     await sleep(800);
+    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: enterProbe.identifier });
+    const enterInfo = await evalJS(`(() => ({
+      log: window.__mtEnterLog || [],
+      entering: !!document.querySelector('#mtHomeBody .mp-pt.is-entering'),
+    }))()`);
+    const enterLog = enterInfo.log || [];
+    const heroEnter = enterLog.filter(e => e.hero);
+    const tileEnter = enterLog.filter(e => !e.hero);
+    const tileDelays = [...new Set(tileEnter.map(e => parseFloat(e.delay) || 0))].sort((a, b) => a - b);
+    const maxEnterEnd = Math.max(0, ...[...heroEnter, ...tileEnter]
+      .map(e => (parseFloat(e.delay) || 0) + (parseFloat(e.dur) || 0)));
+    check('poster·首次进场错峰：hero 220ms + 瓦片按行 36ms 递进，总时长 ≤420ms',
+      heroEnter.length === 1 && parseFloat(heroEnter[0].delay) === 0
+        && Math.abs((parseFloat(heroEnter[0].dur) || 0) - 0.22) <= 0.01
+        && tileEnter.length >= 2
+        && tileDelays.some(v => v === 0) && tileDelays.some(v => v > 0)
+        && tileDelays.every(v => Math.abs(v / 0.036 - Math.round(v / 0.036)) < 0.05)
+        && Math.max(...tileDelays) <= 0.18 + 1e-6
+        && maxEnterEnd <= 0.42 + 1e-6,
+      JSON.stringify({ hero: heroEnter, tileCount: tileEnter.length, tileDelays, maxEnterEnd }));
+    const firstReveal = await evalJS(`(() => {
+      const tiles = [...document.querySelectorAll('#mtHomeBody .mp-pt-tile')];
+      const pending = tiles.filter(t => t.classList.contains('mp-pt-reveal') && !t.classList.contains('is-revealed'));
+      const t = pending[0] || null;
+      const cs = t ? getComputedStyle(t) : null;
+      const loadedImgs = [...document.querySelectorAll('#mtHomeBody .mp-pt-art img, #mtHomeBody .mp-pt-hero-art img')];
+      const complete = loadedImgs.filter(i => i.complete && i.naturalWidth > 0);
+      return {
+        pending: pending.length,
+        revealed: tiles.filter(t => t.classList.contains('is-revealed')).length,
+        hidden: t ? { op: cs.opacity, tr: cs.transform } : null,
+        pendingSlug: t ? (t.dataset.openPodcast || '') : '',
+        imgs: loadedImgs.length,
+        complete: complete.length,
+        loaded: loadedImgs.filter(i => i.classList.contains('is-loaded')).length,
+        completeLoaded: complete.filter(i => i.classList.contains('is-loaded')).length,
+        anyOpacity: loadedImgs.slice(0, 2).map(i => getComputedStyle(i).opacity),
+      };
+    })()`);
+    check('poster·壁内 scroll-reveal 初始：视口下方瓦片 opacity 0 / translateY 8px，尚未显示',
+      !!firstReveal && firstReveal.pending >= 1 && !!firstReveal.hidden
+        && firstReveal.hidden.op === '0'
+        && /matrix\(1, 0, 0, 1, 0, 8\)/.test(firstReveal.hidden.tr || ''),
+      JSON.stringify({ ...firstReveal, pendingSlug: undefined }));
+    check('poster·封面加载淡入：加载完成的封面挂 .is-loaded（opacity 1）',
+      !!firstReveal && (firstReveal.complete === 0
+        || (firstReveal.complete === firstReveal.completeLoaded))
+        && (firstReveal.loaded >= 1 || firstReveal.imgs === 0),
+      JSON.stringify({ imgs: firstReveal && firstReveal.imgs, complete: firstReveal && firstReveal.complete,
+        loaded: firstReveal && firstReveal.loaded, completeLoaded: firstReveal && firstReveal.completeLoaded,
+        anyOpacity: firstReveal && firstReveal.anyOpacity }));
 
     const wall = await evalJS(`(() => {
       const host = document.getElementById('mtHomeBody');
@@ -6199,6 +6376,9 @@ try {
       const wideTile = tiles.find(t => t.classList.contains('is-wide'));
       const wideArt = tiles.find(t => t.classList.contains('is-wide') && !t.classList.contains('is-fallback'));
       const smartTile = tiles.find(t => t.dataset.openPodcast === 'smartless');
+      const dailyTile = tiles.find(t => t.dataset.openPodcast === 'the-daily');
+      const dailyDone = dailyTile ? dailyTile.querySelector('.mp-pt-done') : null;
+      const dailyImg = dailyTile ? dailyTile.querySelector('.mp-pt-art img') : null;
       const artName = artTile ? artTile.querySelector('.mp-pt-name') : null;
       const artMeta = artTile ? artTile.querySelector('.mp-pt-meta') : null;
       const wideName = wideTile ? wideTile.querySelector('.mp-pt-name') : null;
@@ -6259,12 +6439,25 @@ try {
         footCells: [...document.querySelectorAll('#mtHomeBody .mp-pt-stat')].map(c => c.textContent.trim()),
         overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
         winW: window.innerWidth,
+        artPx: tiles.map(t => ((t.querySelector('.mp-pt-art img') || {}).dataset || {}).px || ''),
+        heroPx: ((document.querySelector('#mtHomeBody .mp-pt-hero-art img') || {}).dataset || {}).px || '',
+        done: dailyTile ? {
+          cls: dailyTile.classList.contains('is-done'),
+          label: dailyDone ? (dailyDone.textContent || '').trim() : '',
+          check: dailyDone ? getComputedStyle(dailyDone, '::before').content : '',
+          imgFilter: dailyImg ? getComputedStyle(dailyImg).filter : '',
+          prog: !!dailyTile.querySelector('.mp-pt-prog'),
+        } : null,
+        partial: smartTile ? {
+          isDone: smartTile.classList.contains('is-done'),
+          prog: !!smartTile.querySelector('.mp-pt-prog'),
+          doneLabel: !!smartTile.querySelector('.mp-pt-done'),
+        } : null,
         rows: (() => {
           const m = new Map();
           for (const t of tiles) {
-            const r = t.getBoundingClientRect();
-            const k = Math.round(r.top);
-            m.set(k, (m.get(k) || 0) + Math.round(r.width));
+            const k = t.offsetTop;
+            m.set(k, (m.get(k) || 0) + t.offsetWidth);
           }
           return [...m.entries()].sort((a, b) => a[0] - b[0]).map(([top, w]) => ({ top, w }));
         })(),
@@ -6293,6 +6486,12 @@ try {
       !!wall && Array.isArray(wall.rows) && wall.rows.length >= 4
         && wall.rows.slice(0, -1).every(r => r.w >= wall.winW - 2),
       JSON.stringify(wall && wall.rows));
+    check('poster·封面请求尺寸按 2x 屏取（方图 400 / 宽幅 720，hero 保持 256）',
+      !!wall && wall.artPx[0] === '400' && wall.artPx[2] === '720'
+        && wall.artPx.filter((p, i) => i % 7 !== 2).every(p => p === '400')
+        && wall.artPx.filter((p, i) => i % 7 === 2).every(p => p === '720')
+        && wall.heroPx === '256',
+      JSON.stringify({ artPx: wall && wall.artPx, heroPx: wall && wall.heroPx }));
     check('poster·编号 01…N 连续、每张都有名字',
       !!wall && wall.nos.length === wall.tiles
         && wall.nos.every((n, i) => n === String(i + 1).padStart(2, '0'))
@@ -6347,6 +6546,13 @@ try {
       !!wall && !!wall.prog && wall.prog.h === '2px' && wall.prog.w === '20%'
         && !!wall.prog.bg && wall.prog.bg !== 'rgba(0, 0, 0, 0)',
       JSON.stringify(wall && wall.prog));
+    check('poster·已听完状态：最新一集读完的瓦片挂勾标 + 降饱和，不混部分收听进度线',
+      !!wall && !!wall.done && wall.done.cls === true && /已听完/.test(wall.done.label)
+        && /✓/.test(wall.done.check || '') && /saturate\(/.test(wall.done.imgFilter || '')
+        && wall.done.prog === false
+        && !!wall.partial && wall.partial.isDone === false && wall.partial.prog === true
+        && wall.partial.doneLabel === false,
+      JSON.stringify({ done: wall && wall.done, partial: wall && wall.partial }));
     check('poster·脚注改成细线分栏平铺（0 圆角、透明底、等宽数字），不写「—」',
       !!wall && !!wall.footStyle && wall.footStyle.radius === '0px'
         && wall.footStyle.bg === 'rgba(0, 0, 0, 0)'
@@ -6354,6 +6560,88 @@ try {
         && wall.footCells.length >= 2
         && wall.footCells.every(c => !/^—/.test(c)),
       JSON.stringify({ style: wall && wall.footStyle, cells: wall && wall.footCells }));
+
+    /* NEW 标：只在 24h 内有更新、且最多前两格。真实目录最新日期是 11-15，
+       把 Date.now 临时钉到 11-16 00:00 重画一次，验证前两格挂 NEW；第三格（11-13）不挂。
+       同步重画完立刻还原 Date.now，并再验证落回无 NEW。 */
+    const newBadges = await evalJS(`(() => {
+      const realNow = Date.now;
+      const snap = () => {
+        const tiles = [...document.querySelectorAll('#mtHomeBody .mp-pt-tile')];
+        return {
+          count: tiles.filter(t => t.querySelector('.mp-pt-new')).length,
+          at: tiles.map((t, i) => t.querySelector('.mp-pt-new') ? i : -1).filter(i => i >= 0),
+          text: [...document.querySelectorAll('#mtHomeBody .mp-pt-new')].map(x => x.textContent),
+          aria: tiles.slice(0, 3).map(t => t.getAttribute('aria-label') || ''),
+          slugs: tiles.slice(0, 3).map(t => t.dataset.openPodcast || ''),
+          tiles: tiles.length,
+        };
+      };
+      Date.now = () => Date.parse('2026-11-16T00:00:00Z');
+      let fake;
+      try { document.dispatchEvent(new CustomEvent('myt:custom-home')); fake = snap(); }
+      finally { Date.now = realNow; }
+      document.dispatchEvent(new CustomEvent('myt:custom-home'));
+      const normal = snap();
+      return { fake, normal };
+    })()`);
+    check('poster·NEW 标：24h 内更新最多前两格（11-16 时 01/02 挂，03 不挂），平时不挂',
+      !!newBadges && !!newBadges.fake && !!newBadges.normal
+        && newBadges.fake.count === 2 && JSON.stringify(newBadges.fake.at) === '[0,1]'
+        && newBadges.fake.text.every(x => x === 'NEW')
+        && /24 小时内有更新/.test(newBadges.fake.aria[0] || '')
+        && /24 小时内有更新/.test(newBadges.fake.aria[1] || '')
+        && !/24 小时内有更新/.test(newBadges.fake.aria[2] || '')
+        && newBadges.fake.slugs[0] === 'the-rest-is-history'
+        && newBadges.fake.slugs[1] === 'the-daily'
+        && newBadges.normal.count === 0,
+      JSON.stringify(newBadges && { fake: newBadges.fake, normalCount: newBadges.normal && newBadges.normal.count }));
+
+    /* P0-1 按压反馈：用鼠标按下（真触摸不会点亮 CSS :active）量 120ms 过渡后的状态。
+       整格不能缩放（2px 出血缝、邻居位置不能动），只让封面图微放大 1.04 与 ::after 暗纱加深。 */
+    const pressSnap = () => evalJS(`(() => {
+      const tiles = [...document.querySelectorAll('#mtHomeBody .mp-pt-tile')];
+      const t = tiles[0], n = tiles[1];
+      if (!t || !n) return null;
+      const img = t.querySelector('.mp-pt-art img');
+      const r0 = t.getBoundingClientRect(), r1 = n.getBoundingClientRect();
+      return {
+        tileW: Math.round(r0.width), tileH: Math.round(r0.height),
+        gap: Math.round(r1.left - r0.right),
+        neighborLeft: Math.round(r1.left),
+        tileTransform: getComputedStyle(t).transform,
+        tileOpacity: getComputedStyle(t).opacity,
+        tileFilter: getComputedStyle(t).filter,
+        imgTransform: img ? getComputedStyle(img).transform : '',
+        afterBg: getComputedStyle(t, '::after').backgroundColor,
+        imgTransition: img ? getComputedStyle(img).transitionProperty + ' | ' + getComputedStyle(img).transitionDuration + ' | ' + getComputedStyle(img).transitionTimingFunction : '',
+      };
+    })()`);
+    const pressBefore = await pressSnap();
+    const pressPt = await evalJS(`(() => {
+      const r = document.querySelector('#mtHomeBody .mp-pt-tile').getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pressPt.x, y: pressPt.y, buttons: 0 });
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pressPt.x, y: pressPt.y, button: 'left', buttons: 1, clickCount: 1 });
+    await sleep(230);
+    const pressDuring = await pressSnap();
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 2, y: 2, button: 'left', buttons: 0, clickCount: 1 });
+    await sleep(260);
+    const pressAfter = await pressSnap();
+    check('poster·按压瓦片：整格不缩放（缝仍 2px），封面 scale 1.04 + 暗纱加深，松手还原',
+      !!pressBefore && !!pressDuring && !!pressAfter
+        && pressBefore.gap === 2 && pressDuring.gap === 2
+        && pressBefore.tileW === pressDuring.tileW && pressBefore.neighborLeft === pressDuring.neighborLeft
+        && pressDuring.tileTransform === 'none' && pressDuring.tileOpacity === '1' && pressDuring.tileFilter === 'none'
+        && /matrix\(1\.04, 0, 0, 1\.04, 0, 0\)/.test(pressDuring.imgTransform || '')
+        && pressDuring.afterBg === 'rgba(0, 0, 0, 0.18)'
+        && /transform/.test(pressDuring.imgTransition || '') && /0\.12s/.test(pressDuring.imgTransition || '')
+        && /opacity/.test(pressDuring.imgTransition || '')
+        && pressAfter.imgTransform === 'none'
+        && pressAfter.afterBg === 'rgba(0, 0, 0, 0)'
+        && pressAfter.tileW === pressBefore.tileW && pressAfter.gap === 2,
+      JSON.stringify({ before: pressBefore, during: pressDuring, after: pressAfter }));
 
     /* 正在播放：描边曾经写在 outline 上，被 ::after 暗纱整块盖掉——只剩文字、没有圈。
        这里直接翻 class 量计算样式（真机上音频起播走的是同一条 mark()）。
@@ -6444,22 +6732,107 @@ try {
       `slug=${tileSlug} hash=${posterHash}`);
     await load('#/home');
     await sleep(600);
+    const heroFlipBefore = await evalJS(`(() => {
+      const art = document.querySelector('#mtHomeBody .mp-pt-hero-art');
+      if (!art) return null;
+      const r = art.getBoundingClientRect();
+      window.__mtAnimCalls = [];
+      return { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
+    })()`);
     await tapOk('poster·点 hero 能命中', '#mtHomeBody .mp-pt-hero');
     await sleep(900);
     const heroHash = await hashNow();
     check('poster·点继续收听 hero 进播放页', /^#\/player\//.test(heroHash || ''), `hash=${heroHash}`);
+    const heroFlip = await evalJS(`(() => {
+      const art = document.getElementById('mtPcArt');
+      const r = art ? art.getBoundingClientRect() : null;
+      const calls = window.__mtAnimCalls || [];
+      return {
+        why: window.__mtCoverWhy || '',
+        art: r ? { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) } : null,
+        calls: calls.filter(c => c.id === 'mtPcArt' || /mp-pt/.test(c.cls || '')),
+      };
+    })()`);
+    const flipCall = heroFlip && heroFlip.calls && heroFlip.calls.find(c =>
+      c.id === 'mtPcArt' && /translate\(/.test(c.from || ''));
+    let flipOk = false;
+    if (heroFlipBefore && heroFlip && heroFlip.art && flipCall) {
+      const dx = heroFlipBefore.left - heroFlip.art.left;
+      const dy = heroFlipBefore.top - heroFlip.art.top;
+      const sx = heroFlipBefore.width / heroFlip.art.width;
+      const sy = heroFlipBefore.height / heroFlip.art.height;
+      const m = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)\s*scale\(([\d.]+),\s*([\d.]+)\)/.exec(flipCall.from);
+      flipOk = !!m && /played/.test(heroFlip.why || '')
+        && Math.abs(Number(m[1]) - dx) <= 2 && Math.abs(Number(m[2]) - dy) <= 2
+        && Math.abs(Number(m[3]) - sx) <= 0.03 && Math.abs(Number(m[4]) - sy) <= 0.03
+        && flipCall.to === 'none' && flipCall.duration === 420;
+    }
+    check('poster·hero 封面 → 播放页封面 FLIP：起点是 84×84 hero 封面（不是药丸）',
+      flipOk,
+      JSON.stringify({ before: heroFlipBefore, after: heroFlip && heroFlip.art, why: heroFlip && heroFlip.why, call: flipCall }));
     await load('#/home');
     await sleep(600);
-    const backWall = await evalJS("document.querySelectorAll('#mtHomeBody .mp-pt-tile').length");
-    check('poster·从播放页回首页，墙还在（不需要重进主题）', backWall >= 10, `tiles=${backWall}`);
+    const backWall = await evalJS(`(() => ({
+      tiles: document.querySelectorAll('#mtHomeBody .mp-pt-tile').length,
+      enters: (window.__mtEnterLog || []).length,
+      entering: !!document.querySelector('#mtHomeBody .mp-pt.is-entering'),
+    }))()`);
+    check('poster·从播放页回首页，墙还在（不需要重进主题）', !!backWall && backWall.tiles >= 10, `tiles=${backWall && backWall.tiles}`);
+    check('poster·路由返回不重播进场动画（只在首次进 /home）',
+      !!backWall && backWall.enters === enterLog.length && backWall.entering === false,
+      JSON.stringify({ before: enterLog.length, after: backWall && backWall.enters, entering: backWall && backWall.entering }));
+
+    /* Hero 模糊底视差：随 #shellMain 滚动以 0.35 倍位移 + scale 1→1.06；
+       只在 hero 可见且有滚动量时写内联 transform，回顶 / 关动效 / 换主题清掉。 */
+    const parBefore = await evalJS(`(() => {
+      const bg = document.querySelector('#mtHomeBody .mp-pt-hero-bg');
+      return bg ? { inline: bg.style.transform || '', computed: getComputedStyle(bg).transform } : null;
+    })()`);
+    await evalJS("document.getElementById('shellMain').scrollTop = 100");
+    await sleep(250);
+    const parOn = await evalJS(`(() => {
+      const bg = document.querySelector('#mtHomeBody .mp-pt-hero-bg');
+      if (!bg) return null;
+      const cs = getComputedStyle(bg);
+      const m = /matrix\\(([-\\d.]+), 0, 0, ([-\\d.]+), 0, ([-\\d.]+)\\)/.exec(cs.transform || '');
+      return {
+        scroll: Math.round(document.getElementById('shellMain').scrollTop),
+        inline: bg.style.transform || '',
+        computed: cs.transform,
+        ty: m ? Number(m[3]) : NaN,
+        sx: m ? Number(m[1]) : NaN,
+      };
+    })()`);
+    await evalJS("document.getElementById('shellMain').scrollTop = 0");
+    await sleep(250);
+    const parOff = await evalJS(`(() => {
+      const bg = document.querySelector('#mtHomeBody .mp-pt-hero-bg');
+      return bg ? { inline: bg.style.transform || '', computed: getComputedStyle(bg).transform } : null;
+    })()`);
+    check('poster·hero 模糊底视差：滚 100 → translateY≈35 / scale≈1.03，回顶清 transform',
+      !!parBefore && !!parOn && !!parOff
+        && parBefore.inline === '' && parBefore.computed === 'none'
+        && parOn.scroll === 100
+        && /translate3d\(0, 35(\.\d+)?px, 0\) scale\(1\.0[0-9]+\)/.test(parOn.inline || '')
+        && Math.abs(parOn.ty - 35) <= 1.5 && parOn.sx > 1 && parOn.sx <= 1.06
+        && parOff.inline === '' && parOff.computed === 'none',
+      JSON.stringify({ before: parBefore, on: parOn, off: parOff }));
 
     /* 滚动：报头收成一条（滚过 48px 大标题收起），回顶部再展开。 */
     const tight = await evalJS(`(() => {
       const shell = document.getElementById('shellMain');
       const head = document.getElementById('mtHomeHead');
       const big = head.querySelector('.mt-tb-big');
+      const title = head.querySelector('.mt-tb-title');
       const bigBox = () => Math.round(big.getBoundingClientRect().height);
-      const out = { open: bigBox() };
+      const bcs = getComputedStyle(big), tcs = getComputedStyle(title);
+      const out = {
+        open: bigBox(),
+        bigTransform: bcs.transform, bigOpacity: bcs.opacity,
+        bigTransProp: bcs.transitionProperty, bigTransDur: bcs.transitionDuration, bigTransEase: bcs.transitionTimingFunction,
+        titleOpacity: tcs.opacity, titleTransform: tcs.transform,
+        titleTransProp: tcs.transitionProperty, titleTransDur: tcs.transitionDuration,
+      };
       shell.scrollTop = 700;
       return out;
     })()`);
@@ -6467,16 +6840,21 @@ try {
     const tightOn = await evalJS(`(() => {
       const head = document.getElementById('mtHomeHead');
       const big = head.querySelector('.mt-tb-big');
+      const title = head.querySelector('.mt-tb-title');
       return { tight: head.dataset.mtPosterTight || '', h: Math.round(big.getBoundingClientRect().height),
         opacity: getComputedStyle(big).opacity,
+        transform: getComputedStyle(big).transform,
         headH: Math.round(head.getBoundingClientRect().height),
-        barTitle: getComputedStyle(head.querySelector('.mt-tb-title')).opacity };
+        barTitle: getComputedStyle(title).opacity,
+        barTitleTransform: getComputedStyle(title).transform };
     })()`);
     await evalJS("document.getElementById('shellMain').scrollTop = 0");
     await sleep(500);
     const tightOff = await evalJS(`(() => {
       const head = document.getElementById('mtHomeHead');
-      return { tight: head.dataset.mtPosterTight || '', h: Math.round(head.getBoundingClientRect().height) };
+      const big = head.querySelector('.mt-tb-big');
+      return { tight: head.dataset.mtPosterTight || '', h: Math.round(big.getBoundingClientRect().height),
+        transform: getComputedStyle(big).transform };
     })()`);
     check('poster·滚过一屏报头收起（省 65px 浏览区），回顶部再展开',
       !!tight && tight.open >= 50 && !!tightOn && tightOn.tight === '1'
@@ -6484,6 +6862,78 @@ try {
         && (tightOn.headH || 999) < tight.open + 45
         && !!tightOff && tightOff.tight === '0' && tightOff.h >= 50,
       JSON.stringify({ open: tight && tight.open, on: tightOn, off: tightOff }));
+    check('poster·报头收起带连续动效（大标题 -8px/.92 180ms，小标题 4px→0 淡入，令牌同套）',
+      !!tight && !!tightOn && !!tightOff
+        && tight.bigTransform === 'none' && tight.titleOpacity === '0'
+        && /matrix\(1, 0, 0, 1, 0, 4\)/.test(tight.titleTransform || '')
+        && /matrix\(0\.92, 0, 0, 0\.92, 0, -8\)/.test(tightOn.transform || '')
+        && tightOn.barTitle === '1' && tightOn.barTitleTransform === 'none'
+        && /transform/.test(tight.bigTransProp || '') && /0\.18s/.test(tight.bigTransDur || '')
+        && /cubic-bezier\(0\.3, 0, 0\.8, 0\.15\)/.test(tight.bigTransEase || '')
+        && /transform/.test(tight.titleTransProp || '') && /0\.18s/.test(tight.titleTransDur || '')
+        && tightOff.transform === 'none',
+      JSON.stringify({ before: tight, on: tightOn, off: tightOff }));
+
+    /* P1-6 壁内 scroll-reveal：把一张尚未显示的瓦片滚进视口，它（以及同批瓦片）
+       220ms 到位、同批 30ms 错峰；路由回来重画时已显示过的不再藏回去。 */
+    const revealProbe = await evalJS(`(() => {
+      const t = document.querySelector('#mtHomeBody .mp-pt-tile.mp-pt-reveal:not(.is-revealed)');
+      if (!t) return null;
+      const slug = t.dataset.openPodcast || '';
+      t.scrollIntoView({ block: 'center' });
+      return { slug };
+    })()`);
+    await sleep(650);
+    const revealAfter = await evalJS(`(() => {
+      const tiles = [...document.querySelectorAll('#mtHomeBody .mp-pt-tile')];
+      const hit = tiles.filter(t => t.classList.contains('mp-pt-reveal') && t.classList.contains('is-revealed'));
+      return {
+        hit: hit.length,
+        delays: hit.map(t => t.style.getPropertyValue('--mt-reveal-delay')),
+        target: (() => {
+          const t = tiles.find(x => x.dataset.openPodcast === ${JSON.stringify(revealProbe && revealProbe.slug || '')});
+          if (!t) return null;
+          const cs = getComputedStyle(t);
+          return {
+            revealed: t.classList.contains('is-revealed'),
+            opacity: cs.opacity, transform: cs.transform,
+            transProp: cs.transitionProperty, transDur: cs.transitionDuration, transEase: cs.transitionTimingFunction,
+          };
+        })(),
+      };
+    })()`);
+    const revealDelays = [...new Set((revealAfter && revealAfter.delays) || [])]
+      .map(v => parseFloat(v) || 0).sort((a, b) => a - b);
+    check('poster·壁内 scroll-reveal：进入视口 220ms 到位，同批 30ms 错峰',
+      !!revealProbe && !!revealAfter && revealAfter.hit >= 1
+        && !!revealAfter.target && revealAfter.target.revealed
+        && revealAfter.target.opacity === '1' && revealAfter.target.transform === 'none'
+        && /opacity/.test(revealAfter.target.transProp || '') && /transform/.test(revealAfter.target.transProp || '')
+        && /0\.22s/.test(revealAfter.target.transDur || '')
+        && /cubic-bezier\(0\.05, 0\.7, 0\.1, 1\)/.test(revealAfter.target.transEase || '')
+        && revealDelays.length >= 2
+        && revealDelays.every(v => Math.abs(v / 30 - Math.round(v / 30)) < 0.05) && Math.max(...revealDelays) <= 240,
+      JSON.stringify({ probe: revealProbe, hit: revealAfter && revealAfter.hit, delays: revealDelays, target: revealAfter && revealAfter.target }));
+    if (revealProbe && revealProbe.slug) {
+      await load('#/podcast/' + revealProbe.slug);
+      await sleep(600);
+      await load('#/home');
+      await sleep(650);
+      const revealBack = await evalJS(`(() => {
+        const t = document.querySelector('#mtHomeBody .mp-pt-tile[data-open-podcast=' + JSON.stringify(${JSON.stringify(revealProbe.slug)}) + ']');
+        if (!t) return null;
+        return {
+          hasReveal: t.classList.contains('mp-pt-reveal'),
+          revealed: t.classList.contains('is-revealed'),
+          opacity: getComputedStyle(t).opacity,
+          transform: getComputedStyle(t).transform,
+        };
+      })()`);
+      check('poster·已揭幕的瓦片路由回来不重播（不再挂 reveal 隐藏）',
+        !!revealBack && revealBack.hasReveal === false && revealBack.revealed === false
+          && revealBack.opacity === '1' && revealBack.transform === 'none',
+        JSON.stringify(revealBack));
+    }
 
     /* 收尾：换回别的主题，墙必须消失（不能把 data-mt-poster 留在宿主上）。 */
     await evalJS(`(() => { const b = document.querySelector('#themePop [data-pack="liquid-glass"]'); if (b) b.click(); return 1; })()`);

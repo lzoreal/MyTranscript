@@ -132,6 +132,18 @@
    2) 瓦片是整块按钮，`:active` 必须有反馈（手机没有 hover）。
    ===================================================================== */
 
+/* 统一动效令牌（P2）：按压 120 / 进场·揭幕 220 / 收起·退场 180；具体过渡都写在
+   末尾 @media (prefers-reduced-motion: no-preference) 里，减弱动效时直接到终态。 */
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster],
+html[data-theme][data-ui="mobile"] #mtHomeBody[data-mt-poster] {
+  --mt-dur-press: 120ms;
+  --mt-dur-enter: 220ms;
+  --mt-dur-exit: 180ms;
+  --mt-ease-press: cubic-bezier(.2, 0, 0, 1);
+  --mt-ease-enter: cubic-bezier(.05, .7, .1, 1);
+  --mt-ease-exit: cubic-bezier(.3, 0, .8, .15);
+}
+
 /* --- 报头：眉标（日期 · 订阅数）+ 34px 大标题 --- */
 html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster] { padding: 4px 0 10px; }
 /* 顶栏是 sticky 的（宿主第 53 节）。瓦片比行列表高得多，12% 的短羽化会让整张
@@ -147,7 +159,7 @@ html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster] .mt-tb-big {
   padding: 0 20px 6px;
   max-height: 120px;
   overflow: hidden;
-  transition: max-height 240ms var(--ease), opacity 160ms linear, padding 240ms var(--ease);
+  transform: none;
 }
 /* 滚过 48px：大标题收成一行小标题（21 层按 #shellMain 滚动写 data-mt-poster-tight）。
    大标题常驻会一直吃掉 149px，海报墙上只剩 500px 的浏览区。 */
@@ -155,6 +167,11 @@ html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster][data-mt-poster-ti
   max-height: 0;
   opacity: 0;
   padding-bottom: 0;
+  transform: translateY(-8px) scale(.92);
+}
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster] .mt-tb-title {
+  opacity: 0;
+  transform: translateY(4px);
 }
 html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster][data-mt-poster-tight="1"] .mt-tb-title {
   opacity: 1;
@@ -209,10 +226,16 @@ html[data-theme][data-ui="mobile"] .mp-pt-hero {
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   cursor: pointer;
-  transition: filter 160ms linear;
 }
 html[data-theme][data-ui="mobile"] .mp-pt-hero:active { filter: brightness(0.86); }
-html[data-theme][data-ui="mobile"] .mp-pt-hero-bg { position: absolute; inset: 0; z-index: 0; }
+/* 视差时整块随滚动下移 0.35 倍（最多约 35% 自身高度）；上缘多留一截垫底，
+   位移后不会在 hero 顶部露出一条黑缝。 */
+html[data-theme][data-ui="mobile"] .mp-pt-hero-bg {
+  position: absolute;
+  inset: -35% 0 -5%;
+  z-index: 0;
+  transform-origin: 50% 50%;
+}
 html[data-theme][data-ui="mobile"] .mp-pt-hero-bg > .mp-pt-hero-blur {
   position: absolute;
   inset: 0;
@@ -287,7 +310,9 @@ html[data-theme][data-ui="mobile"] .mp-pt-hero-art img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  opacity: 0;
 }
+html[data-theme][data-ui="mobile"] .mp-pt-hero-art img.is-loaded { opacity: 1; }
 html[data-theme][data-ui="mobile"] .mp-pt-hero-art > .cover-ring,
 html[data-theme][data-ui="mobile"] .mp-pt-art > .cover-ring {
   display: block;
@@ -370,10 +395,8 @@ html[data-theme][data-ui="mobile"] .mp-pt-play {
   background: var(--accent);
   color: var(--on-primary);
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.42);
-  transition: transform 140ms var(--ease);
 }
 html[data-theme][data-ui="mobile"] .mp-pt-play .mp-ic { width: 20px; height: 20px; }
-html[data-theme][data-ui="mobile"] .mp-pt-play:active { transform: scale(0.94); }
 
 /* --- 瓦片墙：2 列出血，gap 2px（375 → 186.5 + 2 + 186.5） --- */
 html[data-theme][data-ui="mobile"] .mp-pt-grid {
@@ -397,10 +420,11 @@ html[data-theme][data-ui="mobile"] .mp-pt-tile {
   text-align: left;
   font: inherit;
   cursor: pointer;
-  transition: transform 170ms var(--ease), filter 170ms linear;
   -webkit-tap-highlight-color: transparent;
 }
-html[data-theme][data-ui="mobile"] .mp-pt-tile:active { transform: scale(0.98); filter: brightness(0.8); }
+/* 按压不缩放整格（会把 2px 出血缝拉开）：宿主 button:active 的缩放/降透明度
+   在这里明确归零，反馈改由里面封面微放大 + 暗纱加深承担（见末尾动效块）。 */
+html[data-theme][data-ui="mobile"] .mp-pt-tile:active { transform: none; opacity: 1; filter: none; }
 /* 底部暗纱：名字/元信息压在任何封面（哪怕纯白）上都能读。
    原曲线 30%→52% 才 0.16、78% 才 0.56，实测双行名首行在 66% 处 α≈0.38，
    白封面最坏对比只有 2.7:1（宽幅 22px 名压白图 2.1:1，大字都要求 3:1）。
@@ -413,6 +437,7 @@ html[data-theme][data-ui="mobile"] .mp-pt-tile::after {
   z-index: 1;
   pointer-events: none;
   background: linear-gradient(180deg, rgba(0, 0, 0, 0) 34%, rgba(0, 0, 0, 0.28) 52%, rgba(0, 0, 0, 0.58) 62%, rgba(0, 0, 0, 0.78) 76%, rgba(0, 0, 0, 0.88));
+  background-color: rgba(0, 0, 0, 0);
 }
 html[data-theme][data-ui="mobile"] .mp-pt-art {
   position: absolute;
@@ -430,7 +455,9 @@ html[data-theme][data-ui="mobile"] .mp-pt-art img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  opacity: 0;
 }
+html[data-theme][data-ui="mobile"] .mp-pt-art img.is-loaded { opacity: 1; }
 html[data-theme][data-ui="mobile"] .mp-pt-no {
   position: absolute;
   z-index: 3;
@@ -467,6 +494,19 @@ html[data-theme][data-ui="mobile"] .mp-pt-badge {
   font-weight: 800;
   line-height: 1;
   font-variant-numeric: tabular-nums;
+}
+/* 24 小时内更新的节目最多给前两格挂一枚 NEW 小标，不占绝对定位（编号/未读角标已被占用） */
+html[data-theme][data-ui="mobile"] .mp-pt-new {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 2px 5px 1px;
+  border-radius: 3px;
+  background: var(--accent);
+  color: var(--on-primary);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.12em;
 }
 html[data-theme][data-ui="mobile"] .mp-pt-txt {
   position: absolute;
@@ -594,8 +634,36 @@ html[data-theme][data-ui="mobile"] .mp-pt-live > i {
   border-radius: 50%;
   background: #ff8a76;
   box-shadow: 0 0 0 4px rgba(255, 138, 118, 0.24);
-  animation: mpPtPulse 1.6s ease-in-out infinite;
 }
+/* 已听完（区别于部分收听底边的 2px 进度线）：勾形小字 + 封面降饱和 */
+html[data-theme][data-ui="mobile"] .mp-pt-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: rgba(255, 255, 255, 0.94);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-done::before {
+  content: "✓";
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.94);
+  color: #101014;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: none;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-tile.is-done .mp-pt-art img { filter: saturate(.72) brightness(.88); }
+/* 壁内 scroll reveal 的初始态（过渡在末尾的 no-preference 动效块里） */
+html[data-theme][data-ui="mobile"] .mp-pt-tile.mp-pt-reveal { opacity: 0; transform: translateY(8px); }
+html[data-theme][data-ui="mobile"] .mp-pt-tile.mp-pt-reveal.is-revealed { opacity: 1; transform: none; }
 /* 正在播放：描边必须画在最高层。inset box-shadow 会被 ::after 暗纱盖掉，
    outline 也会被 z-index 更高的子节点吃掉（实测套上 class 后只剩「正在播放」文字、
    看不到那一圈描边），所以用 ::before 抬到 z-index 4。 */
@@ -635,6 +703,9 @@ html[data-theme][data-ui="mobile"] .mp-pt-tile.is-wide .mp-pt-badge { top: 11px;
 html[data-theme][data-ui="mobile"] .mp-pt-tile.is-wide::after {
   background: linear-gradient(180deg, rgba(0, 0, 0, 0) 28%, rgba(0, 0, 0, 0.26) 46%, rgba(0, 0, 0, 0.6) 60%, rgba(0, 0, 0, 0.78) 76%, rgba(0, 0, 0, 0.9));
 }
+/* 按压反馈的暗纱加深：必须排在 .is-wide::after / .is-fallback::after 之后
+   （同权重靠后者胜，写在前面会被 shorthand 的 background-color: transparent 盖掉）。 */
+html[data-theme][data-ui="mobile"] .mp-pt-tile:active::after { background-color: rgba(0, 0, 0, 0.18); }
 
 /* --- 脚注：本周 / 连续 / 未听（有数据才加格，至少两格：只剩一张宽卡看着像漏画） ---
    原先是两张 14px 圆角的灰底卡 + 20px 大数字，和上面 0 圆角方砖马赛克不是一套语汇
@@ -657,7 +728,6 @@ html[data-theme][data-ui="mobile"] .mp-pt-stat {
   border-radius: 0;
   background: none;
   text-align: left;
-  transition: opacity 160ms linear;
 }
 html[data-theme][data-ui="mobile"] .mp-pt-stat:first-child { padding-left: 0; }
 html[data-theme][data-ui="mobile"] .mp-pt-stat:last-child { padding-right: 0; }
@@ -686,6 +756,45 @@ html[data-theme][data-ui="mobile"] .mp-pt-note {
   line-height: 1.7;
   color: var(--variant);
 }
+/* 零订阅首屏的精选墙预览（Apple Books / Netflix 未登录浏览）：先给目录里最新几档
+   可点的封面，进节目页试听一集再决定订阅；出口仍是真实的添加订阅 / 导入本地。 */
+html[data-theme][data-ui="mobile"] .mp-pt-preview-head { padding: 10px 20px 14px; }
+html[data-theme][data-ui="mobile"] .mp-pt-preview-head > .mp-pt-kicker {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--accent-ink);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-preview-head > h2 {
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  color: var(--on-surface);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-preview-head > p {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--variant);
+}
+html[data-theme][data-ui="mobile"] .mp-pt-preview-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 14px 20px 0;
+}
+html[data-theme][data-ui="mobile"] .mp-pt-preview-acts .mp-pt-link {
+  margin-top: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  text-decoration: none;
+  font-size: 12px;
+}
+
+/* 列表形态的首页空态改走 21 层的 paintHomeMobile 精选墙预览分支后，
+   海报墙文件只负责上面这些预览样式。 */
+
 /* 目录没加载出来（首跑离线 / shows.json 拉失败）时的空态：一句说明 + 一个真出口。
    14 档是静态目录，正常不会走到这里；但一块黑墙比空态更像坏了。 */
 html[data-theme][data-ui="mobile"] .mp-pt-empty {
@@ -709,10 +818,48 @@ html[data-theme][data-ui="mobile"] .mp-pt-link {
   text-underline-offset: 3px;
 }
 
-/* 动效关闭：只留亮度反馈，不做缩放 */
+/* 统一动效（只在系统未要求减弱动效时生效）：
+   按压 120ms cubic-bezier(.2,0,0,1) / 进场·揭幕 220ms cubic-bezier(.05,.7,.1,1) /
+   收起·退场 180ms cubic-bezier(.3,0,.8,.15) */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster] .mt-tb-big {
+    transition: max-height var(--mt-dur-exit) var(--mt-ease-exit), padding var(--mt-dur-exit) var(--mt-ease-exit), opacity var(--mt-dur-exit) var(--mt-ease-exit), transform var(--mt-dur-exit) var(--mt-ease-exit);
+  }
+  html[data-theme][data-ui="mobile"] #mtHomeHead[data-mt-poster] .mt-tb-title {
+    transition: opacity var(--mt-dur-exit) var(--mt-ease-exit), transform var(--mt-dur-exit) var(--mt-ease-exit);
+  }
+  html[data-theme][data-ui="mobile"] .mp-pt-hero { transition: filter var(--mt-dur-press) var(--mt-ease-press); }
+  html[data-theme][data-ui="mobile"] .mp-pt-play { transition: transform var(--mt-dur-press) var(--mt-ease-press); }
+  html[data-theme][data-ui="mobile"] .mp-pt-play:active { transform: scale(0.94); }
+  html[data-theme][data-ui="mobile"] .mp-pt-tile::after { transition: background-color var(--mt-dur-press) var(--mt-ease-press); }
+  html[data-theme][data-ui="mobile"] .mp-pt-art img,
+  html[data-theme][data-ui="mobile"] .mp-pt-hero-art img {
+    transition: transform var(--mt-dur-press) var(--mt-ease-press), opacity 160ms linear;
+  }
+  html[data-theme][data-ui="mobile"] .mp-pt-tile:active .mp-pt-art img { transform: scale(1.04); }
+  html[data-theme][data-ui="mobile"] .mp-pt-stat { transition: opacity var(--mt-dur-press) linear; }
+  html[data-theme][data-ui="mobile"] .mp-pt-tile.mp-pt-reveal {
+    transition: opacity var(--mt-dur-enter) var(--mt-ease-enter), transform var(--mt-dur-enter) var(--mt-ease-enter);
+    transition-delay: var(--mt-reveal-delay, 0ms);
+  }
+  html[data-theme][data-ui="mobile"] .mp-pt.is-entering .mp-pt-hero,
+  html[data-theme][data-ui="mobile"] .mp-pt.is-entering .mp-pt-tile:not(.mp-pt-reveal) {
+    animation: mpPtEnter var(--mt-dur-enter) var(--mt-ease-enter) both;
+    animation-delay: var(--mt-enter-delay, 0ms);
+  }
+  html[data-theme][data-ui="mobile"] .mp-pt-live > i { animation: mpPtPulse 1.6s ease-in-out infinite; }
+  @keyframes mpPtEnter {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+}
+
+/* 动效关闭：只留亮度/底色反馈，不做缩放与位移 */
 @media (prefers-reduced-motion: reduce) {
   html[data-theme][data-ui="mobile"] .mp-pt-tile:active,
   html[data-theme][data-ui="mobile"] .mp-pt-stat:active,
   html[data-theme][data-ui="mobile"] .mp-pt-play:active { transform: none; }
+  html[data-theme][data-ui="mobile"] .mp-pt-tile:active .mp-pt-art img { transform: none; }
+  html[data-theme][data-ui="mobile"] .mp-pt-tile.mp-pt-reveal { opacity: 1; transform: none; }
   html[data-theme][data-ui="mobile"] .mp-pt-live > i { animation: none; }
 }

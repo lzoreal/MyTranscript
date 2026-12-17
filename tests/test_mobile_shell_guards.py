@@ -1823,12 +1823,20 @@ class PosterHomeMobileTests(unittest.TestCase):
 
     def test_poster_yields_to_first_run_onboarding(self):
         body = self._paint_home()
-        onboard = body.find("if (!subs.length && !continuing.length)")
         poster = body.find("if (mtPosterOn())")
-        self.assertGreater(onboard, -1, "找不到首次启动空态的早返回")
+        onboard = body.find("if (!subs.length && !continuing.length)")
         self.assertGreater(poster, -1, "找不到海报墙分支")
-        self.assertGreater(poster, onboard,
-                           "海报墙分支必须在「三步卡」早返回之后：零订阅时先给空态，别让空墙当第一屏")
+        self.assertGreater(onboard, -1, "找不到首次启动空态的早返回")
+        self.assertLess(poster, onboard,
+                        "海报墙主题在零订阅时自己画精选墙预览（带真实添加/导入出口），"
+                        "不让通用三步卡先早返回换掉主题首屏")
+        paint = self._fn(self._shell(), "paintPosterHome")
+        self.assertIn("mp-pt-preview-head", paint, "零订阅首屏要给精选墙预览头")
+        self.assertIn('data-mt-onboard="rss"', paint, "预览要有真实的添加订阅出口")
+        self.assertIn('data-mt-onboard="local"', paint, "预览要有导入本地音频出口")
+        self.assertIn('data-route="discover"', paint, "预览要有去发现页出口")
+        self.assertIn("catalog.slice(0, 5)", paint, "预览只取目录最新几档，不铺整墙 14 格")
+        self.assertIn('class="mp-onboard"', body, "非海报墙主题零订阅仍保留通用三步卡")
 
     def test_week_stats_are_computed_once_and_shared(self):
         js = self._shell()
@@ -2013,6 +2021,124 @@ class PosterHomeMobileTests(unittest.TestCase):
         self.assertIn("var(--mono)", strong.group(1), "脚注数字用等宽字体")
         self.assertNotIn("['stats', '—'", self._fn(self._shell(), "mtPosterFootHTML"),
                          "本周 0 分钟写「0 分钟」，不写像报错占位的「—」")
+
+    def test_press_feedback_does_not_scale_tile(self):
+        """P0-1：按压不缩放整格（会把 2px 出血缝拉开）——只做封面微放大 1.04
+        + ::after 暗纱 background-color 加深，全部收在 no-preference 动效块里。"""
+        css = strip_comments(self.POSTER_CSS.read_text(encoding="utf-8"))
+        active = re.search(r"\.mp-pt-tile:active\s*\{([^}]*)\}", css, re.S)
+        self.assertIsNotNone(active)
+        self.assertIn("transform: none", active.group(1))
+        self.assertIn("opacity: 1", active.group(1))
+        self.assertIn("filter: none", active.group(1))
+        self.assertNotIn("scale(0.98)", css, "整格缩放会拉宽/拉开出血缝")
+        motion = css.split("@media (prefers-reduced-motion: no-preference)", 1)[1]
+        self.assertRegex(motion, r"\.mp-pt-tile:active \.mp-pt-art img\s*\{[^}]*scale\(1\.04\)")
+        self.assertRegex(motion, r"\.mp-pt-tile::after\s*\{[^}]*transition:\s*background-color var\(--mt-dur-press\)")
+        self.assertRegex(css, r"\.mp-pt-tile:active::after\s*\{[^}]*background-color:\s*rgba\(0, 0, 0, 0\.18\)")
+        reduced = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]
+        self.assertRegex(reduced, r"\.mp-pt-tile:active \.mp-pt-art img\s*\{[^}]*transform:\s*none")
+
+    def test_enter_and_reveal_motion_wired_only_when_motion_allowed(self):
+        js = self._shell()
+        enter = self._fn(js, "mtPosterEnter")
+        self.assertIn("posterEnterPlayed", enter, "首次进场只播一次")
+        self.assertIn("Math.min(row, 5) * 36", enter, "同屏瓦片按行 36ms 错峰，总长 ≤420ms")
+        self.assertIn("--mt-enter-delay", enter)
+        self.assertIn("is-entering", enter)
+        self.assertIn("mtPosterReduced()", enter, "减弱动效直接到终态")
+        reveal = self._fn(js, "mtPosterReveal")
+        self.assertIn("IntersectionObserver", reveal)
+        self.assertIn("root: shell", reveal, "观察根必须是滚动容器 #shellMain")
+        self.assertIn("mp-pt-reveal", reveal)
+        self.assertIn("is-revealed", reveal)
+        self.assertIn("--mt-reveal-delay", reveal)
+        paint = self._fn(js, "paintPosterHome")
+        self.assertIn("mtPosterEnter(host)", paint)
+        self.assertIn("mtPosterReveal(host)", paint)
+        css = strip_comments(self.POSTER_CSS.read_text(encoding="utf-8"))
+        no_pref = css.split("@media (prefers-reduced-motion: no-preference)", 1)[1].split("/* 动效关闭", 1)[0]
+        self.assertIn("animation: mpPtEnter var(--mt-dur-enter) var(--mt-ease-enter) both", no_pref)
+        self.assertRegex(no_pref, r"\.mp-pt-tile\.mp-pt-reveal\s*\{[^}]*transition:\s*opacity var\(--mt-dur-enter\)")
+        self.assertRegex(css, r"\.mp-pt-tile\.mp-pt-reveal\s*\{[^}]*opacity:\s*0[^}]*translateY\(8px\)")
+        self.assertRegex(css, r"\.mp-pt-tile\.mp-pt-reveal\.is-revealed\s*\{[^}]*opacity:\s*1[^}]*transform:\s*none")
+        reduced = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]
+        self.assertRegex(reduced, r"\.mp-pt-tile\.mp-pt-reveal\s*\{[^}]*opacity:\s*1[^}]*transform:\s*none")
+
+    def test_unified_motion_tokens_wrap_all_transitions(self):
+        css = strip_comments(self.POSTER_CSS.read_text(encoding="utf-8"))
+        tokens = re.search(r"#mtHomeBody\[data-mt-poster\]\s*\{([^}]*)\}", css, re.S)
+        self.assertIsNotNone(tokens, "动效令牌挂在墙根上")
+        for want in ("--mt-dur-press: 120ms", "--mt-dur-enter: 220ms", "--mt-dur-exit: 180ms",
+                     "--mt-ease-press: cubic-bezier(.2, 0, 0, 1)",
+                     "--mt-ease-enter: cubic-bezier(.05, .7, .1, 1)",
+                     "--mt-ease-exit: cubic-bezier(.3, 0, .8, .15)"):
+            self.assertIn(want, tokens.group(1))
+        no_pref_at = css.index("@media (prefers-reduced-motion: no-preference)")
+        before = css[:no_pref_at]
+        self.assertNotIn("transition:", before, "过渡必须收在 no-preference 里，减弱动效直接到终态")
+        self.assertNotIn("animation: mpPt", before)
+
+    def test_tight_header_and_hero_parallax_wiring(self):
+        """P0-3 / P1-5：大标题收起带 transform + 小标题淡入；hero 模糊底随滚动视差。"""
+        css = strip_comments(self.POSTER_CSS.read_text(encoding="utf-8"))
+        self.assertRegex(css, r"#mtHomeHead\[data-mt-poster\] \.mt-tb-title\s*\{[^}]*opacity:\s*0[^}]*translateY\(4px\)")
+        self.assertRegex(css, r"data-mt-poster-tight=\"1\"\] \.mt-tb-big\s*\{[^}]*translateY\(-8px\) scale\(\.92\)")
+        self.assertRegex(css, r"#mtHomeHead\[data-mt-poster\] \.mt-tb-big\s*\{[^}]*transform:\s*none")
+        no_pref = css.split("@media (prefers-reduced-motion: no-preference)", 1)[1]
+        self.assertRegex(no_pref, r"\.mt-tb-big\s*\{[^}]*transition:[^}]*transform var\(--mt-dur-exit\)")
+        self.assertRegex(no_pref, r"\.mt-tb-title\s*\{[^}]*transition:[^}]*opacity var\(--mt-dur-exit\)")
+        self.assertRegex(css, r"\.mp-pt-hero-bg\s*\{[^}]*inset:\s*-35% 0 -5%")
+        js = self._shell()
+        paint = self._paint_home()
+        self.assertIn("mtPosterParallaxSoon()", paint, "滚动监听要驱动 hero 视差")
+        par = self._fn(js, "mtPosterParallax")
+        self.assertIn("0.35", par)
+        self.assertIn("scale(", par)
+        self.assertIn("removeProperty('transform')", par, "回顶 / 关动效 / 换主题要清掉内联 transform")
+        self.assertIn("requestAnimationFrame", self._fn(js, "mtPosterParallaxSoon"))
+
+    def test_cover_fade_in_and_hero_flip_source(self):
+        """P1-7 / P1-8：封面加载淡入 .is-loaded；海报墙 hero 封面作为进播放页的 FLIP 起点。"""
+        css = strip_comments(self.POSTER_CSS.read_text(encoding="utf-8"))
+        self.assertRegex(css, r"\.mp-pt-art img\s*\{[^}]*opacity:\s*0")
+        self.assertRegex(css, r"\.mp-pt-art img\.is-loaded\s*\{[^}]*opacity:\s*1")
+        self.assertRegex(css, r"\.mp-pt-hero-art img\s*\{[^}]*opacity:\s*0")
+        self.assertRegex(css, r"\.mp-pt-hero-art img\.is-loaded\s*\{[^}]*opacity:\s*1")
+        no_pref = css.split("@media (prefers-reduced-motion: no-preference)", 1)[1]
+        self.assertRegex(no_pref, r"\.mp-pt-art img,[^{]*\.mp-pt-hero-art img\s*\{[^}]*opacity 160ms linear")
+        js = self._shell()
+        watch = self._fn(js, "mtPosterWatchCovers")
+        self.assertIn("classList.add('is-loaded')", watch, "load 事件要给封面挂 .is-loaded")
+        self.assertIn(".mp-pt-art, .mp-pt-hero-art", watch)
+        paint = self._fn(js, "paintPosterHome")
+        self.assertIn(".mp-pt-art img, .mp-pt-hero-art img", paint)
+        self.assertIn("img.classList.add('is-loaded')", paint, "缓存命中的图直接到终态")
+        motion = strip_comments((ROOT / "src" / "player-js" / "22-mobile-motion.js").read_text(encoding="utf-8"))
+        self.assertIn("target.closest('.mp-pt-hero')", motion)
+        self.assertIn("mp-pt-hero-art", motion)
+        self.assertRegex(motion, r"if \(!motionOn\(\)\)\s*\{\s*openingRect = null")
+        self.assertRegex(motion, r"if \(!art\)\s*\{\s*openingRect = null")
+
+    def test_new_badge_and_done_state(self):
+        """P2：24h 内最多前两格挂 NEW；已听完（最新一集听完）有勾标 + 降饱和，不碰部分收听线。"""
+        tile = self._fn(self._shell(), "mtPosterTileHTML")
+        self.assertIn("i < 2", tile)
+        self.assertIn("86400000", tile)
+        self.assertIn("mp-pt-new", tile)
+        self.assertIn("isPlayed(show.slug, latest.id)", tile)
+        self.assertIn("is-done", tile)
+        self.assertIn("mp-pt-done", tile)
+        self.assertIn("wide ? 720 : 400", tile, "P0-4：封面按 2x 屏取 720/400，别只取 480/360")
+        css = strip_comments(self.POSTER_CSS.read_text(encoding="utf-8"))
+        new = re.search(r"\.mp-pt-new\s*\{([^}]*)\}", css, re.S)
+        self.assertIsNotNone(new)
+        self.assertIn("var(--accent)", new.group(1))
+        self.assertIn("var(--on-primary)", new.group(1), "NEW 标白字要压实心强调底（对比度）")
+        done = re.search(r"\.mp-pt-done::before\s*\{([^}]*)\}", css, re.S)
+        self.assertIsNotNone(done)
+        self.assertIn("✓", done.group(1))
+        self.assertRegex(css, r"\.mp-pt-tile\.is-done \.mp-pt-art img\s*\{[^}]*saturate\(")
 
     def test_css_is_scoped_to_mobile_and_pack_stylesheet(self):
         """这份文件只在这档主题被选中时注入（cssMobile），所以规则不必再判包 id；
