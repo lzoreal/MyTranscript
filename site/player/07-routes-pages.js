@@ -778,6 +778,14 @@ function collapseTiles() {
   });
   setTimeout(schedulePlayingSync, 320);
 }
+function dismissTilePeekInstant(card) {
+  if (!card) return;
+  wallFlight?.finish();
+  resetWallCameraShift();
+  card.classList.remove('is-peek', 'is-tile-ready');
+  restoreTileSpan(card);
+  schedulePlayingSync();
+}
 
 
 let coverLyricRaf = 0;
@@ -1170,6 +1178,9 @@ function flipTile(card, mutate, opts) {
     origin.x += wallFlight.x;
     origin.y += wallFlight.y;
   }
+  const colBefore = card.closest('#homeRecommended');
+  const colX0 = colBefore ? (Number(colBefore.dataset.foliaX) || 0) : 0;
+  const world0 = foliaWorldSeq;
   const before = new Map();
   if (animate) {
     for (const c of plane.querySelectorAll('.pod-card')) {
@@ -1184,16 +1195,23 @@ function flipTile(card, mutate, opts) {
     if (a.id === 'folia-enter') a.cancel();
   });
   mutate();
-  const seq = foliaWorldSeq;
-  // 减少动态效果也要拿到相同的最终取景。换列后坐标系变了，直接落定。
+  // 减少动态效果也要拿到相同的最终取景。
   if (opts?.recenter) centerTileAnywhere(card, card.getBoundingClientRect(), { instant: true });
   const end = card.getBoundingClientRect();
   const start = before.get(card);
-  if (!start?.width || !end.width || seq !== foliaWorldSeq) return end;
+  if (!start?.width || !end.width) return end;
+
+  // 取景到了墙的左右边缘时，centerTileAnywhere 会把整面墙换一列（rotateWallWorld）：
+  // 列平移和 scrollLeft 同步走，画面其实没动，只是几何坐标系整体挪了一格。
+  // 把这份平移从镜头位移里扣掉，主卡照样从点击位置飞向中心，不再退化成「一帧跳过去」。
+  const colNow = card.closest('#homeRecommended');
+  const rotX = foliaWorldSeq !== world0 && colNow ? (Number(colNow.dataset.foliaX) || 0) - colX0 : 0;
+  if (Math.abs(rotX) > (Number(plane.dataset.blockW) || innerWidth) * 1.5) return end;
+  const seq = foliaWorldSeq;
 
   // 主卡从当前矩形飞到最终矩形。其余海报只跟镜头平移，不改变长宽比。
   const dest = plane.getBoundingClientRect();
-  const panX = origin.left - dest.left, panY = origin.top - dest.top;
+  const panX = origin.left - dest.left - rotX, panY = origin.top - dest.top;
   const dx = start.left - end.left, dy = start.top - end.top;
   const dw = start.width - end.width, dh = start.height - end.height;
   const reach = Math.max(Math.hypot(dx, dy), Math.hypot(panX, panY), Math.abs(dw), Math.abs(dh));
@@ -1212,8 +1230,11 @@ function flipTile(card, mutate, opts) {
         to.bottom + Math.max(0, panY) > 0 && to.top + Math.min(0, panY) < innerHeight) pan.push(c);
     const from = before.get(c);
     if (!from) continue;
-    if (Math.abs(from.left - to.left - panX) < 0.5 && Math.abs(from.top - to.top - panY) < 0.5 &&
+    const jumpX = from.left - to.left - panX, jumpY = from.top - to.top - panY;
+    if (Math.abs(jumpX) < 0.5 && Math.abs(jumpY) < 0.5 &&
         Math.abs(from.width - to.width) < 0.5 && Math.abs(from.height - to.height) < 0.5) continue;
+    // 换列时被搬到另一侧的整列会横跨两三个屏宽，属于世界轮转瞬移，不参与邻卡交叉淡化。
+    if (Math.abs(jumpX) > innerWidth * 1.2 || Math.abs(jumpY) > innerHeight * 1.2) continue;
     const print = wallCoverPrint(c, from, origin);
     if (print) outgoing.appendChild(print);
     neighbors.push(c);
@@ -2210,8 +2231,10 @@ function rotateWallRows(dir) {
   const cols = wallColumns();
   if (!cols.length) return false;
   
-  // 任意一列有放大块都先禁止换行，避免把正在看的块搬走。
-  if ((foliaPlane() || sc).querySelector('.pod-card.is-peek')) return false;
+  // 有放大块时先把放大块就地收回（不做飞行，免得和滚动抢帧），再照常换行：
+  // 以前这里直接 return false，用户点开一张卡再滚到底，上下无限就悄悄「没了」。
+  const openPeek = (foliaPlane() || sc).querySelector('.pod-card.is-peek');
+  if (openPeek) dismissTilePeekInstant(openPeek);
   const bh = blockHeightOf(cols[0]);
   if (!bh) return false;
   const cards = [...cols[0].querySelectorAll('.pod-card')];

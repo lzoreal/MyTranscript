@@ -656,6 +656,80 @@ async function main() {
         `off=${grow.offX}/${grow.offY}`);
     }
 
+    // 墙边缘的卡：相机贴边时点开会先换一列（rotateWallWorld），换列后同样得逐帧长尺寸，
+    // 不能因为坐标系挪了一格就「一帧跳到中心」。
+    const edgeGrow = await cdp.eval(`(async () => {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const sc = document.querySelector('.main');
+      await sleep(1000);
+      // 把镜头放到墙的最左列，紧接着同步点卡（同一拍里 scroll 换列还没跑，centerTileAnywhere 会接管换列）
+      const col = [...document.querySelectorAll('.folia-wall-plane > #homeRecommended')]
+        .find(c => Number(c.dataset.foliaX) === 0);
+      if (!col) return { skip: true };
+      sc.scrollLeft = 0;
+      const pick = [...col.querySelectorAll('.pod-card')].find(c => {
+        if (c.classList.contains('is-playing-tile') || c.classList.contains('is-peek')) return false;
+        const r = c.getBoundingClientRect();
+        return c.querySelector('.pod-card-main') && r.width > 120 && r.left >= 0 && r.left < 240 &&
+          r.right <= innerWidth && r.top > 60 && r.bottom < innerHeight - 90;
+      });
+      if (!pick) return { skip: true };
+      const x0 = Number(col.dataset.foliaX), beforeLeft = Math.round(sc.scrollLeft);
+      const before = pick.getBoundingClientRect();
+      const samples = []; const t0 = performance.now();
+      const snap = () => { samples.push(Math.round(pick.getBoundingClientRect().width)); if (performance.now() - t0 < 900) requestAnimationFrame(snap); };
+      requestAnimationFrame(snap);
+      pick.querySelector('.pod-card-main').click();
+      const first = pick.getBoundingClientRect();
+      const jump = Math.round(Math.hypot(first.x - before.x, first.y - before.y));
+      await sleep(1000);
+      const end = pick.getBoundingClientRect();
+      const x1 = Number(col.dataset.foliaX);
+      const rotated = Math.abs(x1 - x0) > 10 || Math.round(sc.scrollLeft) !== beforeLeft;
+      const back = pick.querySelector('[data-tile-collapse]');
+      if (back) back.click(); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await sleep(900);
+      return { rotated, jump, steps: new Set(samples).size, from: samples[0] || 0, to: Math.round(end.width) };
+    })()`);
+    if (!edgeGrow || edgeGrow.skip) {
+      info('没遇到墙边缘换列的点击，跳过「换列后展开仍有动画」断言');
+    } else {
+      check('墙边缘换列的卡展开首帧不跳', edgeGrow.jump <= 2, `jump=${edgeGrow.jump}px rotated=${edgeGrow.rotated}`);
+      check('墙边缘换列的卡展开也是逐帧长尺寸', edgeGrow.steps >= 8 && edgeGrow.to > edgeGrow.from,
+        `steps=${edgeGrow.steps} ${edgeGrow.from}→${edgeGrow.to} rotated=${edgeGrow.rotated}`);
+    }
+
+    // 点开一张卡还没收起时滚到底：以前 rotateWallRows 见到 .is-peek 直接 return false，
+    // 上下无限会静默失效、永远钉在底部。现在必须先收回放大块再换行。
+    const peekRows = await cdp.eval(`(async () => {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const vw = innerWidth, vh = innerHeight;
+      const pick = [...document.querySelectorAll('#homeRecommended .pod-card')].find(c => {
+        const r = c.getBoundingClientRect();
+        return r.width > 120 && r.left > 4 && r.right < vw - 4 && r.top > 60 && r.bottom < vh - 90 &&
+          !c.classList.contains('is-playing-tile') && !c.classList.contains('is-peek') && c.querySelector('.pod-card-main');
+      });
+      if (!pick) return { skip: true };
+      pick.querySelector('.pod-card-main').click();
+      await sleep(950);
+      const opened = pick.classList.contains('is-peek');
+      const sc = document.querySelector('.main');
+      const sig = () => [...document.querySelectorAll('#homeRecommended .pod-card')].slice(0, 3)
+        .map(c => c.dataset.key || c.textContent.trim().slice(0, 12)).join('|');
+      const before = sig();
+      sc.scrollTop = Math.max(0, sc.scrollHeight - sc.clientHeight - 10);
+      await sleep(700);
+      return { opened, before, after: sig(), peek: document.querySelectorAll('.pod-card.is-peek').length,
+               top: Math.round(sc.scrollTop), max: Math.round(sc.scrollHeight - sc.clientHeight) };
+    })()`);
+    if (!peekRows || peekRows.skip) info('没有可展开的卡，跳过「放大态下纵向换行」断言');
+    else {
+      check('放大态下滚到底仍会换行接着走', peekRows.opened && peekRows.top < peekRows.max - 40 &&
+        peekRows.after !== peekRows.before && peekRows.peek === 0,
+        `opened=${peekRows.opened} top=${peekRows.top}/${peekRows.max} peek=${peekRows.peek} ` +
+        `${String(peekRows.before).slice(0, 14)}→${String(peekRows.after).slice(0, 14)}`);
+    }
+
     // 右上角的 ✓（订阅/管理中）挂在 :hover / :focus-within 上，点开那一下卡片正被指针悬着，
     // 不压住就会在窗口还只有 300px 宽时先钉在角上。这里用 CDP 强制 :hover 来复现，
     // 再把飞行类挂上去，看它是不是真的被压成 0 —— 权重不够的话这条会红。
