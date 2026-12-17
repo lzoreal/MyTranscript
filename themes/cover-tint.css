@@ -1,0 +1,5728 @@
+/* ==========================================================================
+   封面染色（cover-tint）· 手机主题包
+   --------------------------------------------------------------------------
+   来源：`prototypes/cover-tint-2026/`（theme.css + screens.css，2026-12-07 定稿版）。
+   board.css 是演示板外壳、motion.css/motion.js 是演示板的 FLIP 引擎，都不搬。
+
+   一句话主张：**界面自己没有任何颜色，颜色全部来自当前封面。**
+   白字四档（1 / .78 / .66 / .28）+ 一层玻璃 + 一枚薄荷色 #7fe5c6 的「正在播放」。
+   没有浅色模式——浅色会破坏「颜色只来自封面」这条。
+
+   为什么是 mobileOnly 包（照 celadon 的先例）：
+   · 本主题是**手机形态**的设计（底栏三段、封面墙、整屏染色都只对手机成立），
+     桌面端连卡片都不显示，所以样式全挂在 `[data-ui="mobile"]` 下，桌面一行不受影响；
+   · 选它时 `setTheme` 把 data-theme 留在 `prototype`（排版骨架不散），
+     只把卡 id 写进 `data-theme-pack`，颜色与形状全由本文件覆盖。
+
+   染色从哪来：`--cover-tint` 由 21-mobile-shell 的 `paintPlayerAccent()` 写在 <html> 上
+   （当前单集封面的主色，按相对亮度钳到 0.045）。没有封面时退回一块近黑的墨蓝。
+
+   移植时**没有搬**的东西（原型专属，主题改不出来）：
+   1. 二维无限封面墙 + 双指捏合六档镜头 —— 需要虚拟化渲染器与自管偏移，宿主是有限网格；
+   2. 底栏「圆钮 + 胶囊 + 圆钮 / 展开三段」两态 —— 宿主是固定五项 `#mobileNav`；
+   3. `.screen` / `.body` / `.sbar` / `.island` / `.gesture` / `[data-wall]` / `.show-scroll`
+      —— 演示板自己搭的手机骨架，真机没有这层，规则改成宿主真实容器；
+   4. `.dockmenu`（底栏长按二级菜单）、`#msheet2`（通用功能浮层）—— 原型专属交互层。
+   这些差异记在 `docs/themes.md` 的 cover-tint 一节。
+
+   写法约束：
+   · 选择器只用宿主真实存在的类名（mp-* / mt-* / st-* / ms-* / msheet-* / me-* / nav）；
+   · 前缀一律 `html[data-theme][data-ui="mobile"]`：既保证只在手机生效，
+     又比宿主 `html[data-ui="mobile"] …`（0,2,1）高一级，不用满屏 !important；
+   · 尺寸只走 --ct-* / --fs-* 这些 token，不写裸 px（宿主 --ctl-h 改了这里跟着变）。
+   ========================================================================== */
+
+/* ---------- 1. 令牌 ----------
+   --ct-tint / --ct-deep 是「怎么用」，不是「用哪个色」；用哪个色由封面决定。 */
+html[data-theme][data-ui="mobile"] {
+  /* 染色底：钳过亮度的封面主色（纯 tint 上白字约 11:1，叠 6% 卡片仍 ≥8:1） */
+  --ct-tint: var(--cover-tint, #1E3E59);
+  /* c2：同族更深一档（原型 data.js 的 c2 ≈ c1 每通道 ×0.45）。由 21-mobile-shell
+     按当前屏的 c1 现算写进 --accent-runtime-deep；取不到时退回原型同款半透明黑。 */
+  --ct-deep: var(--accent-runtime-deep, rgba(0, 0, 0, 0.55));
+
+  /* 尺度：字号 11 档 / 行高 4 档 / 字距 3 档 */
+  --fs-1: 10px;
+  --fs-2: 11px;
+  --fs-3: 12px;
+  --fs-4: 13px;
+  --fs-5: 14px;
+  --fs-6: 15px;
+  --fs-7: 17px;
+  --fs-8: 20px;
+  --fs-9: 24px;
+  --fs-10: 28px;
+  --fs-11: 32px;
+  --lh-tight: 1.25;
+  --lh-body: 1.45;
+  --lh-loose: 1.6;
+  --lh-none: 1;
+  --ls-tight: -0.03em;
+  --ls-none: 0;
+  --ls-wide: 0.04em;
+
+  /* 圆角 6 档：墙格 7 / 小件 10 / 卡片 14 / 大面板 20 / 胶囊 */
+  --ct-r-2xs: 4px;
+  --ct-r-xs: 7px;
+  --ct-r-sm: 10px;
+  --ct-r-md: 14px;
+  --ct-r-lg: 20px;
+  --ct-r-pill: 999px;
+  /* 原型 theme.css 的默认圆角 --ct-r（= --r，缺省 14）：宿主主题没有 --r，这里补默认值，
+     否则 var(--ct-r) 解析成空、圆角整条作废。 */
+  --ct-r: var(--r, 14px);
+
+  /* 白色 alpha 6 档：只做底与描边，文字一律走四档白字 */
+  --ct-a-04: rgba(255, 255, 255, 0.04);
+  --ct-a-06: rgba(255, 255, 255, 0.06);
+  --ct-a-10: rgba(255, 255, 255, 0.1);
+  --ct-a-14: rgba(255, 255, 255, 0.14);
+  --ct-a-22: rgba(255, 255, 255, 0.22);
+  --ct-a-28: rgba(255, 255, 255, 0.28);
+
+  /* 白字四档；t4 只做非文本（分隔线、未激活轨道） */
+  --ct-t1: #fff;
+  --ct-t2: rgba(255, 255, 255, 0.78);
+  --ct-t3: rgba(255, 255, 255, 0.66);
+  --ct-t4: rgba(255, 255, 255, 0.28);
+
+  /* 阴影 3 档 + 玻璃内高光：「浮起」只有这几种配方 */
+  --ct-elev-1: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --ct-elev-2: 0 10px 24px -14px rgba(0, 0, 0, 0.7);
+  --ct-elev-3: 0 18px 40px -22px rgba(0, 0, 0, 0.6);
+  --ct-bevel: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+
+  /* 图标 5 档 */
+  --icon-1: 14px;
+  --icon-2: 16px;
+  --icon-3: 18px;
+  --icon-4: 20px;
+  --icon-5: 24px;
+
+  /* 顶栏 / 二级页圆钮与页头安全区：同一个角色只留一个数 */
+  --ct-ctl: 38px;
+  /* 触摸下限：原型从宿主 --ctl-h 派生，宿主没有这两个变量，直接落 44 / 36。
+     `.mp-chip` 的可见高度是 34，但 min-height 是 36 —— 门禁量的是盒子，不是描边。 */
+  --ct-tap: 44px;
+  --ct-tap-sm: 36px;
+  --hdr-pad-top: 46px;
+  --hdr-pad-bottom: 8px;
+  /* 顶栏内容离屏幕顶的距离：原型 `.hdr` 的 padding-top 是 46（它自己的假状态栏 50）。
+     真机上内容必须让开系统状态栏，所以取 max(安全区, 46)：状态栏 44.8 的机器落在
+     48（大标题实测 47.5），状态栏更高的机器跟着往下走，不会被图标压住。 */
+  --ct-hdr-top: max(var(--safe-t), 48px);
+
+  /* 语义色：直播红与未读红分开命名 */
+  --ct-live: #ff5a52;
+  --ct-danger: #e5484d;
+
+  /* ---- 把宿主的 M3 角色接到这套染色上 ----
+     宿主所有组件都读这些变量，改这里等于把整页换色；
+     半透明值直接铺在染色底上，所以「卡片 6% / 玻璃 10% / 选中 22%」三层叠起来仍然压得住白字。 */
+  --bg: var(--ct-tint) !important;
+  --surface-1: var(--ct-a-06) !important;
+  --surface-2: var(--ct-a-04) !important;
+  --surface-3: var(--ct-a-10) !important;
+  --on-surface: var(--ct-t1) !important;
+  --on-surface-variant: var(--ct-t2) !important;
+  --variant: var(--ct-t3) !important;
+  --line: var(--ct-a-14) !important;
+  --line-strong: var(--ct-a-22) !important;
+  --primary: #7fe5c6 !important;
+  --on-primary: #06231b !important;
+  --accent: #7fe5c6 !important;
+  --accent-ink: #7fe5c6 !important;
+  --accent-container: rgba(127, 229, 198, 0.16) !important;
+  --danger: #ff5a52 !important;
+  --danger-container: rgba(255, 90, 82, 0.16) !important;
+  --scrim: rgba(0, 0, 0, 0.5) !important;
+  --state-layer: rgba(255, 255, 255, 0.1) !important;
+
+  /* 桌面令牌别名（radio.css 与内置插件读的是这一套） */
+  --ink: var(--ct-t1);
+  --bright: var(--ct-t1);
+  --muted: var(--ct-t2);
+  --meta: var(--ct-t3);
+  --dim: var(--ct-t4);
+  --panel: var(--ct-a-06);
+  --panel2: var(--ct-a-04);
+  --card: var(--ct-a-06);
+  --card2: var(--ct-a-04);
+  --line2: var(--ct-a-06);
+  --glass: var(--ct-a-10);
+  --accentText: #06231b;
+
+  /* 形状：宿主默认 12/16/22，这套主题收一档（卡片 14、面板 20） */
+  --r-xs: var(--ct-r-2xs);
+  --r-s: var(--ct-r-sm);
+  --r-m: var(--ct-r-md);
+  --r-l: var(--ct-r-lg);
+  --r-xl: var(--ct-r-lg);
+  --r-full: var(--ct-r-pill);
+
+  --shadow-1: var(--ct-elev-1);
+  --shadow-2: 0 -6px 28px rgba(0, 0, 0, 0.5);
+
+  /* 阅读页：当前句 24pt，行高按中文正文放宽 */
+  --cue-size: var(--fs-8);
+  --cue-lh: 1.5;
+  --pending-op: 0.28;
+
+  color: var(--ct-t1);
+  color-scheme: dark;
+  /* 底色由这里出：body 与 .main 都必须透明，否则盖住染色层 */
+  background-color: var(--ct-tint);
+}
+
+/* ---------- 2. 整屏染色 ----------
+   等价于原型 `.screen` + `.screen::before`：c1 平铺整屏，下半再叠一层
+   透明 → c2 的渐变（55% 不透明）。c1/c2 都由 21-mobile-shell 写：
+   `--cover-tint`（内置节目直接取原型 data.js 的 c1，外站走采样）与
+   `--accent-runtime-deep`（c1 压暗一档的 c2）。
+
+   **不再把封面原图糊一遍铺满整屏**。原型没有这一层，它的整屏颜色是「节目主色」。
+   2026-12-12 真机 vs 原型（右缘 10dp 取样，同一张黄底封面）实测：
+   糊图把 #1E3E59 的蓝洗成 (39,54,56) 的灰绿（色相 207° → 187°），
+   整页发灰发脏；原型同屏是 (27,58,83)、色相 207°。封面原图只保留在
+   节目页顶部 210px 的 `.mp-podbleed`（原型 `.bleed` 本来就有封面）；
+   播放封面页也没有封面图，见第 10 节 `.mt-pcover`。
+
+   亮度/对比：c1 是钳过亮度的深色（相对亮度 0.045），纯 tint 上白字约 11:1，
+   叠 6% 卡片仍 ≥8:1；c2 只会更深，不破坏对比。 */
+html[data-theme][data-ui="mobile"] body {
+  background: transparent;
+  color: var(--ct-t1);
+}
+/* 染色层挂在 .main 的伪元素上，不能挂 body::before / html::before：
+   根元素的负层 + `filter` 会被提成独立合成层、画到画布底色下面，整屏一片纯黑。
+   .main 一旦成为层叠上下文（position:relative 已有，这里补 z-index:0），
+   它的 z-index:-1 子层就画在自己的背景之上、内容之下。
+   注意 .mobile-bottom 是 fixed + z-index:70，.dock / .dockpill 也在 .main 之后，
+   层叠顺序不受影响。 */
+html[data-theme][data-ui="mobile"] .main {
+  position: relative;
+  z-index: 0;
+  background: var(--ct-tint);
+}
+/* 原型 `.screen::before` 原样：透明 → c2，整层 55%。不用黑色蒙层——
+   黑色只压亮度、不带色相，底部会比原型脏且发灰（实测差 6–13 个蓝通道）。 */
+html[data-theme][data-ui="mobile"] .main::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, var(--ct-deep) 100%);
+  opacity: 0.55;
+}
+/* 页面容器必须透明，否则宿主那张不透明底会把染色盖掉 */
+html[data-theme][data-ui="mobile"] .shell-main,
+html[data-theme][data-ui="mobile"] .page,
+html[data-theme][data-ui="mobile"] .mt-home-body {
+  background: transparent;
+}
+/* 但根元素不能是透明的：封面墙的格子之间有 2–3px 缝，根是白底时这些缝会变成
+   一圈圈白线（截图里每张卡都像被白色描了边）。根铺染色底，缝就回到深色。 */
+html[data-theme][data-ui="mobile"],
+html[data-theme][data-ui="mobile"] body {
+  background: var(--ct-tint);
+}
+/* 节目页的整屏封面底是 fixed、z-index:-1：只要 .main 还铺着不透明染色就永远看不见，
+   顶栏和封面之间会断成一条纯色（原型是同一张封面一路模糊下来）。 */
+html[data-theme][data-ui="mobile"] .main:has(.mp-podbleed) {
+  background: transparent;
+}
+html[data-theme][data-ui="mobile"] .page > .card,
+html[data-theme][data-ui="mobile"] .page .card {
+  background: var(--ct-a-06);
+  border-color: var(--ct-a-14);
+  box-shadow: none;
+}
+
+/* ---------- 2.5 沉浸式状态栏 ----------
+   基座用 `.app { padding-top: var(--safe-t) }` + `.app::before { height: var(--safe-t);
+   background: var(--bg) }` 给状态栏补一块纯色。对这套主题是致命伤：封面墙/模糊封面
+   本来应该从屏幕最顶端铺下来，结果被切在 y=44.8，顶上等于多了一条不透明的色带，
+   和原型（状态栏浮在封面上、没有任何底色）完全是两种观感。
+   这里把上内边距与补色带一起撤掉，改由每屏自己的顶栏按 `--ct-hdr-top` 让出文字位置：
+   `.topbar`（二级页）与 `#mtHomeHead`（首页/播客库/电台/发现/我的）。 */
+html[data-theme][data-ui="mobile"] .app {
+  padding-top: 0;
+}
+html[data-theme][data-ui="mobile"] .app::before {
+  display: none;
+}
+/* 顶栏原来靠 -safe-t 的负 margin 顶进状态栏；.app 不再留白后它本来就在 y=0，
+   负 margin 反而会把它推出去一截。 */
+html[data-theme][data-ui="mobile"] .topbar {
+  margin-top: 0;
+}
+/* 搜索页把顶栏整条藏掉（body.mt-search-mode），它不是 .mt-home-head 那一族，
+   状态栏区得自己让出来。原型 .ms-top 的 padding-top 是 56（≈ 安全区 44.8 + 12）。 */
+html[data-theme][data-ui="mobile"] body.mt-search-mode #page-search {
+  padding-top: calc(var(--safe-t) + 12px);
+}
+
+/* ---------- 3. 顶栏 ----------
+   参考图是「只有一行标题、分段条直接压在封面上」：
+   模糊带只盖标题行，条子自己带一层薄玻璃，底下的封面保持清晰。 */
+html[data-theme][data-ui="mobile"] .topbar {
+  background: transparent;
+  border-bottom-color: transparent;
+  /* 宿主 topbar 带 8px backdrop blur：它会把节目页 body 级的 bleed 挡成一条纯色带，
+     顶栏下缘出现一道 y=80 的硬边。原型的顶栏没有这层滤镜，这里一起摘掉。 */
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* 原型二级页的顶纱画在 `.crumb` 自己身上（screens.css 101-107：
+   `linear-gradient(180deg, rgba(6,6,8,.72) 0%, transparent 100%)`，高 108）。
+   这里照抄：宿主 `.topbar` 是整块 var(--bg)，主题撤成透明后顶部只剩主色，
+   节目页 / 设置页的顶栏就比下面的封面 bleed（自带一层 0.5 深纱）亮一块，
+   真机上看起来就是「顶栏和正文分层」。顶纱只盖内容，不加 blur。 */
+html[data-theme][data-ui="mobile"] .topbar::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 108px;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(6, 6, 8, .72) 0%, rgba(6, 6, 8, 0) 100%);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html[data-theme][data-ui="mobile"] .crumb b {
+  font-size: var(--fs-7);
+  font-weight: 700;
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
+}
+html[data-theme][data-ui="mobile"] .mt-back,
+html[data-theme][data-ui="mobile"] .mt-ib {
+  width: var(--ct-ctl);
+  height: var(--ct-ctl);
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--ct-t1);
+  background: var(--ct-a-10);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: inset 0 1px 0 var(--ct-a-22);
+}
+html[data-theme][data-ui="mobile"] .mt-back:active,
+html[data-theme][data-ui="mobile"] .mt-ib:active {
+  background: var(--ct-a-22);
+}
+html[data-theme][data-ui="mobile"] .mt-ib .mp-ic,
+html[data-theme][data-ui="mobile"] .mt-back svg {
+  width: var(--icon-4);
+  height: var(--icon-4);
+}
+
+/* 首页大标题：24pt / 700 / -0.03em（原型 `.hdr-title` 的 var(--fs-9) 档），
+   副标题 11pt / 600 / .78 白（原型 `.hdr-sub` 的 var(--fs-2) 档）。
+   宿主这里是 28/650 + 13/400，尺寸档不同，必须逐条压过去。 */
+html[data-theme][data-ui="mobile"] .mt-home-head {
+  position: relative;
+  /* 状态栏那一段由这里让出来：内容从 --ct-hdr-top（真机 48）起，
+     上方 0..48 只有封面/模糊底，不再铺纯色。 */
+  padding: var(--ct-hdr-top) 0 12px;
+}
+/* 宿主把「小标题 + 圆钮」放在 .mt-tb-row 里、把大标题 + 副标题放在 .mt-tb-big 里，
+   原型是「大标题 + 圆钮同一行、副标题在下一行」。这里让小标题回到大标题旁边：
+   .mt-tb-row 绝对定位盖满整个头部（圆钮上下居中于「标题+副标题」），
+   再让小标题让位（它只是滚动压缩态用的同名文本，顶栏里画两份会重复）。 */
+html[data-theme][data-ui="mobile"] .mt-tb-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 100%;
+  /* 圆钮要和大标题同一条中线（原型 .hdr-acts 46..84、标题 47.5）：
+     头部内容从 --ct-hdr-top 起，行盒再下移 2 让圆钮顶对齐标题行，中心才落在标题上。 */
+  padding: calc(var(--ct-hdr-top) - 2px) 16px 0 20px;
+  align-items: flex-start;
+  pointer-events: none;
+}
+html[data-theme][data-ui="mobile"] .mt-tb-row .mt-tb-title {
+  display: none;
+}
+html[data-theme][data-ui="mobile"] .mt-tb-row .mt-tb-actions {
+  margin-left: auto;
+  pointer-events: auto;
+}
+html[data-theme][data-ui="mobile"] .mt-tb-title {
+  font-size: var(--fs-7);
+  font-weight: 700;
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+}
+/* 原型里标题行是 flex + space-between，但那是「标题 + 圆钮」一行；
+   宿主的 .mt-tb-big 装的是「标题 + 副标题」，所以这里必须留在文档流里上下排，
+   改成 flex 会把副标题甩到右边（踩过一次）。 */
+html[data-theme][data-ui="mobile"] .mt-tb-big {
+  padding: 0 16px 0 20px;
+  max-height: 76px;
+}
+html[data-theme][data-ui="mobile"] .mt-home-title {
+  margin: 0;
+  font-size: var(--fs-9);
+  font-weight: 700;
+  /* 原型 .hdr-title 没写 line-height，24px 字自然行高 = 35（rect 也是 35）。
+     写成 1.25 的紧行高会把副标题整体上提 5px，和原型对不上。 */
+  line-height: normal;
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
+}
+html[data-theme][data-ui="mobile"] .mt-home-kicker {
+  justify-content: flex-start;
+  margin-top: 0;
+  /* 副标题在 .mt-tb-big 里，而 .mt-tb-big 已经有 20 的左内边距（原型 .hdr-sub
+     自己是 .hdr 的直接子元素，那 20 只吃一次）。这里再给 20 就变成 40：
+     真机实测副标题左缘 40.3dp，原型 17.5–20dp。右侧补 4 让右缘也回到 370。 */
+  padding: 0 4px 0 0;
+  font-size: var(--fs-2);
+  /* 原型 .hdr-sub：11px / 400 / 正常字距。写成 600 + 加宽字距会让副标题比标题还抢眼，
+     和「标题是重点、副标题只是日期/统计」的层级反过来。 */
+  font-weight: 400;
+  line-height: 1.35;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ct-t2);
+}
+
+/* ---------- 4. 通用：区块 / 列表 / 芯片 / 按钮 / 输入 ---------- */
+html[data-theme][data-ui="mobile"] .mp-sec {
+  margin-top: 0;
+  padding: 20px 0 4px;
+}
+html[data-theme][data-ui="mobile"] .mp-sec.first {
+  padding-top: 0;
+}
+/* 参考图里 `.mp-sec` 本身不带左右内边距，靠 `.mp-sec-pad` 加 20；宿主的 `.mp-sec-pad`
+   权重比主题的 `.mp-sec` 低，整条被打回「通栏」，于是小节标题/正文/章节卡全贴到屏幕边。
+   这里按包补回同名规则（同权重、写在后面），单集页的「文本稿 / 节目说明 / 章节」才回到 20pt。 */
+html[data-theme][data-ui="mobile"] .mp-sec-pad {
+  padding-left: 20px;
+  padding-right: 20px;
+}
+/* 章节卡：宿主给它铺了 --surface-1 底 + 18 圆角 + 16 内边距（一张大卡片）。
+   原型里 `.mp-chapters` 只是个纵向排布容器，分隔线在每行自己的 border-top 上。 */
+html[data-theme][data-ui="mobile"] .mp-chapters {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+html[data-theme][data-ui="mobile"] .mp-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 20px 10px;
+}
+html[data-theme][data-ui="mobile"] .mp-head h2 {
+  margin: 0;
+  font-size: var(--fs-8);
+  font-weight: 700;
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-sub,
+html[data-theme][data-ui="mobile"] .mp-sec-hint {
+  font-size: var(--fs-3);
+  color: var(--ct-t3);
+}
+/* 可点面积：原型 theme.css 第 205 行那一组，一个角色都不许低于 36pt。
+   宿主给这些件的 padding 只到 27–30pt，门禁量的是盒子，所以这里统一兜住；
+   只加 min-height，不动视觉高度（描边内的观感仍是 29 / 30 / 34）。 */
+html[data-theme][data-ui="mobile"] .mp-btn,
+html[data-theme][data-ui="mobile"] .mp-chip,
+html[data-theme][data-ui="mobile"] .mp-epbtn,
+html[data-theme][data-ui="mobile"] .mp-step,
+html[data-theme][data-ui="mobile"] .mp-setrow,
+html[data-theme][data-ui="mobile"] .mt-rd-tab,
+html[data-theme][data-ui="mobile"] .mt-pc-btn,
+html[data-theme][data-ui="mobile"] .msheet-panel button,
+html[data-theme][data-ui="mobile"] .mobile-bottom button,
+html[data-theme][data-ui="mobile"] .me-row,
+html[data-theme][data-ui="mobile"] .me-grid button {
+  min-height: var(--ct-tap-sm);
+}
+/* 区块右上角的文字按钮：宿主只给了 padding，实测 27pt，低于 32pt 触摸门禁 */
+html[data-theme][data-ui="mobile"] .mp-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: var(--ct-tap-sm);
+  /* 宿主给 `margin-right: -4px`（借右边缘把会计区顶出去），原型是 4px 0 内边距、
+     文字右缘贴内容区 370；这里把负外边距收回，否则右端溢出 4px。 */
+  margin-right: 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: var(--fs-4);
+  font-weight: 400;
+  cursor: pointer;
+}
+html[data-theme][data-ui="mobile"] .mp-more .mp-ic {
+  width: var(--icon-1);
+  height: var(--icon-1);
+}
+html[data-theme][data-ui="mobile"] .mp-empty {
+  margin: 0;
+  padding: 12px 20px;
+  font-size: var(--fs-5);
+  line-height: var(--lh-loose);
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .mp-note {
+  margin: 0 20px;
+  padding: 13px 15px;
+  border-radius: var(--ct-r);
+  background: var(--ct-a-04);
+  font-size: var(--fs-4);
+  line-height: var(--lh-loose);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-setnote,
+html[data-theme][data-ui="mobile"] .mp-qnote {
+  margin: 14px 20px 0;
+  padding: 13px 15px;
+  border-radius: var(--ct-r);
+  background: var(--card2);
+  font-size: var(--fs-4);
+  line-height: var(--lh-loose);
+  color: var(--ct-t2);
+}
+/* 原型 .mp-qnote 是「图标 + 说明」两列：图标 18 固定、不参与换行。 */
+html[data-theme][data-ui="mobile"] .mp-qnote {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+}
+html[data-theme][data-ui="mobile"] .mp-qnote .mp-ic {
+  width: var(--icon-3);
+  height: var(--icon-3);
+  flex: none;
+  margin-top: 1px;
+}
+html[data-theme][data-ui="mobile"] .mp-grp {
+  padding: 18px 20px 8px;
+  font-size: var(--fs-3);
+  font-weight: 700;
+  letter-spacing: var(--ls-wide);
+  color: var(--ct-t3);
+}
+
+/* 列表行：9pt 上下内边距、48pt 缩略图、标题允许折两行 */
+html[data-theme][data-ui="mobile"] .mp-row {
+  /* 宿主 .mp-row 是 margin 负 20 的全出血行，再叠 padding 20 会把封面推回屏幕边
+     （真机上左缘贴到 0，和同屏其它 20 缩进对不齐）；把负 margin 收平。 */
+  margin: 0;
+  gap: 12px;
+  padding: 9px 20px;
+  color: inherit;
+}
+html[data-theme][data-ui="mobile"] .mp-row .mp-art,
+html[data-theme][data-ui="mobile"] .mp-row .cover {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: var(--ct-r-sm);
+}
+html[data-theme][data-ui="mobile"] .mp-row-t {
+  font-size: var(--fs-6);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ct-t1);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+html[data-theme][data-ui="mobile"] .mp-row-s {
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme][data-ui="mobile"] .mp-rowsep {
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .mp-rowsep .mp-ic {
+  width: var(--icon-2);
+  height: var(--icon-2);
+}
+/* 未读：标题前一枚薄荷点，不新起一行 */
+html[data-theme][data-ui="mobile"] .mp-row[data-unread="1"] .mp-row-t::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-right: 6px;
+  vertical-align: 2px;
+}
+
+/* 转场：这个主题的页面不淡入，只位移（原型 push 就是「新页从右边推进来」，
+   旧页在下面直接让位）。淡入会在切页那一帧和新页同时为 0，整屏闪一下黑；
+   位移进场把 opacity 钉死 1，任何一帧都有可见页面（门禁「每帧都有可见页面」）。
+   曲线和时长仍吃宿主的 --motion-page / --motion-ease-decel。 */
+html[data-theme][data-ui="mobile"] .page.active {
+  animation: ctPageInPush var(--motion-page, 300ms) var(--motion-ease-decel, cubic-bezier(.2,0,0,1)) both;
+  opacity: 1;
+}
+html[data-theme][data-ui="mobile"][data-mt-dir="pop"] .page.active {
+  animation-name: ctPageInPop;
+}
+@keyframes ctPageInPush {
+  from { opacity: 1; translate: 8% 0; }
+  to { opacity: 1; translate: 0; }
+}
+@keyframes ctPageInPop {
+  from { opacity: 1; translate: -8% 0; }
+  to { opacity: 1; translate: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme][data-ui="mobile"] .page.active {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+/* 退场页不淡出：宿主是「opacity:0 + transition」，而这一帧里新页还没挂上 active，
+   两页同时为 0 就是整屏黑一帧（门禁 blankMs 17 的真因）。改成只位移、保持不透明，
+   新页压在它上面推进来——原型 push 的观感本来就是「旧页被推走」，不是淡出。
+   属性选择器多写一个 data-ui：宿主的同名规则是 (0,4,1)，这里提到 (0,5,1) 才必胜，
+   不然谁后写谁赢，主题包被注入在前时这条会失效。 */
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"][data-mt-dir] .page.anim-page-leave {
+  opacity: 1;
+  transition: translate 200ms var(--motion-ease-accel, cubic-bezier(.4,0,1,1));
+}
+html[data-theme][data-ui="mobile"][data-mt-dir="pop"] .page.anim-page-leave {
+  translate: 12% 0;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] .page.active {
+  position: relative;
+  z-index: 2;
+}
+
+/* 目录还在路上的时候，墙本身不能消失（否则整屏变黑，看起来像崩了） */
+html[data-theme][data-ui="mobile"] .mp-wall.is-loading .ct-wall-loading {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 44%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-wall.is-loading .ct-wall-loading::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, .18);
+  border-top-color: var(--accent);
+  animation: ctSpin 900ms linear infinite;
+}
+@keyframes ctSpin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme][data-ui="mobile"] .mp-wall.is-loading .ct-wall-loading::before {
+    animation: none;
+  }
+}
+/* 顶栏玻璃：原型墙屏的标题/芯片浮在封面上，底下是一层真实的玻璃——
+   背景色淡、靠 backdrop-filter 模糊身后封面，而不是盖一块 196px 的暗板。
+   这层画在 #mtHomeHead 自己身上（顶栏就是玻璃），墙顶不再铺第二层染色纱。 */
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-ct-wall="1"]::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  /* 沉浸式之后顶栏自己就在 y=0，玻璃条也从视口顶开始铺（原型 .hdr::before 同样 top:0）。 */
+  top: 0;
+  /* 原型 .hdr::before 的 150px 是「46pt 状态栏 + 104pt 顶栏」；真机上顶栏内容从
+     --ct-hdr-top 起，玻璃比它多铺 102（= 150 - 48）就停在同一条线上。 */
+  height: calc(var(--ct-hdr-top) + 102px);
+  z-index: -1;
+  pointer-events: none;
+  /* 与原型同一条曲线：0.70 → 0.54@55% → 0，实心段只压死标题行（0–82pt），
+     后面化开让上一排封面透出来。别再加第四档——加档就是又盖回一块暗板。 */
+  background: linear-gradient(180deg, rgba(6, 6, 8, .7) 0%, rgba(6, 6, 8, .54) 55%, rgba(6, 6, 8, 0) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+  backdrop-filter: blur(26px) saturate(150%);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
+}
+/* 一级页（首页 / 播客库 / 发现）的网格 / 列表态：宿主给 #mtHomeHead 画的是
+   不透明 `--bg` 渐变（player-mobile.css:7879，0..88% 实色、最后 12% 才淡出），
+   等于在标题区盖一张和页面同色的板、到 88% 硬收边；真机上「顶栏和下面分成两块」
+   就是这一条。原型 `.hdr::before` 是半透明纱（0.70 → 0.54@55% → 0 + blur 26），
+   一路化进主色，顶栏本来就比正文暗。
+   纱画在元素自身 background 上、不另起伪元素：宿主 53 节明确写过「sticky 元素的
+   ::before{z-index:-1} 在部分内核会被提到内容之上，把标题整块盖掉」，这里沿用
+   宿主同一条安全做法（详见 test_mobile_shell_guards 的 test_header_is_sticky_on_every_page）。
+   实测：换成元素自身的同一条渐变后，0–160dp 竖剖与伪元素版**逐像素相同**
+   （.tmp-audit/veil-probe.mjs 拍 with-veil / elt-veil 两张做差，最大差 0）。
+   「我的」例外：原型该页 header 是空的（app.js:1005 `header: ''`），顶部就是纯主色；
+   那一页页面本身也是纯色，宿主的实色底看不见分层，保持原样。 */
+html[data-theme][data-ui="mobile"]:not(:has(#page-me.active)) #mtHomeHead:not([data-ct-wall="1"]) {
+  background: linear-gradient(180deg, rgba(6, 6, 8, .7) 0%, rgba(6, 6, 8, .54) 55%, rgba(6, 6, 8, 0) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+  backdrop-filter: blur(26px) saturate(150%);
+}
+/* 芯片：胶囊 34pt；选中是纯白块 + 深字（与原型一致，不用薄荷——薄荷只给「正在播放」） */
+html[data-theme][data-ui="mobile"] .mp-chips {
+  gap: 8px;
+  padding: 0 20px 12px;
+}
+html[data-theme][data-ui="mobile"] .mp-epchips,
+html[data-theme][data-ui="mobile"] .mp-podchips {
+  gap: 8px;
+  padding: 14px 20px 0;
+}
+html[data-theme][data-ui="mobile"] .mp-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--ct-r-pill);
+  background: var(--ct-a-10);
+  color: var(--ct-t1);
+  font-family: inherit;
+  font-size: var(--fs-4);
+  font-weight: 600;
+  white-space: nowrap;
+}
+html[data-theme][data-ui="mobile"] .mp-chip.on {
+  background: var(--ct-t1);
+  color: #101014;
+  font-weight: 600;
+}
+html[data-theme][data-ui="mobile"] .mp-chip.icon {
+  padding: 0 12px;
+}
+html[data-theme][data-ui="mobile"] .mp-chip .mp-ic {
+  width: var(--icon-2);
+  height: var(--icon-2);
+}
+/* 墙态分段条（#mtWallSeg）的骨架在宿主手机层，写死了 12 圆角 / .55 底 / 13pt 字。
+   那几条带两个 id，主题的单类规则压不过，所以这里按同样的 id 写一份「参考图版」：
+   更透的底让封面透出来、14 圆角、14pt 字（原型 .mp-chips / .mp-chip）。 */
+html[data-theme][data-ui="mobile"] #mtHomeHead #mtWallSeg {
+  border-radius: var(--ct-r-md);
+  background: rgba(8, 8, 10, .32);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+}
+html[data-theme][data-ui="mobile"] #mtHomeHead #mtWallSeg .mp-chip {
+  border-radius: var(--ct-r-sm);
+  font-size: var(--fs-5);
+}
+/* 电台的分类条不在 #mtWallSeg 里（它在 .mt-home-body 直接挂着），但原型同样是
+   顶栏 `.hdr .mp-chips .mp-chip`：14pt、等分格。宿主写死 13，这里补回。 */
+html[data-theme][data-ui="mobile"] #page-radio .mt-home-body > .mp-chips.mp-seg .mp-chip {
+  font-size: var(--fs-5);
+}
+
+/* 按钮：实心 = 白底深字；soft = 14% 白 */
+html[data-theme][data-ui="mobile"] .mp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 15px;
+  border: 0;
+  border-radius: var(--ct-r-pill);
+  font-family: inherit;
+  font-size: var(--fs-5);
+  font-weight: 600;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+html[data-theme][data-ui="mobile"] .mp-btn.primary {
+  background: var(--ct-t1);
+  color: #101014;
+}
+html[data-theme][data-ui="mobile"] .mp-btn.soft {
+  background: var(--ct-a-14);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-btn.soft.on {
+  background: var(--ct-a-14);
+  color: var(--ct-t1);
+  box-shadow: inset 0 0 0 1px var(--ct-a-22);
+}
+html[data-theme][data-ui="mobile"] .mp-btn.big {
+  height: 46px;
+  font-size: var(--fs-6);
+}
+html[data-theme][data-ui="mobile"] .mp-btn .mp-ic {
+  width: var(--icon-2);
+  height: var(--icon-2);
+}
+
+/* 输入框：全应用只有一层玻璃，搜索框是其中之一 */
+html[data-theme][data-ui="mobile"] .mp-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 13px;
+  border-radius: var(--ct-r-md);
+  background: var(--ct-a-10);
+  color: var(--ct-t2);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-3);
+}
+html[data-theme][data-ui="mobile"] .mp-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  outline: none;
+  font-family: inherit;
+  font-size: var(--fs-6);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-field input::placeholder {
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .mlib-search {
+  padding: 0 20px 12px;
+}
+
+/* ---------- 5. 播客库：网格 / 列表 ---------- */
+html[data-theme][data-ui="mobile"] .mp-pgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 12px;
+  padding: 4px 20px 24px;
+}
+html[data-theme][data-ui="mobile"] .mp-pcell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: inherit;
+  font-family: inherit;
+}
+html[data-theme][data-ui="mobile"] .mp-cell-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+}
+html[data-theme][data-ui="mobile"] .mp-cell-art {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--ct-r-md);
+  box-shadow: var(--ct-elev-2);
+}
+html[data-theme][data-ui="mobile"] .mp-cell-badge {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: var(--ct-r-sm);
+  background: rgba(0, 0, 0, 0.62);
+  color: var(--ct-t1);
+  font-size: var(--fs-2);
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+html[data-theme][data-ui="mobile"] .mp-pname {
+  height: 37px;
+  /* 宿主给名字加 margin-top 8、给副行加 margin-top 2；原型只有 6 的 flex gap
+     （封面→名字 6、名字→副行 6），两张卡叠起来就差 10px 高。 */
+  margin: 0;
+  font-size: var(--fs-5);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ct-t1);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .mp-pmeta {
+  margin: 0;
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+}
+
+/* ---------- 6. 首页：继续收听 / 接下来 / 本周 / 推荐 / 引导 ---------- */
+/* 宿主的 .mp-hscroll 是「margin 负 20 + padding 20」的全出血写法。段落的左右 20
+   由 .page 给过、.mt-home-body 又把 page 的 20 抵消了，所以负 margin 只能收平，
+   不然第一张卡会贴到屏幕边（原型 .mp-hscroll 是 padding 0 20）。 */
+html[data-theme][data-ui="mobile"] .mp-hscroll {
+  margin: 0;
+  padding: 0 20px 4px;
+  gap: 12px;
+}
+html[data-theme][data-ui="mobile"] .mp-hero {
+  flex: none;
+  width: 296px;
+  min-height: 0;
+  padding: 14px;
+  border-radius: var(--ct-r-md);
+  background: var(--ct-a-06);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+html[data-theme][data-ui="mobile"] .mp-hero-top {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+html[data-theme][data-ui="mobile"] .mp-hero-art {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--ct-r-sm);
+  flex: none;
+  box-shadow: var(--ct-elev-2);
+}
+html[data-theme][data-ui="mobile"] .mp-hero-txt {
+  flex: 1;
+  min-width: 0;
+}
+html[data-theme][data-ui="mobile"] .mp-hero-show {
+  display: block;
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-hero-title {
+  font-size: var(--fs-6);
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ct-t1);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .mp-hero-prog {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-prog {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ct-a-22);
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .mp-prog > i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-hero-act {
+  margin: 0;
+  display: flex;
+  gap: 8px;
+}
+html[data-theme][data-ui="mobile"] .mp-hero-act .mp-btn {
+  flex: 1;
+  height: 36px;
+  font-size: var(--fs-5);
+}
+
+html[data-theme][data-ui="mobile"] .mp-qcard {
+  flex: none;
+  width: 132px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  color: inherit;
+  font-family: inherit;
+}
+html[data-theme][data-ui="mobile"] .mp-ql-art {
+  width: 132px;
+  height: 132px;
+  border-radius: var(--ct-r-md);
+  box-shadow: var(--ct-elev-2);
+}
+html[data-theme][data-ui="mobile"] .mp-q-t {
+  font-size: var(--fs-4);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ct-t1);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .mp-q-m {
+  font-size: var(--fs-2);
+  color: var(--ct-t2);
+}
+
+html[data-theme][data-ui="mobile"] .mp-week {
+  margin: 0 20px;
+  padding: 15px 16px;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+html[data-theme][data-ui="mobile"] .mp-week-big {
+  font-size: var(--fs-10);
+  font-weight: 800;
+  letter-spacing: var(--ls-tight);
+  line-height: var(--lh-none);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-week-big small {
+  font-size: var(--fs-4);
+  font-weight: 600;
+  margin: 0 6px 0 2px;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-week-sub {
+  margin-top: 5px;
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-week-bars {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 4px;
+  height: 50px;
+}
+html[data-theme][data-ui="mobile"] .mp-week-bars i {
+  display: block;
+  width: 100%;
+  max-width: 14px;
+  border-radius: var(--ct-r-2xs);
+  background: var(--ct-a-28);
+}
+html[data-theme][data-ui="mobile"] .mp-week-bars i.on {
+  background: var(--accent);
+}
+/* 零天：原型画的是 6×4 的点阵，不是一根 3px 短横。盒子仍是整格宽（与柱子对齐），
+   只换背景图；高度要盖过内联 style 的 3px。 */
+html[data-theme][data-ui="mobile"] .mp-week-bars i[data-zero="1"] {
+  height: 14px !important;
+  background: radial-gradient(circle, var(--ct-a-28) 1px, transparent 1.4px) 0 0 / 6px 4px repeat;
+  border-radius: 0;
+}
+html[data-theme][data-ui="mobile"] .mp-week-bars span {
+  font-size: var(--fs-1);
+  color: var(--ct-t3);
+}
+
+html[data-theme][data-ui="mobile"] .mp-rec {
+  flex: none;
+  width: 232px;
+  padding: 14px;
+  border-radius: var(--ct-r-md);
+  background: var(--ct-a-06);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+html[data-theme][data-ui="mobile"] .mp-rec-art {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--ct-r-sm);
+  flex: none;
+}
+html[data-theme][data-ui="mobile"] .mp-rec-t {
+  font-size: var(--fs-6);
+  font-weight: 700;
+  line-height: var(--lh-tight);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-rec-s,
+html[data-theme][data-ui="mobile"] .mp-rec-d,
+html[data-theme][data-ui="mobile"] .mp-rec-foot {
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+}
+
+html[data-theme][data-ui="mobile"] .mp-onboard {
+  margin: 0 20px;
+  padding: 18px;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+}
+html[data-theme][data-ui="mobile"] .mp-onboard h2 {
+  margin: 0 0 4px;
+  font-size: var(--fs-8);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-onboard p {
+  margin: 0 0 14px;
+  font-size: var(--fs-4);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: var(--ct-r);
+  background: var(--ct-a-04);
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+}
+html[data-theme][data-ui="mobile"] .mp-step-n {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--ct-t1);
+  color: #101014;
+  font-size: var(--fs-4);
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+html[data-theme][data-ui="mobile"] .mp-step-t b {
+  font-size: var(--fs-5);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-step-t small {
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+}
+
+/* ---------- 7. 发现：排行榜 / 精选合集 ---------- */
+html[data-theme][data-ui="mobile"] .mp-chart {
+  flex: none;
+  width: 138px;
+}
+html[data-theme][data-ui="mobile"] .mp-chart-hit {
+  position: relative;
+  display: block;
+  width: 138px;
+  height: 138px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+html[data-theme][data-ui="mobile"] .mp-chart-art {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--ct-r-md);
+  box-shadow: var(--ct-elev-2);
+}
+/* 序号与标题同一行（原型 mp-chart-name > span.mp-rank）：号码不进封面——
+   真封面左下角本来就有字标，压上去会和封面自己的字打架。 */
+html[data-theme][data-ui="mobile"] .mp-rank {
+  display: inline;
+  position: absolute;
+  left: 0;
+  top: 1px;
+  right: auto;
+  bottom: auto;
+  z-index: auto;
+  min-width: 0;
+  width: auto;
+  height: auto;
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  font-size: var(--fs-3);
+  font-weight: 800;
+  line-height: inherit;
+  letter-spacing: var(--ls-none);
+  color: var(--ct-t3);
+  text-align: left;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme][data-ui="mobile"] .mp-chart-name {
+  position: relative;
+  margin-top: 7px;
+  padding-left: 17px;
+  height: 34px;
+  font-size: var(--fs-4);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ct-t1);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html[data-theme][data-ui="mobile"] .mp-chart-host {
+  margin-top: 1px;
+  font-size: var(--fs-2);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-chart-sub .mp-btn {
+  height: 30px;
+  padding: 0 12px;
+  font-size: var(--fs-3);
+}
+/* 排行榜横卡：原型封面 145 见方、左右各留 20、卡与卡 18；宿主是 170+ 无内边距，
+   第一张会被裁在屏幕边上。这三条只收敛几何，不碰内容。 */
+html[data-theme][data-ui="mobile"] .mp-charts-sec {
+  margin-top: 4px;
+}
+html[data-theme][data-ui="mobile"] .mp-charts {
+  /* 宿主的 .mp-hscroll 是「margin 负 20 + padding 20」的全出血写法，再叠一层 padding
+     等于把第一张卡推回屏幕边；这里把负 margin 收平，只留 20 的内边距。 */
+  margin: 0;
+  padding: 0 20px;
+  gap: 14px;
+}
+html[data-theme][data-ui="mobile"] .mp-chart-card {
+  width: 145px;
+}
+html[data-theme][data-ui="mobile"] .mp-collect {
+  margin: 0 20px 12px;
+  padding: 15px;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+}
+html[data-theme][data-ui="mobile"] .mp-collect-art {
+  width: 46px;
+  height: 46px;
+  border-radius: var(--ct-r-sm);
+  flex: none;
+}
+html[data-theme][data-ui="mobile"] .mp-collect-t {
+  font-size: var(--fs-6);
+  font-weight: 700;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-collect-s {
+  font-size: var(--fs-3);
+  line-height: 1.55;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-collect-b {
+  font-size: var(--fs-4);
+  line-height: 1.55;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-collect-thumb {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--ct-r-sm);
+}
+/* 原型 `.mp-collect-row`：42pt 小封面横排、溢出可滑；基础层是 auto-fill 网格，
+   在 390 宽里会被压成 34pt、12 张一起挤进一行。 */
+html[data-theme][data-ui="mobile"] .mp-collect-row {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin-top: 12px;
+  padding-bottom: 2px;
+}
+html[data-theme][data-ui="mobile"] .mp-collect-cell {
+  flex: 0 0 54px;
+  width: 54px;
+  height: 54px;
+}
+
+/* ---------- 8. 电台：直播 hero + 台列表 ---------- */
+html[data-theme][data-ui="mobile"] .mp-live {
+  margin: 0 20px;
+  padding: 16px;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+}
+html[data-theme][data-ui="mobile"] .mp-live-logo {
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: var(--ct-elev-2);
+}
+html[data-theme][data-ui="mobile"] .mp-live-kicker {
+  display: flex;
+  align-items: center;
+  font-size: var(--fs-2);
+  font-weight: 700;
+  letter-spacing: var(--ls-wide);
+  color: var(--ct-t2);
+}
+/* 直播红点是语义色，不是品牌色 */
+html[data-theme][data-ui="mobile"] .mp-live-kicker i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ct-live);
+  margin-right: 6px;
+}
+html[data-theme][data-ui="mobile"] .mp-live-text h3 {
+  margin: 3px 0 2px;
+  font-size: var(--fs-8);
+  font-weight: 700;
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-live-sub {
+  font-size: var(--fs-4);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-live-bar {
+  height: 3px;
+  margin-top: 14px;
+  border-radius: 2px;
+  background: var(--ct-a-22);
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .mp-live-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-live-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-live-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--ct-r-pill);
+  background: var(--ct-t1);
+  color: #101014;
+  font-family: inherit;
+  font-size: var(--fs-5);
+  font-weight: 600;
+}
+html[data-theme][data-ui="mobile"] .mp-live-skel {
+  height: 150px;
+  margin: 0 20px;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+}
+
+html[data-theme][data-ui="mobile"] .mp-rrow {
+  gap: 12px;
+  padding: 10px 20px;
+  color: inherit;
+}
+html[data-theme][data-ui="mobile"] .mp-rlogo {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  flex: none;
+}
+html[data-theme][data-ui="mobile"] .mp-rname {
+  font-size: var(--fs-6);
+  font-weight: 600;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-rprog {
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-rmeta {
+  font-size: var(--fs-2);
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .mp-rchev {
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .mp-rchev .mp-ic {
+  width: var(--icon-2);
+  height: var(--icon-2);
+}
+html[data-theme][data-ui="mobile"] .mp-rstar {
+  font-style: normal;
+  margin-left: 5px;
+  font-size: var(--fs-3);
+  color: var(--accent);
+}
+/* 正在听的那一行：只铺 6% 白，不用强调色整行（强调色只给「正在播放」的标记） */
+html[data-theme][data-ui="mobile"] .mp-rrow.on {
+  background: var(--ct-a-06);
+  border-radius: var(--ct-r-md);
+}
+
+/* ---------- 9. 节目页 / 单集页 ----------
+   节目页顶部那张模糊封面由 21 层的 `ctPodcastBleedMount` 挂到 body 上
+   （`.mp-podbleed-global`，fixed + 210 高的暗纱），顶栏那一段也吃同一张底。
+   这里以前还叠过一层 `.mp-podhead::before` 白色径向光晕（当时的理由是「宿主没有
+   .bleed」）——宿主早就有 bleed 了，这层光晕从 podhead 顶边（y≈107）才开始画，
+   于是在正文起点横着多出一条更亮的带子：真机上「顶栏和下面分层」就是它。
+   原型 `.mp-podhead` 没有任何背景（screens.css:612 只有 flex/gap/padding），删掉。 */
+html[data-theme][data-ui="mobile"] .mp-podhead {
+  display: flex;
+  gap: 12px;
+  padding: 0 20px;
+}
+html[data-theme][data-ui="mobile"] .mp-podart {
+  width: 84px;
+  height: 84px;
+  border-radius: var(--ct-r-md);
+  flex: none;
+  box-shadow: 0 10px 22px -12px rgba(0, 0, 0, 0.7);
+}
+html[data-theme][data-ui="mobile"] .mp-podtext h2 {
+  margin: 0;
+  font-size: var(--fs-8);
+  font-weight: 800;
+  line-height: 1.16;
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.55);
+}
+html[data-theme][data-ui="mobile"] .mp-podmeta {
+  margin-top: 4px;
+  font-size: var(--fs-4);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-podacts {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+/* 两枚主按钮留在封面右侧那栏：一屏能多让出 44pt 给单集列表 */
+html[data-theme][data-ui="mobile"] .mp-podacts .mp-btn {
+  flex: 1;
+  height: 32px;
+  padding: 0 10px;
+  font-size: var(--fs-4);
+}
+html[data-theme][data-ui="mobile"] .mp-poddesc {
+  margin: 14px 20px 0;
+  font-size: var(--fs-5);
+  line-height: var(--lh-loose);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-podmore {
+  margin: 6px 20px 0;
+  padding: 0;
+  min-height: 32px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: var(--fs-4);
+}
+html[data-theme][data-ui="mobile"] .mp-podchips {
+  margin-top: 10px;
+  padding: 0 20px 2px;
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 24px), transparent);
+}
+html[data-theme][data-ui="mobile"] .mp-podchips .mp-chip {
+  height: 30px;
+  min-height: 36px;
+  padding: 0 13px;
+  font-size: var(--fs-4);
+}
+/* 整屏封面底：原图放大 + 模糊 + 自上而下渐隐（原型 `.bleed`）。
+   fixed 而不是 absolute：它要像原型一样跟着视口走，不被单集列表滚走。
+   z-index 用负层：放到页面内容之下。往 0 提会被 app 底色和正文抢层，
+   实测标题/按钮被褐色纱洗掉，所以这里保持负层，顶栏那一段单独处理。 */
+html[data-theme][data-ui="mobile"] .mp-podbleed {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: -80px;
+  height: 210px;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 1;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 58%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 58%, transparent 100%);
+}
+/* 挂到 body 上的整屏封面底（见 21 的 ctPodcastBleedMount）：此时它不再被滚动容器裁掉，
+   `.main` 抬到 z1 并透明，顶栏那一段也能露出同一张模糊封面。 */
+html[data-theme][data-ui="mobile"] body > .mp-podbleed {
+  top: 0;
+  z-index: 0;
+}
+html[data-theme][data-ui="mobile"] body:has(> .mp-podbleed) .main {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+html[data-theme][data-ui="mobile"] .mp-bleedimg {
+  position: absolute;
+  inset: 0;
+  filter: blur(26px) saturate(1.2);
+  transform: scale(1.3);
+}
+html[data-theme][data-ui="mobile"] .mp-bleedimg img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+html[data-theme][data-ui="mobile"] .mp-bleedimg span { display: none; }
+html[data-theme][data-ui="mobile"] .mp-podbleed::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(6, 6, 8, 0.5) 0%, rgba(6, 6, 8, 0.16) 52%, rgba(6, 6, 8, 0) 78%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0) 40%, var(--ct-tint) 100%);
+}
+html[data-theme][data-ui="mobile"] #mtPodcastBody { position: relative; z-index: 1; }
+html[data-theme][data-ui="mobile"] #mtPodcastBody .mp-podhead { padding-top: 21px; }
+html[data-theme][data-ui="mobile"] .mp-podartbox {
+  flex: none;
+  width: 84px;
+  height: 84px;
+  border-radius: var(--ct-r-md);
+  overflow: hidden;
+  box-shadow: 0 14px 28px -14px rgba(0, 0, 0, 0.85);
+}
+html[data-theme][data-ui="mobile"] .mp-podartbox .mp-podart { width: 100%; height: 100%; box-shadow: none; }
+/* 有封面图时别让首字母的幽灵字压在图上（coverHTML 的 span 在 img 下面才对） */
+html[data-theme][data-ui="mobile"] .mp-podartbox .mp-podart img,
+html[data-theme][data-ui="mobile"] .mp-bleedimg img { position: absolute; inset: 0; z-index: 1; }
+html[data-theme][data-ui="mobile"] #podcastView,
+html[data-theme][data-ui="mobile"] #podcastView > .page-head { background: transparent; }
+/* 右上分享圆钮：顶栏里跟 #mtBack 同一行，贴右缘 */
+html[data-theme][data-ui="mobile"] .mp-showshare {
+  margin-left: auto;
+  background: var(--ct-a-14);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+/* 单集卡 meta 行内的状态旗：原型 `.mp-epflag`（11pt，无底，弱化色） */
+html[data-theme][data-ui="mobile"] .mp-epflag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--ct-r-2xs);
+  background: var(--ct-a-10);
+  font-size: var(--fs-2);
+  font-weight: 600;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-epflag.dim { background: none; padding: 0; color: var(--ct-t3); }
+/* 斜杠行右缘的时长（原型 `.mp-rowsep`）：行不再挂圆形播放键 */
+html[data-theme][data-ui="mobile"] .mp-rowsep {
+  flex: none;
+  align-self: center;
+  margin-left: 10px;
+  font-size: var(--fs-3);
+  color: var(--ct-t3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  /* 宿主 player-mobile.css 把这一格当「24px chevron 盒子」画（display:grid;
+     place-items:center; width:24px）。首页行右缘改成时长文字后，宽度不够，
+     `1:03:29` 从 24px 的盒子里溢到屏幕外。这里恢复原型的自然宽度。 */
+  display: flex;
+  width: auto;
+  min-width: 0;
+  justify-content: flex-end;
+}
+/* 列表行右缘：chevron（原型行尾就是一颗 ›），替掉那颗圆形播放键 */
+html[data-theme][data-ui="mobile"] .mp-lchev {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .mp-lchev svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+/* 有 × 的行（收藏 / 下载）：整行仍可点，右缘一颗 × 平级挂在行外——
+   原型 favorites / downloads 都是这个形态，行里没有 chevron。 */
+/* 收藏：原型同样是一条裸列表（标题可两行、副信息只有节目名、右缘 ×）。 */
+html[data-theme][data-ui="mobile"] #page-inbox .mp-epbtn {
+  min-width: 63px;
+  justify-content: center;
+}
+/* 收藏页 / 历史页的行已经改回原型的首页那行（`.mp-row` + 右缘 ×/箭头），
+   原来给「列表页大行 + 整条删除钮」（`.mp-lrowwrap` / `.mp-ldel`）写的样式整段下线。 */
+html[data-theme][data-ui="mobile"] .mp-dl-foot {
+  display: flex;
+  justify-content: flex-start;
+  padding: 16px 20px 6px;
+}
+/* 宿主 site/player-mobile.css 给 `.mp-btn.soft` 写了 flex:1，下载页「全部删除」
+   会被拉成通栏；原型是一颗左对齐的小软按钮。 */
+html[data-theme][data-ui="mobile"] .mp-dl-foot .mp-btn {
+  flex: none;
+  width: auto;
+}
+/* 收件箱行：未读绿点 + 右缘「标已读 / ×」（原型 .mp-row-act） */
+html[data-theme][data-ui="mobile"] .mp-irow {
+  align-items: center;
+  gap: 10px;
+}
+/* 原型未读点只在标题前一枚，不另起一行；宿主旧规则在 .mp-row-main 上塞了 block 点。 */
+html[data-theme][data-ui="mobile"] #page-inbox .mp-irow {
+  gap: 12px;
+  padding: 9px 20px;
+}
+html[data-theme][data-ui="mobile"] #page-inbox .mp-irow[data-unread="1"] .mp-row-main::before {
+  display: none;
+}
+html[data-theme][data-ui="mobile"] #page-inbox .mp-row-main {
+  gap: 2px;
+}
+html[data-theme][data-ui="mobile"] #page-inbox .mp-epbtn {
+  font-size: 13px;
+  padding: 0 12px;
+}
+html[data-theme][data-ui="mobile"] #page-inbox .mp-qx {
+  width: 20px;
+  height: 20px;
+  background: none;
+}
+html[data-theme][data-ui="mobile"] .mp-irow[data-unread="1"] .mp-row-main::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: 2px;
+}
+html[data-theme][data-ui="mobile"] .mp-row-act {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+html[data-theme][data-ui="mobile"] .mp-row-act .mp-epbtn {
+  height: 28px;
+  padding: 0 11px;
+  font-size: var(--fs-3);
+}
+html[data-theme][data-ui="mobile"] .mp-row-act .mp-qx {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ct-t3);
+  font-size: 15px;
+  line-height: 1;
+}
+/* 下载页汇总卡：大字容量 + 右侧「下载当前单集」（原型 .mp-store 版式） */
+html[data-theme][data-ui="mobile"] .mp-store-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+html[data-theme][data-ui="mobile"] .mp-store-big {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme][data-ui="mobile"] .mp-dlnow {
+  flex: none;
+  height: 36px;
+  padding: 0 15px;
+  font-size: 14px;
+}
+html[data-theme][data-ui="mobile"] .mp-dlnow svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+/* 原型汇总卡里没有进度条：占用量大字 + 一段副信息就够了。 */
+html[data-theme][data-ui="mobile"] #page-downloads .mp-store {
+  height: 76px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+html[data-theme][data-ui="mobile"] #page-downloads .mp-store-bar {
+  display: none;
+}
+html[data-theme][data-ui="mobile"] #page-downloads .mp-store-sub {
+  margin-top: 0;
+}
+html[data-theme][data-ui="mobile"] .mp-dlnow[disabled] {
+  opacity: .45;
+}
+html[data-theme][data-ui="mobile"] .mp-store-sub {
+  margin-top: 4px;
+}
+/* 正在播的 EQ：三根竖条（原型 eq()） */
+html[data-theme][data-ui="mobile"] .mp-eq {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+html[data-theme][data-ui="mobile"] .mp-eq i {
+  display: block;
+  width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--accent);
+  animation: ctEq 900ms ease-in-out infinite alternate;
+}
+html[data-theme][data-ui="mobile"] .mp-eq i:nth-child(2) { animation-delay: 150ms; }
+html[data-theme][data-ui="mobile"] .mp-eq i:nth-child(3) { animation-delay: 300ms; }
+@keyframes ctEq {
+  from { transform: scaleY(0.35); }
+  to { transform: scaleY(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme][data-ui="mobile"] .mp-eq i { animation: none; }
+}
+
+/* 单集按「卡」排：12pt 圆角 / 8pt 间距 / 10·12pt 内边距，一屏 ≥ 4 张整卡 */
+html[data-theme][data-ui="mobile"] .mp-eplist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 20px 28px;
+}
+html[data-theme][data-ui="mobile"] .mp-epcard {
+  position: relative;
+  padding: 10px 12px;
+  border-radius: var(--ct-r-md);
+  background: var(--ct-a-06);
+}
+html[data-theme][data-ui="mobile"] .mp-epcard[data-on="1"] {
+  box-shadow: inset 0 0 0 1px var(--ct-a-22);
+}
+html[data-theme][data-ui="mobile"] .mp-epmeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  /* 宿主给这行留了 margin: 0 20px（它是给不带卡片内衬的老排版用的），
+     主题里卡片已有 12 内衬，再加 20 会把时间/时长右推到 x=52。原型没有这条。 */
+  margin: 0;
+  font-size: var(--fs-3);
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .mp-eptitle {
+  margin: 3px 0 0;
+  font-size: var(--fs-6);
+  font-weight: 600;
+  line-height: 1.36;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-badge {
+  padding: 2px 8px;
+  border-radius: var(--ct-r-xs);
+  background: var(--ct-a-14);
+  font-size: var(--fs-2);
+  font-weight: 600;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-epprog {
+  height: 2px;
+  margin-top: 7px;
+  border-radius: 1px;
+  background: var(--ct-a-22);
+}
+html[data-theme][data-ui="mobile"] .mp-epprog > i {
+  display: block;
+  height: 100%;
+  background: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-epacts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+}
+html[data-theme][data-ui="mobile"] .mp-epbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 29px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--ct-r-pill);
+  font-family: inherit;
+  font-size: var(--fs-4);
+  font-weight: 600;
+}
+html[data-theme][data-ui="mobile"] .mp-epbtn.play {
+  background: var(--ct-t1);
+  color: #101014;
+}
+html[data-theme][data-ui="mobile"] .mp-epbtn.soft {
+  background: var(--ct-a-14);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-epbtn .mp-ic {
+  width: var(--icon-1);
+  height: var(--icon-1);
+}
+html[data-theme][data-ui="mobile"] .mp-epmore {
+  margin-left: auto;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ct-t2);
+  display: grid;
+  place-items: center;
+}
+/* 「⋯」原来是三个文字点，32px 的圆里按字距散开、溢出到卡外。
+   改成 18px 的矢量三点（#i-more），位置固定在卡的右下。 */
+html[data-theme][data-ui="mobile"] .mp-epmore svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+html[data-theme][data-ui="mobile"] .mp-epmore svg circle {
+  fill: currentColor;
+  stroke: none;
+}
+
+/* 单集页：132pt 封面 + 20pt 两行标题 + 两枚大按钮 + 四枚芯片 + 章节
+   顶部 66pt 是原型的原值（`.mp-eph { padding: 66px 0 0 }`）：
+   它量的是「状态栏以下」到封面的距离，宿主这一段由二级页顶栏承担，所以照抄。 */
+html[data-theme][data-ui="mobile"] .mp-eph {
+  display: grid;
+  place-items: center;
+  padding: 66px 0 0;
+}
+/* 宿主二级页顶栏已占 86（状态栏 + 面包屑），原型的 66 是从屏幕顶算起；
+   这里补 22 让封面落点与原型同为 y≈174。 */
+html[data-theme][data-ui="mobile"] #page-episode .mp-eph {
+  padding-top: 66px;
+}
+html[data-theme][data-ui="mobile"] .mp-epart {
+  width: 132px;
+  height: 132px;
+  border-radius: var(--ct-r-md);
+  box-shadow: 0 18px 40px -22px rgba(0, 0, 0, 0.75);
+}
+html[data-theme][data-ui="mobile"] .mp-ephead {
+  margin: 16px 20px 0;
+  font-size: var(--fs-8);
+  font-weight: 800;
+  line-height: var(--lh-tight);
+  letter-spacing: var(--ls-tight);
+  text-align: center;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-epsub {
+  margin: 7px 20px 0;
+  font-size: var(--fs-4);
+  text-align: center;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-epbig {
+  display: flex;
+  gap: 10px;
+  padding: 18px 20px 0;
+  /* 宿主 .mp-epbig 另有 margin-top:16；原型只有 padding-top:18。两轴向叠加会让
+     播放/读文字稿按钮和下面的 chips 整体低 16px（实测 T+16.3）。 */
+  margin-top: 0;
+}
+html[data-theme][data-ui="mobile"] .mp-epchips {
+  display: flex;
+  gap: 8px;
+  padding: 14px 20px 0;
+  overflow-x: auto;
+}
+
+html[data-theme][data-ui="mobile"] .mp-chap {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 0;
+  /* 宿主把章节行写成 min-height: 52 的触控条（表格行手感），原型是 44
+     （11pt 内衬 + 22pt 行高）。44 仍满足触控下限，只是不再比参考图高 8pt。 */
+  min-height: 44px;
+  border: 0;
+  border-top: 1px solid var(--ct-a-06);
+  background: none;
+  text-align: left;
+  color: inherit;
+  font-family: inherit;
+}
+html[data-theme][data-ui="mobile"] .mp-chap:first-child {
+  border-top: 0;
+}
+html[data-theme][data-ui="mobile"] .mp-chap-num {
+  flex: none;
+  width: 24px;
+  font-size: var(--fs-4);
+  font-weight: 700;
+  color: var(--ct-t3);
+}
+/* 电台节目单的左列是「05:00」这种钟点，24pt 装不下会压到节目名上 */
+html[data-theme][data-ui="mobile"] .mp-chap-num.num {
+  width: 38px;
+  letter-spacing: var(--ls-tight);
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme][data-ui="mobile"] .mp-chap-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-6);
+  /* 原型章节名是常规字重、行高 22（行高 44 = 22 文字 + 2×11 内边距）。
+     宿主把它写成 600 + 行高 2，一行撑到 30，整条比参考图高 8pt。 */
+  font-weight: 400;
+  line-height: 22px;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-chap-time {
+  flex: none;
+  font-size: var(--fs-3);
+  color: var(--ct-t3);
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme][data-ui="mobile"] .mp-chap.on .mp-chap-name {
+  font-weight: 700;
+  color: var(--accent);
+}
+html[data-theme][data-ui="mobile"] .mp-chap.done {
+  opacity: 0.45;
+}
+html[data-theme][data-ui="mobile"] .mp-chap.empty {
+  flex-direction: row;
+  justify-content: flex-start;
+  font-size: var(--fs-6);
+  text-align: left;
+  color: var(--ct-t3);
+}
+/* 宿主有一条通用的 `.empty, .empty-line { justify-content:center; font-size:13.5;
+   text-align:center }`，按类名命中了空章节行 → 文案被居中（实测 x=136.5，左缘应在 20），
+   字号也掉到 13/500。原型 `.mp-chap.empty` 只是普通章节行：左对齐、名字 15pt/400、t3。 */
+html[data-theme][data-ui="mobile"] .mp-chap.empty .mp-chap-name {
+  font-size: var(--fs-6);
+  font-weight: 400;
+  color: var(--ct-t3);
+}
+
+html[data-theme][data-ui="mobile"] .mp-tx {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+html[data-theme][data-ui="mobile"] .mp-txq {
+  font-size: var(--fs-6);
+  line-height: 1.5;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-txzh {
+  font-size: var(--fs-4);
+  line-height: 1.5;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-shownotes {
+  font-size: var(--fs-5);
+  line-height: 1.65;
+  color: var(--ct-t2);
+}
+
+/* 电台详情 / 直播页（原型 stationScreen + liveScreen）：两屏都是覆盖层，
+   挂在 body 上、自带染色，宿主里没有对应的 page 容器。 */
+html[data-theme][data-ui="mobile"] .ct-st,
+html[data-theme][data-ui="mobile"] .ct-lv {
+  position: fixed;
+  inset: 0;
+  z-index: 92;
+  overflow-y: auto;
+  background: var(--ct-st-tint, var(--ct-tint));
+  color: var(--ct-t1);
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity 0.22s ease, transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+html[data-theme][data-ui="mobile"] .ct-st.open,
+html[data-theme][data-ui="mobile"] .ct-lv.open {
+  opacity: 1;
+  transform: none;
+}
+/* 详情页的台标底纹：同节目页那层 bleed，圆形台标放大 + 模糊，底下压深 */
+html[data-theme][data-ui="mobile"] .ct-st-bleed {
+  position: absolute;
+  top: -70px;
+  left: 0;
+  right: 0;
+  height: 400px;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0.6;
+  -webkit-mask-image: linear-gradient(180deg, #000 0, #000 62%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0, #000 62%, transparent 100%);
+}
+html[data-theme][data-ui="mobile"] .ct-st-bleed .ct-st-bleedart {
+  position: absolute;
+  inset: -16% -12%;
+  filter: blur(44px) saturate(1.5);
+  transform: scale(1.16);
+  border-radius: 50%;
+}
+html[data-theme][data-ui="mobile"] .ct-st-bleed .ct-st-bleedart b { opacity: 0; }
+html[data-theme][data-ui="mobile"] .ct-st-bleedart img { width: 100%; height: 100%; object-fit: cover; }
+html[data-theme][data-ui="mobile"] .ct-st-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  display: flex;
+  justify-content: space-between;
+  padding: var(--ct-hdr-top) 20px 0;
+}
+html[data-theme][data-ui="mobile"] .ct-st-ib {
+  width: var(--ct-ctl);
+  height: var(--ct-ctl);
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ct-a-14);
+  color: var(--ct-t1);
+  padding: 0;
+}
+html[data-theme][data-ui="mobile"] .ct-st-ib svg,
+html[data-theme][data-ui="mobile"] .ct-lv-close svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+html[data-theme][data-ui="mobile"] .ct-st-body {
+  position: relative;
+  z-index: 2;
+  padding: 0 20px calc(28px + env(safe-area-inset-bottom, 0px));
+}
+/* 中间那颗大圆台标：原型是 300 的圆，白色缩写压在上面 */
+html[data-theme][data-ui="mobile"] .ct-st-mark {
+  width: 250px;
+  height: 250px;
+  margin: 74px auto 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.14) 0%, rgba(0, 0, 0, 0.34) 68%);
+  box-shadow: var(--ct-elev-3);
+}
+html[data-theme][data-ui="mobile"] .ct-st-mark b {
+  font-size: 46px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .ct-st-name {
+  margin: 0;
+  font-size: var(--fs-9);
+  font-weight: 800;
+  letter-spacing: var(--ls-tight);
+  text-align: center;
+}
+html[data-theme][data-ui="mobile"] .ct-st-meta {
+  margin-top: 6px;
+  font-size: var(--fs-4);
+  text-align: center;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .ct-st-text {
+  margin-top: 12px;
+  font-size: var(--fs-5);
+  line-height: 1.6;
+  text-align: center;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .ct-st-acts {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 18px;
+}
+html[data-theme][data-ui="mobile"] .ct-st-acts .mp-btn {
+  height: 38px;
+  padding: 0 18px;
+}
+/* 台站信息行沿用节目单的行几何：左列标签小字、右侧值右对齐 */
+html[data-theme][data-ui="mobile"] .ct-st-info {
+  margin-top: 2px;
+  border-radius: var(--ct-r-md);
+  background: var(--ct-a-06);
+  padding: 2px 14px;
+}
+html[data-theme][data-ui="mobile"] .ct-st-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 0;
+  border-top: 1px solid var(--ct-a-06);
+  font-size: var(--fs-4);
+}
+html[data-theme][data-ui="mobile"] .ct-st-row:first-child { border-top: 0; }
+html[data-theme][data-ui="mobile"] .ct-st-c { flex: 1; min-width: 0; color: var(--ct-t3); }
+html[data-theme][data-ui="mobile"] .ct-st-v { flex: none; color: var(--ct-t2); text-align: right; }
+html[data-theme][data-ui="mobile"] .ct-st-more { margin-top: 4px; }
+
+/* 直播页：脉冲台标 + 直播中 + 进度 + 上一台/播放/下一台 */
+html[data-theme][data-ui="mobile"] .ct-lv {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 58px 24px 30px;
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .ct-lv-bleed {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 62% at 50% -6%, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 60%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.55) 100%);
+}
+html[data-theme][data-ui="mobile"] .ct-lv-close {
+  position: absolute;
+  top: var(--ct-hdr-top);
+  left: 20px;
+  z-index: 3;
+  width: var(--ct-ctl);
+  height: var(--ct-ctl);
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ct-a-14);
+  color: var(--ct-t1);
+  padding: 0;
+}
+html[data-theme][data-ui="mobile"] .ct-lv-art {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  width: 188px;
+  height: 188px;
+  margin-top: 34px;
+}
+html[data-theme][data-ui="mobile"] .ct-lv-logo {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  box-shadow: var(--ct-elev-3);
+}
+html[data-theme][data-ui="mobile"] .ct-lv-logo b { font-size: 44px; font-weight: 800; color: var(--ct-t1); }
+html[data-theme][data-ui="mobile"] .ct-lv-logo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+html[data-theme][data-ui="mobile"] .ct-lv-pulse {
+  position: absolute;
+  inset: -10px;
+  z-index: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--ct-a-28);
+  animation: ctPulse 2.4s ease-out infinite;
+  pointer-events: none;
+}
+html[data-theme][data-ui="mobile"] .ct-lv-pulse.d2 { animation-delay: 1.2s; }
+@keyframes ctPulse {
+  0% { transform: scale(0.94); opacity: 0.9; }
+  100% { transform: scale(1.22); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme][data-ui="mobile"] .ct-lv-pulse { animation: none; opacity: 0.4; }
+}
+html[data-theme][data-ui="mobile"] .ct-lv-kicker {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 26px;
+  font-size: var(--fs-3);
+  font-weight: 700;
+  letter-spacing: var(--ls-wide);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .ct-lv-kicker i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ct-live);
+}
+html[data-theme][data-ui="mobile"] .ct-lv-title {
+  position: relative;
+  z-index: 2;
+  margin: 8px 0 0;
+  font-size: var(--fs-9);
+  font-weight: 800;
+  letter-spacing: var(--ls-tight);
+  text-align: center;
+}
+html[data-theme][data-ui="mobile"] .ct-lv-sub {
+  position: relative;
+  z-index: 2;
+  margin-top: 5px;
+  font-size: var(--fs-5);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .ct-lv-bar {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 3px;
+  margin-top: 22px;
+  border-radius: 2px;
+  background: var(--ct-a-22);
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .ct-lv-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--ct-t1);
+  transition: width 1s linear;
+}
+html[data-theme][data-ui="mobile"] .ct-lv-times {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 8px;
+  font-size: var(--fs-3);
+  color: var(--ct-t3);
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme][data-ui="mobile"] .ct-lv-ctl {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  margin-top: 26px;
+}
+html[data-theme][data-ui="mobile"] .ct-lv-btn {
+  width: var(--ct-tap);
+  height: var(--ct-tap);
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ct-t1);
+  padding: 0;
+}
+html[data-theme][data-ui="mobile"] .ct-lv-btn svg { width: 24px; height: 24px; fill: currentColor; stroke: none; }
+html[data-theme][data-ui="mobile"] .ct-lv-play {
+  width: 68px;
+  height: 68px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ct-t1);
+  color: #101014;
+  padding: 0;
+  box-shadow: var(--ct-elev-3);
+}
+html[data-theme][data-ui="mobile"] .ct-lv-play svg { width: 26px; height: 26px; fill: currentColor; stroke: none; }
+html[data-theme][data-ui="mobile"] .ct-lv-play .i-pause { display: none; }
+html[data-theme][data-ui="mobile"] .ct-lv-play.playing .i-play { display: none; }
+html[data-theme][data-ui="mobile"] .ct-lv-play.playing .i-pause { display: block; }
+html[data-theme][data-ui="mobile"] .ct-lv-grp {
+  position: relative;
+  z-index: 2;
+  align-self: stretch;
+  margin: 30px 0 4px;
+  font-size: var(--fs-3);
+  font-weight: 700;
+  letter-spacing: var(--ls-wide);
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .ct-lv-sched {
+  position: relative;
+  z-index: 2;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+html[data-theme][data-ui="mobile"] .ct-lv-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--ct-r-sm);
+  background: var(--ct-a-06);
+  color: inherit;
+  text-align: left;
+  font-size: var(--fs-4);
+}
+html[data-theme][data-ui="mobile"] .ct-lv-rowname {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .ct-lv-rowmeta {
+  flex: none;
+  font-size: var(--fs-3);
+  color: var(--ct-t3);
+}
+
+/* 电台详情：圆形台标 + 名称 + 节目单（20-radio 的 rs-*） */
+html[data-theme][data-ui="mobile"] .rs-name {
+  margin: 0 20px;
+  font-size: var(--fs-9);
+  font-weight: 800;
+  letter-spacing: var(--ls-tight);
+  text-align: center;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .rs-meta {
+  margin: 6px 20px 0;
+  font-size: var(--fs-4);
+  line-height: var(--lh-loose);
+  text-align: center;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .rs-text {
+  margin: 12px 20px 0;
+  font-size: var(--fs-5);
+  line-height: var(--lh-loose);
+  text-align: center;
+  color: var(--ct-t2);
+}
+
+/* ---------- 10. 播放封面页 #mtPlayerCover ----------
+   DOM 与原型 1:1（.mt-pc-* 同名），所以版式原样搬。
+   这一层是 fixed 的、挂在 body 上（不在 .main 里），所以它得自带整屏染色：
+   原型是「.screen（c1）+ .screen::before（透明→c2，55%）+ .mt-pcover 自己的
+   0.18→0.42 黑纱」三层，缺一层颜色就差一档。
+
+   2026-12-12 实测（390×844 / DSF2，同一张 hwmym 封面，左缘 20dp 取样）：
+   旧版这里多糊了一层封面原图（blur 60 + brightness .36 + 0.52 不透明），
+   顶部被封面里的黄绿洗成 (30,39,29)，原型是 (21,44,63)；底部 (14,25,34) vs (12,27,39)。
+   原型播放页没有任何封面图，**别再加回来**。两层伪元素按原型的栈顺序铺：
+   ::before 是屏幕渐变（z-index:-2，最先画），::after 是播放页黑纱（-1，压在上面）。 */
+html[data-theme][data-ui="mobile"] .mt-pcover {
+  padding: 58px 24px 28px;
+  background-color: var(--ct-tint);
+  background-image: none;
+  overflow-y: auto;
+}
+html[data-theme][data-ui="mobile"] .mt-pcover::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, var(--ct-deep) 100%);
+  opacity: 0.55;
+}
+html[data-theme][data-ui="mobile"] .mt-pcover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.18) 0%, rgba(0, 0, 0, 0.42) 100%);
+}
+html[data-theme][data-ui="mobile"] .mt-pc-close,
+html[data-theme][data-ui="mobile"] .mt-pc-more {
+  width: var(--ct-ctl);
+  height: var(--ct-ctl);
+  border: 0;
+  border-radius: 50%;
+  background: var(--ct-a-14);
+  color: var(--ct-t1);
+  display: grid;
+  place-items: center;
+}
+html[data-theme][data-ui="mobile"] .mt-pc-kicker {
+  font-size: var(--fs-3);
+  font-weight: 700;
+  letter-spacing: var(--ls-wide);
+  color: var(--ct-t2);
+}
+/* 播放页整列的行高：宿主从正文继承了 1.55，副歌名/时长/时钟都被撑高一档
+   （show 22 vs 20、times 19 vs 15），原型是浏览器默认 normal。
+   只收 #mtPlayerCover 这一层，不动全局。 */
+html[data-theme][data-ui="mobile"] #mtPlayerCover {
+  line-height: normal;
+}
+/* 抓手行：宿主写死 44 高，原型是两枚 38 圆钮的自然高度（问的就是这 6px，
+   它把整块封面往下推 6）。 */
+html[data-theme][data-ui="mobile"] .mt-pc-grab {
+  height: 38px;
+}
+html[data-theme][data-ui="mobile"] .mt-pc-artbox {
+  margin: 22px auto 0;
+  width: 100%;
+  max-width: 318px;
+  aspect-ratio: 1;
+}
+html[data-theme][data-ui="mobile"] .mt-pc-artbox .mt-pc-art,
+html[data-theme][data-ui="mobile"] .mt-pc-artbox .cover,
+html[data-theme][data-ui="mobile"] .mt-pc-artbox .mp-live-logo {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--ct-r-lg);
+  /* 原型的封面阴影来自 `.cover`（theme.css 137：10/24/-14/.7）。旧版写成
+     30/60/-28/.8，扩散到屏幕左缘，把播放页 y=200~400 的背景压暗 3 个通道
+     （实测 app (18,41,60) vs 原型 (21,44,63)）；按原型值收回。 */
+  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.7);
+}
+/* 播放页封面上的首字母幽灵字：有封面图时必须让图盖住字母（基线 span 在 z-index:1） */
+html[data-theme][data-ui="mobile"] .mt-pc-artbox .mt-pc-art img {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+html[data-theme][data-ui="mobile"] .mt-pc-artbox .mp-live-logo {
+  border-radius: 50%;
+}
+html[data-theme][data-ui="mobile"] #mtPcTitle {
+  margin: 20px 0 0;
+  cursor: pointer;
+  font-size: var(--fs-8);
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+  /* 原型标题是实心白字，不带任何发光/描边。 */
+  text-shadow: none;
+  -webkit-text-stroke: 0;
+  /* 640dp 高的机器上，播放器整列比屏幕高：标题作为 flex 子项会被压到
+     1.5 行高（真机截图里第二行字被横着切一半）。标题按内容占位，不参与压缩。 */
+  flex: 0 0 auto;
+}
+html[data-theme][data-ui="mobile"] .mt-pc-show {
+  margin-top: 5px;
+  font-size: var(--fs-5);
+  color: var(--ct-t2);
+  /* 宿主把它居中（桌面播放器是居中排版）；参考图节目名是左对齐。 */
+  text-align: left;
+}
+/* 进度区上下留白：宿主 22/16/6（一整块 53 高），原型 18 + 8/8（43 高）。 */
+html[data-theme][data-ui="mobile"] .mt-pc-seek {
+  margin-top: 18px;
+  padding: 8px 0;
+}
+html[data-theme][data-ui="mobile"] .mt-pc-track {
+  position: relative;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--ct-a-22);
+}
+html[data-theme][data-ui="mobile"] #mtPcFill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mt-pc-knob {
+  position: absolute;
+  top: 50%;
+  translate: -50% -50%;
+  width: 13px;
+  height: 13px;
+  /* 基线这里是 2px 实边 #D9442B：主题里不收掉就是进度条左端一颗红点。 */
+  border: 0;
+  border-radius: 50%;
+  background: var(--ct-t1);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+html[data-theme][data-ui="mobile"] .mt-pc-times {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 7px;
+  /* 宿主字体栈的 normal 行高是 1.5（12 → 18），参考图这一行是 15；
+     写成定值，进度区总高才回到 43。 */
+  line-height: 15px;
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme][data-ui="mobile"] .mt-pc-ctl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+  padding: 0 8px;
+}
+html[data-theme][data-ui="mobile"] .mt-pc-btn {
+  min-width: 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--ct-r-lg);
+  background: none;
+  color: var(--ct-t1);
+  font-family: inherit;
+  font-size: var(--fs-5);
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+html[data-theme][data-ui="mobile"] .mt-pc-btn.skip {
+  font-size: var(--fs-4);
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme][data-ui="mobile"] .mt-pc-play {
+  width: 66px;
+  height: 66px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ct-t1);
+  color: #101014;
+  display: grid;
+  place-items: center;
+  box-shadow: var(--ct-elev-2);
+}
+html[data-theme][data-ui="mobile"] .mt-pc-chips {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+  padding-bottom: 2px;
+  overflow-x: auto;
+}
+html[data-theme][data-ui="mobile"] .mt-pc-chips .mp-chip {
+  flex-direction: column;
+  gap: 3px;
+  height: 54px;
+  min-width: 62px;
+  padding: 7px 10px;
+  border-radius: var(--ct-r-md);
+  font-size: var(--fs-2);
+}
+html[data-theme][data-ui="mobile"] .mt-pc-chips .mp-chip .mp-ic {
+  width: var(--icon-4);
+  height: var(--icon-4);
+}
+
+/* 播放页芯片浮层（真机 mtPcSheet）：全屏遮罩 + 底部抽屉，玻璃归这里 */
+html[data-theme][data-ui="mobile"] .mt-pcs-scrim {
+  background: rgba(0, 0, 0, 0.42);
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-panel {
+  max-height: 72%;
+  padding: 0 16px calc(22px + var(--safe-b, 0px));
+  border-radius: 20px 20px 0 0;
+  background: linear-gradient(180deg, rgba(6, 10, 16, .58) 0, rgba(6, 10, 16, .74) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-3);
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-body {
+  padding: 0;
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-list {
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-grab {
+  display: block;
+  width: 38px;
+  height: 5px;
+  margin: 9px auto 2px;
+  border-radius: 3px;
+  background: var(--ct-a-28);
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0 10px 4px;
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-head h3 {
+  margin: 0;
+  font-size: var(--fs-8);
+  font-weight: 800;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ct-a-14, var(--ct-a-10));
+  color: var(--ct-t1);
+  text-decoration: none !important;
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-x svg {
+  width: var(--icon-2);
+  height: var(--icon-2);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 54px;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--fs-6);
+  font-weight: 400;
+  color: var(--ct-t1);
+  text-align: left;
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-row + .mt-pcs-row {
+  box-shadow: inset 0 1px 0 var(--ct-a-10);
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-row:active {
+  background: var(--ct-a-10);
+  scale: var(--press-scale);
+  filter: brightness(1.14);
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-row.on {
+  color: var(--accent);
+  font-weight: 600;
+  background: var(--ct-a-10);
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-row i {
+  font-style: normal;
+  font-size: var(--fs-3);
+  color: var(--accent);
+}
+/* 更多浮层的行：左侧 40 方形图标盒 + 17 标签 + 右侧当前值 + chevron（原型 pcmore） */
+html[data-theme][data-ui="mobile"] .mt-pcs-ic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--ct-r-sm);
+  background: var(--ct-a-14, var(--ct-a-10));
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-ic svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* 阅读页浮层（原型的「文字稿」抽屉）：整张面板 390×284 实测——
+   圆角 20、底部留 22、标题 20/800、行 54 高（11px 上下内边距）+ 32 方形图标盒 + 15 字标签。
+   宿主是「散行 + 细图标 + 副标题」，密度差一档；这里按原型重铺。 */
+html[data-theme][data-ui="mobile"] .mt-sht-panel {
+  max-height: 95%;
+  padding-bottom: calc(22px + var(--safe-b, 0px));
+  border-radius: 20px 20px 0 0;
+  /* 原型是「玻璃 + 深纱」：50%→66% 的近黑渐变压住底下亮封面，白字才立得住。
+     纯 10% 白玻璃会让封面透成亮斑，把行文字冲掉。 */
+  background: linear-gradient(180deg, rgba(6, 10, 16, .58) 0, rgba(6, 10, 16, .74) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-3);
+}
+html[data-theme][data-ui="mobile"] .mt-sht-grab {
+  width: 38px;
+  height: 5px;
+  margin: 9px auto 2px;
+  background: var(--ct-a-28);
+}
+html[data-theme][data-ui="mobile"] .mt-sht-head {
+  padding: 6px 16px 10px 20px;
+}
+html[data-theme][data-ui="mobile"] .mt-sht-x {
+  width: 32px;
+  height: 32px;
+  background: var(--ct-a-14, var(--ct-a-10));
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mt-sht-x svg {
+  width: 16px;
+  height: 16px;
+}
+html[data-theme][data-ui="mobile"] .mt-sht-head h3 {
+  font-size: var(--fs-8);
+  font-weight: 800;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mt-sht-body {
+  padding: 0 16px;
+}
+html[data-theme][data-ui="mobile"] .mt-sht-list {
+  margin: 0;
+  padding: 0;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .mt-sht-row {
+  min-height: 54px;
+  padding: 11px 14px;
+  gap: 12px;
+  border-radius: 0;
+}
+html[data-theme][data-ui="mobile"] .mt-sht-row + .mt-sht-row {
+  box-shadow: inset 0 1px 0 var(--ct-a-10);
+}
+html[data-theme][data-ui="mobile"] .mt-sht-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--ct-r-sm);
+  background: var(--ct-a-14, var(--ct-a-10));
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mt-sht-ic svg {
+  width: 18px;
+  height: 18px;
+}
+html[data-theme][data-ui="mobile"] .mt-sht-t {
+  font-size: var(--fs-6);
+  font-weight: 400;
+  color: var(--ct-t1);
+  -webkit-line-clamp: 1;
+}
+html[data-theme][data-ui="mobile"] .mt-sht-m {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--ct-t3);
+}
+/* 「文字稿」抽屉按原型只留标签（六行 + 标题必须一屏放得下，360×640 上带副标题
+   会把最后一行切在屏幕外）。 */
+html[data-theme][data-ui="mobile"] .mt-sht-tight .mt-sht-m {
+  display: none;
+}
+html[data-theme][data-ui="mobile"] .mt-sht-v {
+  font-size: var(--fs-4);
+  color: var(--ct-t3);
+}
+/* 「查找」浮层的行右侧是 chevron、底部一行报数（原型 find：
+   「共 12 处匹配 · 当前第 1 处」），不是宿主的「命中列表」。 */
+html[data-theme][data-ui="mobile"] .mt-sht-chev {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mt-sht-chev svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+}
+/* 单选项（封面墙镜头六档）的勾：原型这一列是 16pt 的对勾，当前档亮、其余留白 */
+/* 本地页两颗主 chip：原型是 `.pad-x` 包一层（左右各 20），按钮按内容宽度排开、
+   不铺满整行（「导入音频」「批量转写」各约 105/110pt），图标 16pt。
+   不补这段按钮会顶到屏幕两边，`i-spark` 还会按 svg 默认尺寸撑成一朵大花。 */
+html[data-theme][data-ui="mobile"] .mp-local-acts {
+  padding: 0 20px;
+  gap: 6px;
+  margin: 10px 0 0;
+  justify-content: flex-start;
+}
+html[data-theme][data-ui="mobile"] .mp-local-acts .mp-btn {
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 15px;
+  gap: 6px;
+  justify-content: center;
+  font-size: var(--fs-5);
+}
+html[data-theme][data-ui="mobile"] .mp-local-acts .mp-btn svg {
+  width: 16px;
+  height: 16px;
+}
+/* 本地页文件行没有日期分组，列表自己带一段上边距 */
+html[data-theme][data-ui="mobile"] .mt-local-rows { margin-top: 4px; }
+/* 原型的本地行比播客列表更紧凑：名称 15 / meta 12，行距 66 左右（宿主 min-height 72
+   叠 9px 上下内边距后是 92，真机上 4 行就把说明卡顶到药丸底下）。
+   行列表与说明卡各留一段空白：原型 chip → 第一行 ~45pt、最后一行 → 说明卡 ~41pt。 */
+html[data-theme][data-ui="mobile"] #mtLocalBody .mp-rows {
+  margin-top: 22px;
+}
+html[data-theme][data-ui="mobile"] #mtLocalBody .mp-row {
+  min-height: 66px;
+  padding: 8px 20px;
+}
+html[data-theme][data-ui="mobile"] #mtLocalBody .mp-qnote {
+  margin-top: 28px;
+}
+html[data-theme][data-ui="mobile"] #mtLocalBody .mp-row .mp-icbox {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--ct-r-md);
+  background: var(--ct-a-10);
+  color: var(--ct-t2);
+}
+
+html[data-theme][data-ui="mobile"] .mt-sht-pick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mt-sht-pick svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+html[data-theme][data-ui="mobile"] .mt-wallcol-list .mt-sht-row:not(.on) .mt-sht-v {
+  color: var(--ct-t3);
+}
+/* 外观分组里多出来的这一行：面板正文是两列主题卡网格，这一行要独占整行，
+   否则会挤进半格、名称被截成「封面墙…」（实测）。 */
+html[data-theme][data-ui="mobile"] .mt-wallzoom {
+  grid-column: 1 / -1;
+  display: block;
+  width: 100%;
+  margin: 4px 0 12px;
+}
+/* 通用 .mp-setlist 的 `margin: 0 20px` 与本条同权重且写在后面，会把档位行再往里推 20px
+   （实测 55，同面板主题网格 / 自定义块都是 35）。多加一个类把权重抬上去。 */
+html[data-theme][data-ui="mobile"] .mp-setlist.mt-wallzoom {
+  margin: 4px 0 12px;
+}
+html[data-theme][data-ui="mobile"] .mt-wallzoom .mp-setrow {
+  width: 100%;
+  gap: 10px;
+}
+html[data-theme][data-ui="mobile"] .mt-wallzoom .mp-setname {
+  flex: 0 0 auto;
+}
+html[data-theme][data-ui="mobile"] .mt-wallzoom .mp-setval {
+  font-size: var(--fs-2);
+  letter-spacing: 0;
+}
+html[data-theme][data-ui="mobile"] .mt-sht-foot {
+  margin: 12px 4px 2px;
+  font-size: var(--fs-3);
+  line-height: 1.6;
+  color: var(--ct-t3);
+}
+/* 原型搜索框 40 高、内边距 0 13、上下留 2/10（宿主是 46 高、只留 4） */
+html[data-theme][data-ui="mobile"] .mt-sht-field {
+  height: 40px;
+  margin: 2px 0 10px;
+  padding: 0 13px;
+  border-radius: 14px;
+  background: var(--ct-a-10);
+  box-shadow: none;
+}
+html[data-theme][data-ui="mobile"] .mt-sht-field:focus-within {
+  background: var(--ct-a-14, var(--ct-a-10));
+  box-shadow: inset 0 0 0 1.5px var(--ct-a-28);
+}
+html[data-theme][data-ui="mobile"] .mt-sht-field input {
+  font-size: var(--fs-6);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mt-sht-fic {
+  color: var(--ct-t3);
+}
+/* 分享卡（原型这一行只设计了一张卡的样子，没有实现）：封面缩写块 + 标题 + 出处 + 链接，
+   下面接一行「复制卡片文案」。卡的比例按 4:5 的主视觉收在抽屉里。 */
+html[data-theme][data-ui="mobile"] .mt-share-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0 12px;
+  padding: 18px 18px 16px;
+  border-radius: var(--ct-r-lg);
+  background:
+    radial-gradient(120% 90% at 100% 0%, var(--ct-a-14, rgba(255, 255, 255, .14)) 0, transparent 60%),
+    linear-gradient(160deg, var(--ct-a-10) 0, var(--ct-a-06) 100%);
+  box-shadow: var(--ct-bevel);
+}
+html[data-theme][data-ui="mobile"] .mt-share-art {
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 96px;
+  margin-bottom: 4px;
+  border-radius: var(--ct-r-md);
+  background: linear-gradient(150deg, var(--ct-a-28) 0, var(--ct-a-10) 100%);
+  color: var(--ct-t1);
+  font-size: var(--fs-8);
+  font-weight: 800;
+  letter-spacing: var(--ls-wide);
+}
+html[data-theme][data-ui="mobile"] .mt-share-ct {
+  font-size: var(--fs-7);
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mt-share-cs {
+  font-size: var(--fs-4);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mt-share-cu {
+  margin-top: 2px;
+  font-size: var(--fs-2);
+  color: var(--ct-t3);
+  word-break: break-all;
+}
+/* 榜单浮层：宿主写的是 `background: var(--surface-1)`，本包把 surface-1 重绑成 6% 白，
+   面板就成了「透明玻璃」——底下的发现页整页透上来（截图里标题和列表叠在一起）。
+   按原型给一块近黑渐变的实底（同 mt-sht），圆角 20。 */
+html[data-theme][data-ui="mobile"] .mt-chart-panel {
+  height: 82%;
+  max-height: calc(100% - var(--safe-t, 0px) - 24px);
+  padding-bottom: calc(var(--safe-b, 0px) + 8px);
+  border-radius: 20px 20px 0 0;
+  background: linear-gradient(180deg, rgba(8, 12, 18, .82) 0, rgba(8, 12, 18, .94) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-3);
+}
+html[data-theme][data-ui="mobile"] .mt-chart-grab {
+  width: 38px;
+  height: 5px;
+  margin: 9px auto 0;
+  border-radius: 3px;
+  background: var(--ct-a-28);
+}
+html[data-theme][data-ui="mobile"] .mt-chart-head {
+  padding: 6px 16px 8px 20px;
+}
+html[data-theme][data-ui="mobile"] .mt-chart-head h3 {
+  font-size: var(--fs-8);
+  font-weight: 800;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mt-sht-ic svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+html[data-theme][data-ui="mobile"] .mt-sht-fic svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* 浮层打开时迷你条让位：原型抽屉盖住整条底栏，现在迷你条 z 比浮层高，
+   会压在最后一行上（截图里「收藏当前句」就是被它盖掉的）。 */
+html[data-theme][data-ui="mobile"] body.mt-sht-open .mini-player {
+  opacity: 0;
+  pointer-events: none;
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-t {
+  flex: 1;
+  min-width: 0;
+  margin-left: 12px;
+  font-size: var(--fs-6);
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-v {
+  flex: none;
+  margin-left: 10px;
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-chev {
+  flex: none;
+  margin-left: 8px;
+  display: grid;
+  place-items: center;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mt-pcs-chev .mp-ic {
+  width: 16px;
+  height: 16px;
+}
+
+/* ---------- 11. 阅读页：当前句 24pt 粗体 + 逐词点亮 + 往下逐级降透明度 ----------
+   容器仍是 #transcript / .cue / .word（词级高亮与跟随都挂在这三个类上，不能换），
+   这里只改观感：当前句放大加粗，两侧句子按距离退后并 blur()。 */
+html[data-theme][data-ui="mobile"] .mt-rd-top {
+  gap: 6px;
+  padding: 0 14px 10px;
+}
+html[data-theme][data-ui="mobile"] .mt-rd-ib {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ct-t1);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+html[data-theme][data-ui="mobile"] .mt-rd-title {
+  flex: 1;
+  min-width: 0;
+  padding: 0 4px;
+  font-size: var(--fs-6);
+  font-weight: 700;
+  color: var(--ct-t1);
+}
+/* 阅读页分段条：宿主把它画成一块内缩的分段控件（margin 20 / 圆角 14 / 灰底），
+   原型是通栏横滑的胶囊行（左右各 14、无底、无圆角），芯片本身两边都是 32pt 胶囊。 */
+html[data-theme][data-ui="mobile"] .mt-rd-tabs {
+  gap: 4px;
+  margin: 0;
+  padding: 0 14px 10px;
+  border-radius: 0;
+  background: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+html[data-theme][data-ui="mobile"] .mt-rd-tabs::-webkit-scrollbar {
+  display: none;
+}
+html[data-theme][data-ui="mobile"] .mt-rd-tab {
+  flex: none;
+  /* 原型写 32 高、再被 --ct-tap-sm（36）抬到 36；照抄这两行，计算值一样，
+     但声明级比对不会报「32 → 36」的漂移。 */
+  height: 32px;
+  min-height: var(--ct-tap-sm);
+  padding: 0 13px;
+  border: 0;
+  border-radius: var(--ct-r-pill);
+  background: var(--ct-a-10);
+  color: var(--ct-t2);
+  font-family: inherit;
+  font-size: var(--fs-4);
+  font-weight: 600;
+}
+html[data-theme][data-ui="mobile"] .mt-rd-tab.on {
+  background: var(--ct-t1);
+  color: #101014;
+}
+html[data-theme][data-ui="mobile"] .mt-rd-item {
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--ct-a-06);
+  color: inherit;
+  font-family: inherit;
+}
+html[data-theme][data-ui="mobile"] .mt-rd-item:first-child {
+  border-top: 0;
+}
+html[data-theme][data-ui="mobile"] .mt-rd-t {
+  font-size: var(--fs-6);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mt-rd-s {
+  font-size: var(--fs-4);
+  line-height: 1.5;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mt-rd-d {
+  font-size: var(--fs-3);
+  color: var(--ct-t3);
+}
+
+/* 阅读页的「纸面」重绑要按包压回染色——
+   宿主 `html[data-ui="mobile"] body.reader-open`（player-mobile.css §39）把
+   --bg / --on-surface / --surface-1 全部改写成浅纸配色（浅底深字），
+   原型这一屏是染色底 + 白字，不改就等于阅读页永远比别的页亮一个世界。
+   用 data-theme-pack 前缀把权重提到它之上（2 attr + body.reader-open）。 */
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open {
+  --bg: var(--ct-tint) !important;
+  --ink: var(--ct-t1) !important;
+  --on-surface: var(--ct-t1) !important;
+  --on-surface-variant: var(--ct-t2) !important;
+  --text-2: var(--ct-t2) !important;
+  --text-3: var(--ct-t3) !important;
+  --variant: var(--ct-t3) !important;
+  --surface-1: var(--ct-a-14) !important;
+  --surface-2: var(--ct-a-10) !important;
+  --line: var(--ct-a-14) !important;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mt-rd,
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mt-rd-panel {
+  background: none;
+}
+/* 底部那条「迷你播放器」就是原型的 .mini-player（cover + 标题 + 传输 + 时间），
+   宿主在阅读页把它整条藏掉、另铺一条 .mt-rd-bar（时间 / 旋转箭头 / 收起），
+   与原型差一整代。这里换回迷你条：隐藏 mt-rd-bar，放开 mini-player 并贴底浮动。 */
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mt-rd-bar {
+  display: none !important;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mini-player {
+  /* 宿主的迷你条是「块 + 里面一条 flex」，这里也保持块：直接 display:flex 会让
+     .mini-main 变成自动基宽的 flex 子项，四颗键 + 进度列一起把内容顶到屏幕外
+     （实测 mini-main 476 > 366，next 与时间被 overflow:hidden 切掉）。 */
+  display: block !important;
+  left: 12px;
+  right: 12px;
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  z-index: 61;
+  background: var(--ct-a-14);
+  padding: 8px 10px 9px;
+  height: auto;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mini-player .mini-main {
+  height: 44px;
+  padding: 0;
+  gap: 8px;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mini-player .mini-controls {
+  gap: 0;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mini-player .mini-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mini-player .mini-cover {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--ct-r-sm);
+  overflow: hidden;
+}
+/* 迷你条内部也按原型：上一集 / −15″ / 播放 / 下一集四颗 + 右侧 62px 的进度列（含时间）。
+   宿主手机端把前后两颗藏了、进度线拉成通栏底边 2.5px、时间藏掉，跟原型是两条东西。 */
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mini-controls .mini-step {
+  display: grid;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mini-step,
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mini-back15 {
+  width: 32px;
+  height: 32px;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mini-play {
+  width: 36px;
+  height: 36px;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mini-track {
+  position: static;
+  flex: none;
+  width: 62px;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mini-track .progress {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ct-a-22);
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mini-track .progress i {
+  border-radius: 2px;
+  background: var(--ct-t1);
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mini-track small {
+  display: block;
+  font-size: var(--fs-1);
+  color: var(--ct-t3);
+  text-align: right;
+  white-space: nowrap;
+}
+/* 分段芯片：选中的是「纯白胶囊 + 深字」（原型），宿主阅读页的纸面规则把它改成
+   --surface-1 灰底白字，权重带 body.reader-open 更高，得按包压回去。 */
+html[data-theme-pack="ct-pack-cover-tint"][data-ui="mobile"] body.reader-open .mt-rd-tab.on {
+  background: var(--ct-t1) !important;
+  color: #101014 !important;
+}
+
+/* 句子本身：原型只有三档亮度（当前句纯白 / 已读 66% / 未读更暗），
+   字号只差一级（17 → 20），中英同一族无衬线，中文再小两档并压暗。
+   真机上宿主 `body.reader-open .cue.active > span:last-of-type` 把衬线 19px
+   落到当前句的中文行（整句变宋体大字），而 `.cue.active` 的白色又被别的规则
+   盖掉，出现「当前句比上一句更暗」的反转。这里按包 + #transcript 提权重，
+   字号/字族/颜色三类都带 !important，彻底压住宿主那套。 */
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue {
+  margin: 0 0 22px;
+  padding: 2px 20px;
+  border-radius: var(--ct-r-sm);
+  border: 0;
+  background: none !important;
+  color: var(--ct-t3) !important;
+  opacity: 1 !important;
+  transition: color 0.32s ease, opacity 0.32s ease;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue::before {
+  display: none !important;
+  content: none !important;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue.active {
+  color: var(--ct-t1) !important;
+  background: none !important;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue .cue-text,
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue > span[lang="en"] {
+  font-family: inherit !important;
+  font-size: var(--fs-7) !important;
+  font-weight: 600;
+  font-style: normal;
+  line-height: 1.45 !important;
+  letter-spacing: var(--ls-tight);
+  color: inherit;
+  padding-right: 0 !important;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue.active .cue-text,
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue.active > span[lang="en"] {
+  font-size: var(--fs-8) !important;
+  font-weight: 700;
+  line-height: 1.32 !important;
+  color: var(--ct-t1) !important;
+}
+/* 中文行：原型比英文小两档、暗一档，字族与英文一致（宿主给中文的是宋体 19px）。 */
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue .zh,
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue .cue-zh,
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue > span[lang^="zh"] {
+  display: block;
+  margin: 5px 0 0;
+  padding-right: 0 !important;
+  font-family: inherit !important;
+  font-size: 13px !important;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1.5 !important;
+  letter-spacing: 0;
+  color: var(--ct-t3) !important;
+  opacity: 0.9;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue.active .zh,
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue.active .cue-zh,
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue.active > span[lang^="zh"] {
+  font-size: 13px !important;
+  line-height: 1.5 !important;
+  color: var(--ct-t2) !important;
+  opacity: 1;
+}
+/* 原型的句子不带时间戳：宿主只在当前句给 .stamp 显形，这里整类下线 */
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue .stamp {
+  display: none !important;
+}
+/* 词级点亮：当前句的词统一纯白，当前词染薄荷，词不带任何底色或光环；
+   在当前句以外（上一句 / 下一句的整句视图）词色跟着句子一起压到 66%。 */
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue .word {
+  font-family: inherit !important;
+  font-size: var(--fs-7) !important;
+  line-height: 1.45 !important;
+  color: var(--ct-t3) !important;
+  transition: color 0.18s ease;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue.active .word {
+  font-size: var(--fs-8) !important;
+  line-height: 1.32 !important;
+  color: var(--ct-t1) !important;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue .word.pending {
+  opacity: 1;
+  color: var(--ct-t3) !important;
+}
+/* 当前句里已经读完的词和还没读到的词，原型都保持纯白：整句只有「当前词」被薄荷
+   点出来，不像桌面端那样把未读词提前压暗（否则真机上当前句整体比上一句还暗）。 */
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue.active .word.pending,
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue.active .word.past {
+  opacity: 1;
+  color: var(--ct-t1) !important;
+}
+html[data-theme-pack="ct-pack-cover-tint"][data-theme][data-ui="mobile"] body.reader-open #transcript .cue.active .word.active {
+  color: var(--accent) !important;
+  font-weight: 700;
+  background: none !important;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* 书签 / 笔记引用卡：一层薄玻璃 + 薄荷竖条引用 */
+html[data-theme][data-ui="mobile"] .mp-ncard {
+  margin: 0 20px 10px;
+  padding: 14px;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-10);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 4px 14px rgba(0, 0, 0, 0.12);
+}
+html[data-theme][data-ui="mobile"] .mp-nc-q {
+  padding-left: 12px;
+  border-left: 2.5px solid var(--accent);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: var(--fs-6);
+  line-height: 1.5;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-nc-line {
+  margin-top: 6px;
+  padding-left: 14.5px;
+  font-size: var(--fs-4);
+  line-height: 1.5;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-nc-f {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: var(--fs-3);
+  color: var(--ct-t3);
+}
+
+/* ---------- 12. mini 播放条：玻璃 + 上沿高光 ---------- */
+html[data-theme][data-ui="mobile"] .mini-player {
+  border-radius: var(--ct-r-lg);
+  padding: 8px 10px 9px;
+  background: var(--ct-a-10);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-3);
+}
+html[data-theme][data-ui="mobile"] .mini-cover .mini-cover-art {
+  border-radius: 50%;
+}
+html[data-theme][data-ui="mobile"] .mini-info strong {
+  font-size: var(--fs-5);
+  font-weight: 700;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mini-info small {
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mini-step,
+html[data-theme][data-ui="mobile"] .mini-back15,
+html[data-theme][data-ui="mobile"] .mini-play {
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mini-play {
+  border: 0;
+  padding: 0;
+  background: var(--ct-a-22);
+}
+html[data-theme][data-ui="mobile"] .mini-track .progress {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ct-a-22);
+}
+html[data-theme][data-ui="mobile"] .mini-track .progress i {
+  background: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mini-track small {
+  font-size: var(--fs-1);
+  color: var(--ct-t3);
+}
+
+/* ---------- 13. 搜索 / 队列 / 统计 / 设置 / 我的 ---------- */
+/* 状态栏已经由 #page-search 的 padding-top（safe-t + 12）让出来了，
+   这里再补 18 就是**两遍**：实测字段行 74.8 / 分类条 128.8，比原型
+   （56 / 108）各低约 19-21px。顶行自己不再留上边距。 */
+html[data-theme][data-ui="mobile"] .ms-top {
+  gap: 8px;
+  padding: 0 16px;
+}
+html[data-theme][data-ui="mobile"] .ms-field {
+  /* 原型 .mp-field 就是 40 高；多出的 2px 会把下面的分类条一起压低。 */
+  height: 40px;
+  border: 0;
+  background: var(--ct-a-10);
+  box-shadow: none;
+}
+html[data-theme][data-ui="mobile"] .ms-field:focus-within {
+  outline: 0;
+  border: 0;
+  box-shadow: none;
+}
+html[data-theme][data-ui="mobile"] .ms-chips {
+  margin-top: 12px;
+  min-height: 40px;
+}
+html[data-theme][data-ui="mobile"] .ms-back {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--ct-a-10);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .ms-cancel {
+  color: var(--ct-t1);
+  font-size: var(--fs-6);
+}
+html[data-theme][data-ui="mobile"] .ms-label {
+  padding: 16px 20px 8px;
+  font-size: var(--fs-3);
+  font-weight: 700;
+  letter-spacing: var(--ls-wide);
+  color: var(--ct-t3);
+}
+/* 宿主 `.ms-recent` / `.ms-tries` 各自带 20 横向内边距，里面的 `.ms-label` 再带一遍，
+   实测标题文字左缘 40 vs 原型 20；行/提示/建议 chip 自己带 20，所以容器归零。 */
+html[data-theme][data-ui="mobile"] .ms-recent,
+html[data-theme][data-ui="mobile"] .ms-tries {
+  padding: 0;
+}
+html[data-theme][data-ui="mobile"] .ms-row {
+  padding: 4px 20px;
+}
+html[data-theme][data-ui="mobile"] .ms-trychips {
+  padding: 0 20px;
+}
+html[data-theme][data-ui="mobile"] .ms-term {
+  color: var(--ct-t1);
+  font-size: var(--fs-6);
+}
+html[data-theme][data-ui="mobile"] .ms-x {
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .ms-hint {
+  padding: 8px 20px;
+  color: var(--ct-t3);
+  font-size: var(--fs-5);
+}
+
+/* 队列：当前在播一张玻璃卡，行内 44pt 缩略图 + 拖动把手 32×32 */
+html[data-theme][data-ui="mobile"] .mp-qnow {
+  gap: 12px;
+  margin: 0 20px;
+  padding: 13px 14px;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-10);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-3);
+}
+html[data-theme][data-ui="mobile"] .mp-qnow .mp-ql-now {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: var(--ct-r-sm);
+}
+html[data-theme][data-ui="mobile"] #page-queue .mp-qnote {
+  border-radius: var(--ct-r-lg);
+}
+/* 收听历史：原型是一条裸列表，行高 66、缩略 48/10 圆角、标题 15 副信息 12。 */
+html[data-theme][data-ui="mobile"] #page-history .mp-lrow {
+  gap: 12px;
+  padding: 9px 20px;
+}
+html[data-theme][data-ui="mobile"] #page-history .mp-lart {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+}
+html[data-theme][data-ui="mobile"] #page-history .mp-lt {
+  font-size: 15px;
+}
+html[data-theme][data-ui="mobile"] #page-history .mp-lm {
+  font-size: 12px;
+}
+html[data-theme][data-ui="mobile"] .mp-qnow-kicker {
+  font-size: var(--fs-2);
+  font-weight: 700;
+  letter-spacing: var(--ls-wide);
+  color: var(--accent);
+}
+html[data-theme][data-ui="mobile"] .mp-qnow-text b {
+  font-size: var(--fs-6);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-qnow-play {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ct-t1);
+  color: #101014;
+  display: grid;
+  place-items: center;
+}
+html[data-theme][data-ui="mobile"] #page-queue .mp-qrow {
+  min-height: 62px;
+}
+html[data-theme][data-ui="mobile"] .mp-qrow {
+  gap: 10px;
+  padding: 9px 20px;
+}
+/* 队列行在宿主里铺了一层 --bg 盖左滑红块，整列会变成一块比页面亮的方卡；
+   原型行是透明的。改成「行透明 + 红块只在滑开后显形」，滑动仍由宿主 transition 承担。 */
+html[data-theme][data-ui="mobile"] .mp-swipe .mp-qrow {
+  background: transparent;
+}
+html[data-theme][data-ui="mobile"] .mp-swipe .mt-swipe-act {
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+html[data-theme][data-ui="mobile"] .mp-swipe:has(.mp-qrow[data-swiped="1"]) .mt-swipe-act {
+  opacity: 1;
+}
+html[data-theme][data-ui="mobile"] .mp-qdrag {
+  flex: none;
+  width: 32px;
+  min-height: 32px;
+  color: var(--ct-t3);
+  display: grid;
+  place-items: center;
+  touch-action: none;
+}
+html[data-theme][data-ui="mobile"] .mp-qrow .mp-ql-art {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--ct-r-sm);
+  flex: none;
+}
+html[data-theme][data-ui="mobile"] .mp-qname {
+  font-size: var(--fs-5);
+  font-weight: 600;
+  color: var(--ct-t1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme][data-ui="mobile"] .mp-qmeta {
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-qx {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ct-t3);
+  display: grid;
+  place-items: center;
+}
+
+/* 统计：三块数字瓦 + 节目时长条 + 7 根柱 + 12 个月横滑卡 */
+html[data-theme][data-ui="mobile"] .st-tile {
+  padding: 14px 12px;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+  text-align: center;
+}
+html[data-theme][data-ui="mobile"] .st-tile b {
+  display: block;
+  font-size: var(--fs-9);
+  font-weight: 800;
+  line-height: var(--lh-none);
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .st-tile b small {
+  font-size: var(--fs-3);
+  font-weight: 600;
+  margin-left: 2px;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .st-tile span {
+  display: block;
+  margin-top: 6px;
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+}
+/* 统计页是「裸行 + 裸柱」：宿主把 .st-shows / .st-week 包成了玻璃卡并加了 16 内衬，
+   原型这两块只有 20 左右边距、没有面板；顶部三张数字卡另有一段 58pt 留白。 */
+html[data-theme][data-ui="mobile"] #page-stats .st-tiles {
+  padding: 80px 20px 4px;
+}
+html[data-theme][data-ui="mobile"] #page-stats .st-shows {
+  gap: 11px;
+  padding: 0 20px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+html[data-theme][data-ui="mobile"] #page-stats .st-show {
+  gap: 10px;
+  padding: 0;
+}
+html[data-theme][data-ui="mobile"] #page-stats .st-week {
+  height: 108px;
+  gap: 6px;
+  padding: 0 20px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+/* 柱区：宿主给 .st-day-bar 写死 96 高，而本周容器只有 108——柱子会顶出容器上缘
+   （实测 bar top 466 在 week top 477 之上，压到上一节的标题行）。
+   原型是 .st-day 占满 108、.st-day-bar 弹性吃剩余高度，标签贴底。 */
+html[data-theme][data-ui="mobile"] #page-stats .st-day {
+  height: 100%;
+  justify-content: flex-end;
+}
+html[data-theme][data-ui="mobile"] #page-stats .st-day-bar {
+  flex: 1;
+  height: auto;
+}
+html[data-theme][data-ui="mobile"] .st-show-name {
+  flex: none;
+  width: 96px;
+  font-size: var(--fs-4);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .st-show-bar {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--ct-a-14);
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .st-show-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--ct-t1);
+}
+/* 基线给「听最多的节目」五条各配了一种颜色（.st-shows .st-show:nth-child(n) … 的权重比上面那条高），
+   这里按同样前缀逐条压回单色——原型这一屏本身只用前景色画条。 */
+html[data-theme][data-ui="mobile"] .st-shows .st-show:nth-child(1) .st-show-bar > i,
+html[data-theme][data-ui="mobile"] .st-shows .st-show:nth-child(2) .st-show-bar > i,
+html[data-theme][data-ui="mobile"] .st-shows .st-show:nth-child(3) .st-show-bar > i,
+html[data-theme][data-ui="mobile"] .st-shows .st-show:nth-child(4) .st-show-bar > i,
+html[data-theme][data-ui="mobile"] .st-shows .st-show:nth-child(5) .st-show-bar > i {
+  background: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .st-show-h {
+  flex: none;
+  min-width: 46px;
+  white-space: nowrap;
+  text-align: right;
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+  font-variant-numeric: tabular-nums;
+}
+/* 柱状图语义：「听过」= 实柱，「今天」只加粗标签，选中才用薄荷 */
+html[data-theme][data-ui="mobile"] .st-day-bar > i {
+  display: block;
+  width: 100%;
+  max-width: 16px;
+  border-radius: var(--ct-r-2xs);
+  background: var(--ct-a-22);
+}
+html[data-theme][data-ui="mobile"] .st-day-bar > i.on {
+  background: var(--ct-t1);
+}
+/* 零天：6×4 点阵（压过上面那条实心 22% 白块；内联 height:4% 用 important 盖掉） */
+html[data-theme][data-ui="mobile"] .st-day-bar > i[data-zero="1"] {
+  height: 14px !important;
+  max-width: 18px;
+  border-radius: 0;
+  background: radial-gradient(circle, var(--ct-a-28) 1px, transparent 1.4px) 0 0 / 6px 4px repeat;
+}
+html[data-theme][data-ui="mobile"] .st-day small {
+  font-size: var(--fs-2);
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .st-day.today small {
+  color: var(--ct-t2);
+  font-weight: 700;
+}
+html[data-theme][data-ui="mobile"] .st-day.sel small {
+  color: var(--accent);
+  font-weight: 700;
+}
+html[data-theme][data-ui="mobile"] .st-day.sel .st-day-bar > i {
+  background: var(--accent);
+}
+html[data-theme][data-ui="mobile"] .st-detail {
+  margin: 12px 20px 0;
+  padding: 14px;
+  border-radius: var(--ct-r);
+  background: var(--ct-a-06);
+}
+html[data-theme][data-ui="mobile"] .st-detail-h {
+  margin-bottom: 8px;
+  font-size: var(--fs-4);
+  font-weight: 700;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .st-detail-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 0;
+  font-size: var(--fs-4);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .st-detail-s {
+  color: var(--ct-t2);
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme][data-ui="mobile"] .st-ycard {
+  flex: none;
+  width: 168px;
+  padding: 14px;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+}
+html[data-theme][data-ui="mobile"] .st-ycard.on {
+  background: var(--accent-container, var(--card2));
+  box-shadow: inset 0 0 0 1px var(--ct-a-14);
+}
+html[data-theme][data-ui="mobile"] .st-y-m {
+  font-size: var(--fs-3);
+  font-weight: 700;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .st-y-b {
+  margin-top: 5px;
+  font-size: var(--fs-10);
+  font-weight: 800;
+  line-height: var(--lh-none);
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .st-y-b small {
+  font-size: var(--fs-3);
+  font-weight: 600;
+  margin-left: 2px;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .st-y-l {
+  margin-top: 7px;
+  font-size: var(--fs-3);
+  line-height: 1.5;
+  color: var(--ct-t2);
+}
+
+/* 设置：一张卡里分行，行间只有 6% 白的发丝线 */
+html[data-theme][data-ui="mobile"] .mp-setlist {
+  margin: 0 20px;
+  border: 0;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .mp-setrow {
+  gap: 12px;
+  padding: 12px 14px;
+  border: 0;
+  border-top: 1px solid var(--ct-a-06);
+  background: none;
+  color: inherit;
+  font-family: inherit;
+}
+html[data-theme][data-ui="mobile"] .mp-setrow:first-child {
+  border-top: 0;
+}
+html[data-theme][data-ui="mobile"] .mp-icbox {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--ct-r-sm);
+  background: var(--ct-a-14);
+  display: grid;
+  place-items: center;
+}
+html[data-theme][data-ui="mobile"] .mp-icbox .mp-ic {
+  width: var(--icon-3);
+  height: var(--icon-3);
+}
+html[data-theme][data-ui="mobile"] .mp-setname {
+  flex: 1;
+  /* 宿主把名称封顶在 55%，值列是 flex:none —— 短值那一行右侧会空出 8px，
+     值/箭头整体左移（原型没有这个上限）。 */
+  max-width: none;
+  font-size: var(--fs-6);
+  font-weight: 400;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-setval {
+  flex: none;
+  font-size: var(--fs-4);
+  font-weight: 400;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-setchev {
+  color: var(--ct-t3);
+  display: grid;
+  place-items: center;
+}
+html[data-theme][data-ui="mobile"] .mp-setchev .mp-ic {
+  width: var(--icon-2);
+  height: var(--icon-2);
+}
+html[data-theme][data-ui="mobile"] .mp-setpane-title {
+  /* 面板内容已经缩进 14（.settings-pane），这里再加 20 就把「设置 · 分组名」推到卡片
+     右方 20px、悬在图标列和标题列之间（实测 54 vs 卡片内缘 34）。横向不留缩进。 */
+  margin: 2px 0 8px;
+  padding: 0 0 7px;
+  font-size: var(--fs-3);
+  font-weight: 700;
+  letter-spacing: var(--ls-wide);
+  color: var(--ct-t3);
+}
+
+/* 我的：大标题 + 4 宫格 + 分组卡 */
+html[data-theme][data-ui="mobile"] .me-head {
+  padding: 8px 0 14px;
+}
+html[data-theme][data-ui="mobile"] .me-id h1 {
+  margin: 0;
+  font-size: var(--fs-10);
+  font-weight: 800;
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .me-id p {
+  margin: 4px 0 0;
+  font-size: var(--fs-4);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .me-month {
+  /* 原型 .me-month 的 20 外边距是相对「无内边距的 screen」写的；宿主的
+     #page-me 已经 padding: 0 20px，这里再叠一次就变成左右各 40，
+     卡片比四宫格窄 40、行图标比原型右移 20——用户说「有的选项从没对齐」就是它。 */
+  margin: 0 0 16px;
+  padding: 16px;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+}
+html[data-theme][data-ui="mobile"] .mm-k {
+  font-size: var(--fs-3);
+  font-weight: 700;
+  letter-spacing: var(--ls-wide);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mm-big {
+  margin-top: 6px;
+  font-size: var(--fs-11);
+  font-weight: 800;
+  line-height: var(--lh-none);
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mm-big small {
+  font-size: var(--fs-4);
+  font-weight: 600;
+  margin: 0 8px 0 2px;
+  color: var(--ct-t2);
+}
+/* 7 根细柱 + 星期；柱是列（每列一根柱 + 一个字），不是裸条 */
+html[data-theme][data-ui="mobile"] .mm-bars {
+  height: 52px;
+  margin-top: 14px;
+  align-items: end;
+  justify-content: space-between;
+  gap: 6px;
+}
+html[data-theme][data-ui="mobile"] .mm-bcol {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  height: 52px;
+  gap: 6px;
+}
+html[data-theme][data-ui="mobile"] .mm-bcol i {
+  display: block;
+  flex: none;
+  width: 16px;
+  border-radius: var(--ct-r-2xs);
+  background: var(--ct-a-22);
+}
+html[data-theme][data-ui="mobile"] .mm-bcol.on i {
+  background: var(--ct-t1);
+}
+/* 零天：6×4 点阵（见 21 的 paintMeMonth 只给有数据的日子加 .on）。 */
+html[data-theme][data-ui="mobile"] .mm-bcol:not(.on) i {
+  height: 14px !important;
+  background: radial-gradient(circle, var(--ct-a-22) 1px, transparent 1.4px) 0 0 / 6px 4px repeat;
+  border-radius: 0;
+}
+html[data-theme][data-ui="mobile"] .mm-bcol small {
+  font-size: var(--fs-1);
+  line-height: 1;
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .mm-bcol.today small {
+  color: var(--ct-t2);
+  font-weight: 700;
+}
+html[data-theme][data-ui="mobile"] .mm-stats {
+  margin-top: 14px;
+  padding-top: 0;
+}
+html[data-theme][data-ui="mobile"] .mm-stats b {
+  display: block;
+  font-size: var(--fs-8);
+  font-weight: 800;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mm-stats span {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-2);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .me-grid button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 13px 4px;
+  border: 0;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--fs-3);
+  cursor: pointer;
+}
+html[data-theme][data-ui="mobile"] .me-qi {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  color: var(--ct-t1);
+  background: none;
+  border-radius: 0;
+}
+/* 原型「我的」的浏览行图标是裸 20pt，宿主自带 32×32 圆角灰底；
+   快捷格的 .me-qi 同样要去底，否则四宫格看着像四个 App 图标。 */
+html[data-theme][data-ui="mobile"] #page-me .me-row > svg {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  flex: none;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] #mtMeMonth {
+  /* 页面已经在 #mtHomeHead 之后（不是叠在头图里），原来那 46px 只能当空白；
+     而且它会在没有上内边距的 #page-me 上发生外边距合并，把整页往下推 46。 */
+  margin-top: 0;
+  margin-bottom: 10px;
+}
+html[data-theme][data-ui="mobile"] #page-discover .mt-home-head {
+  padding-top: var(--ct-hdr-top);
+}
+html[data-theme][data-ui="mobile"] .mm-big small {
+  line-height: 1;
+}
+html[data-theme][data-ui="mobile"] .me-grid b {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: var(--ct-r-sm);
+  background: var(--accent);
+  color: #06231b;
+  font-size: var(--fs-1);
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+}
+html[data-theme][data-ui="mobile"] .me-sec {
+  /* 同上：#page-me 已经让出左右 20，分组卡别再自带 20（否则比四宫格窄 40）。 */
+  margin: 16px 0 0;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .me-sec h2 {
+  margin: 0;
+  padding: 12px 14px 6px;
+  font-size: var(--fs-3);
+  font-weight: 700;
+  letter-spacing: var(--ls-wide);
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .me-row {
+  gap: 12px;
+  padding: 13px 14px;
+  border: 0;
+  border-top: 1px solid var(--ct-a-06);
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--fs-6);
+}
+html[data-theme][data-ui="mobile"] .me-row:first-of-type {
+  border-top: 0;
+}
+html[data-theme][data-ui="mobile"] .me-row .mp-ic {
+  width: var(--icon-4);
+  height: var(--icon-4);
+  flex: none;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .me-row small {
+  flex: none;
+  font-size: var(--fs-4);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .me-row i {
+  flex: none;
+  font-style: normal;
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .me-foot {
+  display: flex;
+  justify-content: space-between;
+  padding: 20px 20px 110px;
+  font-size: var(--fs-3);
+  color: var(--ct-t3);
+}
+
+/* ---------- 14. 全部功能面板：玻璃 + 一层深纱 ----------
+   长列表压在亮封面上时，10% 白玻璃压不住，底下的封面会透成一块块亮斑，
+   把行文字冲掉，所以这里额外叠一层 50%→66% 的黑。 */
+html[data-theme][data-ui="mobile"] .msheet-scrim {
+  background: rgba(0, 0, 0, 0.5);
+}
+html[data-theme][data-ui="mobile"] .msheet-panel {
+  border-radius: var(--ct-r-lg) var(--ct-r-lg) 0 0;
+  padding-bottom: 22px;
+  background: linear-gradient(180deg, rgba(4, 8, 12, 0.5) 0, rgba(4, 8, 12, 0.66) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-3);
+}
+html[data-theme][data-ui="mobile"] .msheet-handle {
+  width: 38px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--ct-a-28);
+}
+html[data-theme][data-ui="mobile"] .msheet-head h2 {
+  font-size: var(--fs-8);
+  font-weight: 800;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .msheet-close {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ct-a-14);
+  color: var(--ct-t1);
+  font-size: var(--fs-5);
+}
+html[data-theme][data-ui="mobile"] .msheet-quick button {
+  flex: 1;
+  height: 38px;
+  border: 0;
+  border-radius: var(--ct-r-pill);
+  background: var(--ct-a-14);
+  color: var(--ct-t1);
+  font-family: inherit;
+  font-size: var(--fs-5);
+  font-weight: 600;
+}
+html[data-theme][data-ui="mobile"] .msheet-gtitle {
+  padding: 0 4px 6px;
+  font-size: var(--fs-3);
+  font-weight: 700;
+  letter-spacing: var(--ls-wide);
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .msheet-group .nav {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+html[data-theme][data-ui="mobile"] .msheet-group .nav button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 44px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: var(--ct-r-md);
+  background: var(--ct-a-10);
+  color: var(--ct-t1);
+  font-family: inherit;
+  font-size: var(--fs-5);
+  text-align: left;
+}
+html[data-theme][data-ui="mobile"] .msheet-add {
+  width: 100%;
+  height: 44px;
+  border: 0;
+  border-radius: var(--ct-r-md);
+  background: var(--ct-a-14);
+  color: var(--ct-t1);
+  font-family: inherit;
+  font-size: var(--fs-6);
+  font-weight: 600;
+}
+html[data-theme][data-ui="mobile"] .msheet-act {
+  gap: 12px;
+  padding: 11px 14px;
+  border: 0;
+  border-top: 1px solid var(--ct-a-06);
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+}
+html[data-theme][data-ui="mobile"] .msheet-act.on {
+  background: var(--ct-a-06);
+}
+html[data-theme][data-ui="mobile"] .msheet-act-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-6);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .msheet-act-val {
+  flex: none;
+  max-width: 46%;
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .msheet-hint {
+  margin: 12px 4px 2px;
+  font-size: var(--fs-3);
+  line-height: var(--lh-loose);
+  color: var(--ct-t3);
+}
+
+/* ---------- 15. 底栏：与页面同底色 + 一枚玻璃胶囊 ----------
+   宿主是固定五项；这里只改观感——选中项是一块更深的色块而不是白底，
+   图标在色块里换成薄荷（薄荷只给「正在播放」和这颗当前项）。 */
+/* 原型 `.mobile-bottom button` 的 reset（宿主只写了 `> button`，选择器字面不同；
+   这里补齐同名规则，既让 parity 对得上，也保证展开态三格与宿主五项底栏同一套几何）。 */
+html[data-theme][data-ui="mobile"] .mobile-bottom button {
+  position: relative;
+  flex: 1;
+  height: 50px;
+  border: 0;
+  border-radius: var(--ct-r-md);
+  background: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  color: var(--ct-t2);
+  font-family: inherit;
+  font-size: var(--fs-2);
+  font-weight: 600;
+}
+html[data-theme][data-ui="mobile"] .mobile-bottom {
+  border-radius: var(--ct-r-lg);
+  background: rgba(0, 0, 0, 0.36);
+  box-shadow: 0 -1px 0 var(--ct-a-14);
+}
+html[data-theme][data-ui="mobile"] .mobile-bottom > button {
+  color: var(--ct-t3);
+  font-size: var(--fs-2);
+}
+html[data-theme][data-ui="mobile"] .mobile-bottom > button > span:first-child {
+  border-radius: var(--ct-r-pill);
+}
+/* 选中项：色块用 22% 白（原型 `.tab-pill` 的 rgba(0,0,0,.38) 在亮封面上压不住，
+   这里换成白系），图标与文字都换薄荷——原型 `.mobile-bottom button.active { color: var(--accent) }`，
+   `em` 没有单独设色，所以标签跟着薄荷。 */
+html[data-theme][data-ui="mobile"] .mobile-bottom > button.active > span:first-child {
+  background: var(--ct-a-22);
+  color: var(--accent);
+}
+html[data-theme][data-ui="mobile"] .mobile-bottom > button.active {
+  color: var(--accent);
+}
+html[data-theme][data-ui="mobile"] .mobile-bottom > button > em {
+  font-size: var(--fs-2);
+  font-weight: 500;
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .mobile-bottom > button.active > em {
+  color: var(--accent);
+  font-weight: 600;
+}
+html[data-theme][data-ui="mobile"] .mobile-bottom > button > .nav-badge {
+  background: var(--accent);
+  color: #06231b;
+}
+
+/* 播放胶囊：全应用唯一一块「浮起来」的玻璃。
+   宿主只给了 `.dockpill{display:none}`，内部结构（.pillrow/.pillcover/.pilltext/…）
+   一条布局都没有——不在这里补齐，封面 <img> 会按自身 1400px 原图撑开，
+   整颗胶囊变成「一个巨大圆盘压着标题」（真机实测）。照原型 screens.css 1075–1090 行。 */
+html[data-theme][data-ui="mobile"] .dockpill {
+  padding: 7px 9px 9px;
+  border-radius: var(--ct-r-pill);
+  background: var(--ct-a-10);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-3);
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .dockpill .pillrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+html[data-theme][data-ui="mobile"] .dockpill .pillcover {
+  display: block !important;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  flex: none;
+  object-fit: cover;
+  background: radial-gradient(circle at 32% 24%, hsl(168 34% 32%), hsl(168 42% 13%));
+}
+/* 宿主在没有封面时给 img 挂 hidden / 写内联 display:none，胶囊左边会空一格，
+   底下的行封面从半透明胶囊里透出来（真机上像一颗巨大圆盘压在标题上）。
+   原型 art() 永远画得出东西，这里顶回可见并补一张同色系的空封面圆盘。 */
+html[data-theme][data-ui="mobile"] .dockpill .pilltext {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+html[data-theme][data-ui="mobile"] .dockpill .pillbar {
+  margin-top: 6px;
+  padding: 0 4px;
+}
+html[data-theme][data-ui="mobile"] .dockpill .ptitle {
+  font-size: var(--fs-5);
+  font-weight: 700;
+  color: var(--ct-t1);
+  /* 原型 .ptitle 是单行省略；不写 nowrap 时展开态（胶囊拉满整行）标题会折成两行，
+     胶囊从 60pt 长成一块 83pt 的「大卡」压在标签栏上，和原型差一整代。
+     宿主另给了 display:-webkit-box + line-clamp:2，现在单行 + nowrap 时它只会硬切，
+     不画省略号（真机标题停在半个字母上），必须退回 block。 */
+  display: block;
+  -webkit-line-clamp: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme][data-ui="mobile"] .dockpill .pmeta {
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme][data-ui="mobile"] .dockpill .playbtn {
+  color: var(--ct-t1);
+}
+/* 播放键是纯图标，不吃宿主的薄荷实心圆底（原型 `.playbtn` 没有底色）。
+   宿主那颗的图标被 `.dock .playbtn > *{display:none}` 藏掉、只剩伪元素三角，
+   而且播放中不会变暂停；主题改成自己画（23 的 syncDockPlay），宿主那颗整颗收起。 */
+html[data-theme][data-ui="mobile"] .dock[data-mtct] .dockpill .playbtn {
+  display: none;
+}
+html[data-theme][data-ui="mobile"] .dockpill .mt-ct-play {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  color: var(--ct-t1);
+  cursor: pointer;
+}
+html[data-theme][data-ui="mobile"] .dockpill .mt-ct-play svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+  stroke: none;
+}
+html[data-theme][data-ui="mobile"] .dockpill .pilltrack {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ct-a-22);
+}
+/* 展开态「下一集」：不能借用宿主 .playbtn —— 宿主 `.dock .playbtn > * {display:none}`
+   并用伪元素画三角，任何塞进去的图标都会被吃掉（只剩一颗和播放键一样的三角）。 */
+html[data-theme][data-ui="mobile"] .dockpill .mt-ct-next {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  color: var(--ct-t1);
+  cursor: pointer;
+}
+html[data-theme][data-ui="mobile"] .dockpill .mt-ct-next svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+  stroke: none;
+}
+html[data-theme][data-ui="mobile"] .dockpill .pfill {
+  border-radius: 2px;
+  background: var(--ct-t1);
+}
+
+/* ---------- 16. 下载 / 榜单浮层 / 视频 / 插件 ---------- */
+html[data-theme][data-ui="mobile"] .dl-sum {
+  margin: 0 20px 12px;
+  padding: 14px;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+}
+html[data-theme][data-ui="mobile"] .dl-sum b {
+  display: block;
+  font-size: var(--fs-9);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .dl-sum span {
+  display: block;
+  margin-top: 3px;
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .dl-bar {
+  display: block;
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: var(--ct-a-14);
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .dl-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/* 榜单行：序号在标题行左侧，不压在封面字标上 */
+html[data-theme][data-ui="mobile"] .mp-crow {
+  gap: 10px;
+  padding: 9px 12px;
+  border-top: 1px solid var(--ct-a-06);
+}
+html[data-theme][data-ui="mobile"] .mp-crow:first-child {
+  border-top: 0;
+}
+html[data-theme][data-ui="mobile"] .mp-crank {
+  flex: none;
+  width: 22px;
+  text-align: center;
+  font-size: var(--fs-4);
+  font-weight: 800;
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-cart {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--ct-r-sm);
+}
+html[data-theme][data-ui="mobile"] .mp-cname {
+  font-size: var(--fs-5);
+  font-weight: 600;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .mp-chost {
+  font-size: var(--fs-2);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .chart-sub {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  font-size: var(--fs-3);
+}
+html[data-theme][data-ui="mobile"] .chart-sub.on {
+  background: var(--ct-a-14);
+  color: var(--ct-t1);
+  box-shadow: inset 0 0 0 1px var(--ct-a-22);
+}
+
+/* 视频单集：16:9 舞台，封面压暗 28%，中间一枚半透明播放键。
+   宿主 #page-video 的桌面 page-head / card / 说明块在手机端整块收起，页面由 #mtVideoBody 接管；
+   真 <video> 被 JS 搬进 .vid-stage，这里只负责铺满舞台和叠层顺序。 */
+html[data-theme][data-ui="mobile"] #page-video.mt-native { padding: 0; }
+html[data-theme][data-ui="mobile"] #page-video.mt-native .mt-home-body { margin: 0; }
+html[data-theme][data-ui="mobile"] #page-video.mt-native > .page-head,
+html[data-theme][data-ui="mobile"] #page-video.mt-native > .card,
+html[data-theme][data-ui="mobile"] #page-video.mt-native > .video-asr,
+html[data-theme][data-ui="mobile"] #page-video.mt-native > .smalltext { display: none !important; }
+html[data-theme][data-ui="mobile"] .mt-video-body { padding-bottom: calc(24px + var(--safe-b)); }
+html[data-theme][data-ui="mobile"] .vid-stage {
+  position: relative;
+  margin: 8px 20px 0;
+  border-radius: var(--ct-r-lg);
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+html[data-theme][data-ui="mobile"] .vid-stage video {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
+}
+html[data-theme][data-ui="mobile"] .vid-stage .video-cues {
+  z-index: 2;
+  left: 12%;
+  right: 12%;
+  bottom: 52px;
+  text-align: center;
+}
+html[data-theme][data-ui="mobile"] .vid-stage.is-playing .vid-play {
+  opacity: 0;
+  pointer-events: none;
+}
+html[data-theme][data-ui="mobile"] .vid-stage.is-empty video { visibility: hidden; }
+html[data-theme][data-ui="mobile"] .vid-stage .cover img {
+  filter: brightness(0.72) saturate(1.05);
+}
+html[data-theme][data-ui="mobile"] .vid-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: 58px;
+  height: 58px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #101014;
+  background: var(--ct-a-28);
+  box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.7);
+  z-index: 4;
+}
+html[data-theme][data-ui="mobile"] .vid-play svg {
+  width: var(--icon-5);
+  height: var(--icon-5);
+  fill: currentColor;
+  stroke: none;
+}
+html[data-theme][data-ui="mobile"] .vid-badge {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--ct-r-pill);
+  background: rgba(0, 0, 0, 0.56);
+  font-size: var(--fs-2);
+  font-weight: 700;
+  color: #fff;
+}
+html[data-theme][data-ui="mobile"] .vid-badge svg {
+  width: var(--icon-1);
+  height: var(--icon-1);
+}
+html[data-theme][data-ui="mobile"] .vid-title {
+  margin: 12px 20px 0;
+  font-size: var(--fs-8);
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .vid-tx {
+  padding: 0 20px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+html[data-theme][data-ui="mobile"] .vid-tx .mp-txline { padding: 0; }
+html[data-theme][data-ui="mobile"] .vid-tx-empty { padding: 10px 20px 0; }
+html[data-theme][data-ui="mobile"] #mtVideoBody .video-asr {
+  margin: 10px 20px 0;
+  font-size: var(--fs-3);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .plug-title {
+  margin: 8px 0 0;
+  font-size: var(--fs-9);
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .plug-head {
+  margin: 4px 20px 0;
+  padding: 16px;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+}
+html[data-theme][data-ui="mobile"] .plug-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-2);
+  font-weight: 700;
+  letter-spacing: var(--ls-wide);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .plug-sub {
+  margin: 7px 0 0;
+  font-size: var(--fs-4);
+  line-height: var(--lh-loose);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .plug-card {
+  padding: 14px;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+}
+html[data-theme][data-ui="mobile"] .plug-w {
+  font-size: var(--fs-8);
+  font-weight: 800;
+  letter-spacing: var(--ls-tight);
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .plug-m {
+  margin-top: 3px;
+  font-size: var(--fs-4);
+  color: var(--ct-t2);
+}
+
+/* 句子长按卡（真机 .mt-sht）：引用块 + 动作行 */
+html[data-theme][data-ui="mobile"] .line-quote {
+  margin: 2px 0 12px;
+  padding: 14px 16px;
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-a-06);
+}
+html[data-theme][data-ui="mobile"] .lq-en {
+  font-size: var(--fs-6);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ct-t1);
+}
+html[data-theme][data-ui="mobile"] .lq-zh {
+  margin-top: 6px;
+  font-size: var(--fs-4);
+  line-height: var(--lh-loose);
+  color: var(--ct-t2);
+}
+
+/* ---------- 17. 按下反馈 ----------
+   只写 scale / filter，不碰布局属性，所以按下时不重排、也不会顶掉 FLIP 的 transform。
+   程序化 .click() 不产生反馈，真实手指/鼠标才有。 */
+html[data-theme][data-ui="mobile"] {
+  --press-scale: 0.96;
+  --press-scale-lg: 0.985;
+}
+html[data-theme][data-ui="mobile"] .is-press {
+  scale: var(--press-scale);
+  filter: brightness(1.14);
+}
+html[data-theme][data-ui="mobile"] .is-press.mp-epcard,
+html[data-theme][data-ui="mobile"] .is-press.mp-pcell,
+html[data-theme][data-ui="mobile"] .is-press.mp-hero,
+html[data-theme][data-ui="mobile"] .is-press.mp-ncard {
+  scale: var(--press-scale-lg);
+  filter: brightness(1.08);
+}
+/* 选中态再按下时再亮一档，避免「点了没反应」的观感 */
+html[data-theme][data-ui="mobile"] .mp-chip.on:active,
+html[data-theme][data-ui="mobile"] .mp-chip.on.is-press {
+  filter: brightness(1.22);
+}
+
+/* ---------- 18. 可见焦点 + 减少动效 ----------
+   :focus-visible 只在键盘 / 无障碍导航时命中，触摸端不会画出焦点环。 */
+html[data-theme][data-ui="mobile"] button:focus-visible,
+html[data-theme][data-ui="mobile"] [role="button"]:focus-visible,
+html[data-theme][data-ui="mobile"] a[href]:focus-visible,
+html[data-theme][data-ui="mobile"] [data-open-podcast]:focus-visible,
+html[data-theme][data-ui="mobile"] [data-open-episode]:focus-visible,
+html[data-theme][data-ui="mobile"] [data-radio-row]:focus-visible,
+html[data-theme][data-ui="mobile"] [data-mtpc-action]:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme][data-ui="mobile"] *,
+  html[data-theme][data-ui="mobile"] *::before,
+  html[data-theme][data-ui="mobile"] *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  /* 减少动效时按压只提亮，不做整屏缩放（前庭敏感用户不该被推着走） */
+  html[data-theme][data-ui="mobile"] .is-press,
+  html[data-theme][data-ui="mobile"] .is-press.mp-epcard,
+  html[data-theme][data-ui="mobile"] .is-press.mp-pcell,
+  html[data-theme][data-ui="mobile"] .is-press.mp-hero {
+    scale: none;
+  }
+}
+
+/* ---------- 19. 窄屏（360dp）：对应原型 `.screen.small` ----------
+   只收「会顶到屏幕外」的那几处：大标题、播客网格间距、播放页封面。 */
+@media (max-width: 374px) {
+  html[data-theme][data-ui="mobile"] .mt-home-title {
+    font-size: 28px;
+  }
+  html[data-theme][data-ui="mobile"] .mp-pgrid {
+    gap: 14px 10px;
+  }
+  html[data-theme][data-ui="mobile"] .mt-pc-artbox {
+    max-width: 280px;
+  }
+  html[data-theme][data-ui="mobile"] .mp-hero {
+    width: 268px;
+  }
+  html[data-theme][data-ui="mobile"] .mp-ephead {
+    font-size: var(--fs-7);
+  }
+  html[data-theme][data-ui="mobile"] .transcript .cue.active .cue-text {
+    font-size: var(--fs-7);
+  }
+}
+
+/* ---------- 20. 三段底栏（原型决策：圆钮 + 胶囊 + 圆钮 / 展开三段） ----------
+   宿主结构：footer.dock[data-mtct] > .mt-ib + .mt-ct-pillhost(#dockPill) + .mt-ib + #mobileNav
+   compact 与 tabs 两态由 data-dock 切；标签选中块是独立一层（图标本体不动）。 */
+html[data-theme][data-ui="mobile"] .dock[data-mtct] {
+  position: fixed;
+  z-index: 50;
+  left: 14px;
+  right: 14px;
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+  /* 长按胶囊是要弹「正在播放」二级菜单的：底栏里的标题/集数都是纯展示文字，
+     一旦允许选中，安卓 WebView 的手势会先把它选中，于是菜单上面再叠一条
+     「复制 / 全选 / 网页搜索 / 分享」的原生选择条（2026-12-13 真机截图）。
+     contextmenu 的 preventDefault 管不到这条原生 action mode，只能禁选中。 */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+html[data-theme][data-ui="mobile"] .dock[data-mtct] > * {
+  pointer-events: auto;
+}
+html[data-theme][data-ui="mobile"] .dock[data-mtct] > .mt-ib {
+  width: 50px;
+  height: 50px;
+  flex: none;
+  background: var(--ct-a-10);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: var(--ct-bevel);
+  /* 宿主图标层会溢出按钮边界（真机上看到一圈比圆钮还大的深色盘），裁掉 */
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .dock[data-mtct] > .mt-ib .mp-ic,
+html[data-theme][data-ui="mobile"] .dock[data-mtct] > .mt-ib svg {
+  width: 24px;
+  height: 24px;
+  max-width: 24px;
+  max-height: 24px;
+  display: block;
+}
+html[data-theme][data-ui="mobile"] .dock[data-mtct] > .mt-ib .mp-ic {
+  width: var(--icon-5);
+  height: var(--icon-5);
+}
+/* 原型 icon('library','mint')：左圆钮的图标是薄荷色，底仍是玻璃——
+   不是「绿色实心按钮」，照抄这一点，别把整颗钮染绿。 */
+html[data-theme][data-ui="mobile"] .dock[data-mtct] > .mt-ib .mp-ic.mint {
+  color: var(--accent);
+}
+html[data-theme][data-ui="mobile"] .dock[data-mtct] .mt-ct-pillhost {
+  flex: 1;
+  min-width: 0;
+}
+html[data-theme][data-ui="mobile"] .dock[data-mtct] .dockpill {
+  width: 100%;
+}
+/* 宿主另有一条 #miniPlayer（带刷新/播放的横条）；这个主题的「播放态」只有右下角那颗胶囊，
+   两条同时出现会叠成两层播放器（实测首页底栏上方一坨）。整条收掉。 */
+html[data-theme][data-ui="mobile"] #miniPlayer {
+  display: none;
+}
+/* 宿主五项底栏在两种形态都不出现：收起态只有两枚圆钮 + 胶囊；展开态换成原型的
+   三格（播客 / 电台 / 搜索）。首页、发现、我的在原型里是二级入口，不占底栏。 */
+html[data-theme][data-ui="mobile"] .dock[data-mtct] > .mobile-bottom {
+  display: none;
+}
+html[data-theme][data-ui="mobile"] .dock[data-mtct] #mtCtTabs {
+  display: none;
+}
+html[data-theme][data-ui="mobile"] .dock[data-mtct][data-dock="tabs"] {
+  /* 展开态 = 胶囊在上、三格标签在下；两枚圆钮都收起（原型形态）。
+     收回不靠按钮：过 5 秒没有操作自动回到 compact（23-cover-tint.js 的
+     armDockIdle），任何点在底栏上的动作都会重新计时。 */
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+html[data-theme][data-ui="mobile"] .dock[data-mtct][data-dock="tabs"] > .mt-ib {
+  display: none;
+}
+/* 展开：胶囊在上，三格标签在下（原型 screens.css 1071–1095 逐条照抄：
+   深色玻璃圆角条 + 三格等高 50 + 选中格深底 + 图标染 accent）。 */
+html[data-theme][data-ui="mobile"] .dock[data-mtct][data-dock="tabs"] #mtCtTabs {
+  display: flex;
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  width: auto;
+  height: auto;
+  z-index: auto;
+  border: 0;
+  box-shadow: none;
+  padding: 4px;
+  gap: 0;
+  border-radius: var(--ct-r-lg);
+  background: rgba(0, 0, 0, 0.36);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+}
+html[data-theme][data-ui="mobile"] #mtCtTabs > button {
+  position: relative;
+  flex: 1;
+  height: 50px;
+  min-height: 50px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ct-r-md);
+  background: none;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  color: var(--ct-t2);
+  -webkit-tap-highlight-color: transparent;
+}
+html[data-theme][data-ui="mobile"] #mtCtTabs > button > em {
+  font-style: normal;
+  font-size: var(--fs-2);
+  font-weight: 600;
+  line-height: 1;
+}
+html[data-theme][data-ui="mobile"] #mtCtTabs > button > svg,
+html[data-theme][data-ui="mobile"] #mtCtTabs > button .mp-ic svg {
+  width: 22px;
+  height: 22px;
+  max-width: 22px;
+  max-height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+html[data-theme][data-ui="mobile"] #mtCtTabs > button.active {
+  color: var(--accent);
+  background: rgba(0, 0, 0, 0.38);
+}
+/* 展开态底栏比收起态高 58px（实测收起 743–812、展开 677–812），提示条按基础层的
+   `--nav-h + 16px` 定位就会正好压在胶囊上（toast 691–730 / 胶囊 677–746）。
+   toast 在 #shellMount 下、与 #app 平级，选不到 .dock 的兄弟，所以由 23 层把展开态
+   写在 <html data-ct-dock> 上（syncDock / teardownDock 同步维护）。 */
+html[data-theme][data-ui="mobile"][data-ct-dock="tabs"] .toast {
+  bottom: calc(var(--nav-h) + var(--safe-b, 0px) + 80px);
+}
+
+/* ---------- 21. 底栏长按二级菜单（原型 #dockMenu） ----------
+   不是页面：position:absolute 挂在底栏上沿，底部留出「正在播放」药丸的高度。 */
+html[data-theme][data-ui="mobile"] .dockmenu {
+  position: absolute;
+  z-index: 60;
+  bottom: calc(100% + 12px);
+  min-width: 218px;
+  max-height: min(60vh, 460px);
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--ct-r-lg);
+  background: linear-gradient(180deg, rgba(4, 8, 12, 0.52) 0, rgba(4, 8, 12, 0.66) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-3);
+  animation: dmIn 260ms cubic-bezier(.16, 1, .3, 1) both;
+  pointer-events: auto;
+}
+html[data-theme][data-ui="mobile"] .dockmenu[data-menu="library"] { left: 0; transform-origin: 28px 100%; }
+html[data-theme][data-ui="mobile"] .dockmenu[data-menu="search"] { right: 0; transform-origin: calc(100% - 28px) 100%; }
+html[data-theme][data-ui="mobile"] .dockmenu[data-menu="pill"],
+html[data-theme][data-ui="mobile"] .dockmenu[data-menu="radio"] { left: 50%; translate: -50% 0; transform-origin: 50% 100%; }
+/* 菜单打开时药丸让位：药丸是浮在底栏上沿的宽卡（标题 + 副标题两行），
+   菜单的第 5、6 行正好被它压住（截图里「本周收听」只露半行）。
+   原型里菜单抬在药丸上沿之外，两者不叠。 */
+html[data-theme][data-ui="mobile"] #mtCtDock[data-menu-open] #dockPill {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms linear;
+}
+html[data-theme][data-ui="mobile"] .dockmenu .dm-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 6px;
+  font-size: var(--fs-2);
+  font-weight: 700;
+  letter-spacing: var(--ls-wide);
+  color: var(--ct-t3);
+}
+html[data-theme][data-ui="mobile"] .dockmenu .dm-x {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ct-a-10);
+  color: var(--ct-t2);
+  font-size: var(--fs-3);
+}
+html[data-theme][data-ui="mobile"] .dockmenu .dm-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--ct-r-sm);
+  background: none;
+  color: var(--ct-t1);
+  font-size: var(--fs-4);
+  text-align: left;
+  animation: ctDmRow 240ms var(--m-std) both;
+  animation-delay: calc(var(--i, 0) * 22ms);
+}
+html[data-theme][data-ui="mobile"] .dockmenu .dm-row .mp-ic {
+  width: var(--icon-3);
+  height: var(--icon-3);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .dockmenu .dm-row > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+html[data-theme][data-ui="mobile"] .dockmenu .dm-row i {
+  font-style: normal;
+  font-size: var(--fs-2);
+  color: var(--accent);
+}
+@keyframes dmIn {
+  from { opacity: 0; translate: 0 26px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes ctDmRow {
+  from { opacity: 0; translate: 0 8px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+/* ---------- 22. 封面墙（二维无限 + 六档镜头） ----------
+   播客库与电台共用几何：逻辑 4 栏拼贴、缝 3pt、格子圆角 7pt；
+   镜头只改格子边长（wall-cells 上的 --wz），缝不随镜头缩放。 */
+html[data-theme][data-ui="mobile"] {
+  /* 动效曲线 token：宿主没有 --m-std（抄原型的写法会整条 animation/transition 作废，
+     实测二级菜单的行进场 getComputedStyle().animationName === 'none'）。主题自己定义一份。 */
+  --m-std: cubic-bezier(0.2, 0, 0, 1);
+}
+html[data-theme][data-ui="mobile"] .mp-wall {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+}
+/* 电台目录失败的提示条：墙是 inset:0 的整屏层，提示放文档流会被墙盖住，
+   绝对定位在底栏胶囊上方（胶囊 50 高 + 22 底距，留 24 空隙）。 */
+html[data-theme][data-ui="mobile"] .mp-wall > .mp-status {
+  position: absolute;
+  z-index: 6;
+  left: 16px;
+  right: 16px;
+  bottom: calc(120px + env(safe-area-inset-bottom, 0px));
+  margin: 0;
+  background: var(--ct-a-10);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-2);
+}
+html[data-theme][data-ui="mobile"] .mp-wall:active {
+  cursor: grabbing;
+}
+html[data-theme][data-ui="mobile"] .mp-wall .wall-cells {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+/* 原型把封面墙铺到视口顶，标题/分段条是浮在墙上的玻璃；宿主的 .mt-home-body 从
+   顶栏下方开始，墙就空出 190px 的底色。把墙整体上移一屏顶栏的高度，再补回同样高度：
+   顶栏那一段由墙自带的渐变纱压暗，封面从标题后面透出来（与原型截图同构）。 */
+html[data-theme][data-ui="mobile"] #page-home .mt-home-body:has(.mp-wall) .mp-wall,
+html[data-theme][data-ui="mobile"] #page-library .mt-home-body:has(.mp-wall) .mp-wall,
+html[data-theme][data-ui="mobile"] #page-radio .mt-home-body:has(.mp-wall) .mp-wall {
+  top: -190px;
+  bottom: auto;
+  height: calc(100% + 190px);
+}
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall] {
+  outline: 0;
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: block;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+  border-radius: var(--ct-r-xs);
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall] .mp-cell-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall] .mp-cell-art {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--ct-r-xs);
+}
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall] .mp-cell-badge {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  padding: 0 4px;
+  min-width: max(15px, calc(17px * var(--wz, 1)));
+  height: max(15px, calc(17px * var(--wz, 1)));
+  border-radius: var(--ct-r-sm);
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  font-size: max(9px, calc(10px * var(--wz, 1)));
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-pcard .mp-cell-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 9px;
+  background: linear-gradient(155deg, var(--c1, #1b2430) 0%, var(--c2, #0c1218) 100%);
+  box-shadow: inset 0 1px 0 var(--ct-a-10);
+}
+/* 字卡原来是一块平铺的深色板：把封面图铺在字底下，再压一层下重的渐变，
+   才是原型那种「封面 + 底部信息块」的观感。 */
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-pcard .mp-cell-art {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+}
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-pcard .mp-card-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(6, 6, 8, 0.24) 0%, rgba(6, 6, 8, 0.58) 42%, rgba(6, 6, 8, 0.9) 100%);
+}
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-pcard .mp-card-kicker,
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-pcard .mp-card-name,
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-pcard .mp-card-meta {
+  position: relative;
+  z-index: 2;
+  /* 原型四条 flex 子项都不许收缩：1 格的卡只有 89pt 高，允许收缩时节目名会被压成
+     一行再裁掉第二行，屏幕上只剩两道灰线（正是原型注释里写过的第一版事故）。 */
+  flex: 0 0 auto;
+}
+/* 编辑卡里的未读角标还是角标：原型 top/right 各 5px 悬浮。上面那条「字层抬 z」
+   曾经把 .mp-cell-badge 一起收进 relative，flex 子项被拉成整行宽的黑药丸。 */
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-pcard .mp-cell-badge {
+  position: absolute;
+  z-index: 3;
+  top: 5px;
+  right: 5px;
+  margin: 0;
+}
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-pcard .mp-card-kicker {
+  font-size: var(--fs-1);
+  font-weight: 700;
+  letter-spacing: var(--ls-wide);
+  color: var(--ct-t2);
+}
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-pcard .mp-card-name {
+  font-size: var(--fs-4);
+  font-weight: 800;
+  line-height: 1.18;
+  letter-spacing: var(--ls-tight);
+  color: #fff;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-pcard .mp-card-meta {
+  margin-top: auto;
+  font-size: var(--fs-1);
+  color: var(--ct-t2);
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme][data-ui="mobile"] .mp-wall .wall-cells[data-density="big"] [data-wall].mp-pcard .mp-cell-wrap {
+  gap: 3px;
+  padding: 10px 14px 10px 11px;
+}
+html[data-theme][data-ui="mobile"] .mp-wall .wall-cells[data-density="big"] [data-wall].mp-pcard .mp-card-name {
+  font-size: var(--fs-6);
+  -webkit-line-clamp: 3;
+}
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-pcard:active .mp-cell-wrap {
+  transform: scale(0.97);
+}
+/* 编辑卡第四层：最新一集标题（.mp-card-ep）。原型只在 big 档（2/3 栏）露出来：
+   1 格 89pt 高塞四层会把节目名压成「半行字 + 两道灰线」，第二行只剩顶部一截。
+   这里同样按 density 分级，不要为了「四层都在」把它铺到每一格。 */
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-pcard .mp-card-ep {
+  display: none;
+}
+html[data-theme][data-ui="mobile"] .mp-wall .wall-cells[data-density="big"] [data-wall].mp-pcard .mp-card-ep {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  font-size: var(--fs-3);
+  line-height: 1.3;
+  color: var(--ct-t2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-pcard .mp-cell-art,
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-pcard .mp-card-scrim {
+  display: none;
+}
+
+/* ---------- 22b. 首页 hero 格（墙上的「继续收听」） ----------
+   原型：墙就是首页，第 3 行第 2 格是 2 栏宽的继续收听卡。整格封面铺底 +
+   上下暗渐变，字压在上面；右上角「全部」开继续收听浮层，点整格续播。 */
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-herocell { color: #fff; }
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-herocell .mp-cell-wrap {
+  overflow: hidden;
+  border-radius: var(--ct-r-xs);
+}
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-herocell .mp-cell-art {
+  position: absolute;
+  inset: 0;
+}
+/* 手机端全局给封面图 z-index:1（压住生成封面的首字母），hero 这里要让它退回 0：
+   原型是「封面 → ::after 暗渐变 → 文字」三层同栈顺序叠，图一旦抬到 1 就压住暗纱，
+   标题直接落在人脸/字标上。 */
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-herocell .mp-cell-art img {
+  z-index: 0;
+  /* 2:1 的 hero 格从方封面里裁一条。默认居中会把封面自带的「SMARTLESS /
+     RE-RELEASE」字标裁进上半区，和叠在上面的标题撞字；取下半部留下人物。 */
+  object-position: 50% 100%;
+}
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-herocell .mp-cell-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  /* 上下暗纱保底，再左压一层：SmartLess 这类「整张字标海报」封面自己就带大字，
+     原型的 .1 中段暗度压不住，标题会和封面字叠在一起读不出来。 */
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, .74) 0%, rgba(0, 0, 0, .58) 52%, rgba(0, 0, 0, .12) 82%, rgba(0, 0, 0, 0) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, .55) 0%, rgba(0, 0, 0, .1) 40%, rgba(0, 0, 0, .62) 100%);
+}
+html[data-theme][data-ui="mobile"] .mp-wall [data-wall].mp-herocell:active .mp-cell-wrap { transform: scale(0.98); }
+html[data-theme][data-ui="mobile"] .mp-herocell-body {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  padding: 8px 38px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+html[data-theme][data-ui="mobile"] .mp-herocell-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+html[data-theme][data-ui="mobile"] .mp-herocell-kicker {
+  font-size: max(9px, calc(9px * var(--wz, 1)));
+  font-weight: 800;
+  letter-spacing: var(--ls-wide);
+  color: #fff;
+  white-space: nowrap;
+  /* 封面海报往往自带大字号字标（SmartLess 的人名就横在 hero 上半区），
+     原型的 .55→.1 渐变在那里只剩一成暗度；加一层细描边保证标题读得出来。 */
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .5);
+}
+html[data-theme][data-ui="mobile"] .mp-herocell-more {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 32px;
+  margin: -9px -4px -9px 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  font: inherit;
+  font-size: max(9px, calc(9px * var(--wz, 1)));
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .55);
+}
+html[data-theme][data-ui="mobile"] .mp-herocell-more::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: 0;
+  right: 0;
+  top: 50%;
+  translate: 0 -50%;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+}
+html[data-theme][data-ui="mobile"] .mp-herocell-more .mp-ic { width: 10px; height: 10px; }
+html[data-theme][data-ui="mobile"] .mp-herocell-title {
+  font-size: max(11px, calc(11px * var(--wz, 1)));
+  font-weight: 800;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .5);
+}
+html[data-theme][data-ui="mobile"] .mp-herocell-show {
+  font-size: max(9px, calc(9px * var(--wz, 1)));
+  color: rgba(255, 255, 255, 0.82);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .45);
+}
+html[data-theme][data-ui="mobile"] .mp-herocell-meta {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+html[data-theme][data-ui="mobile"] .mp-herocell-prog {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.3);
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] .mp-herocell-prog > i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: #fff;
+}
+html[data-theme][data-ui="mobile"] .mp-herocell-meta em {
+  flex: none;
+  font-style: normal;
+  font-size: max(9px, calc(9px * var(--wz, 1)));
+  color: rgba(255, 255, 255, 0.88);
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme][data-ui="mobile"] .mp-herocell-play {
+  position: absolute;
+  z-index: 2;
+  right: 10px;
+  top: 50%;
+  translate: 0 -50%;
+  width: max(24px, calc(26px * var(--wz, 1)));
+  height: max(24px, calc(26px * var(--wz, 1)));
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.38);
+  color: #fff;
+}
+html[data-theme][data-ui="mobile"] .mp-herocell-play .mp-ic { width: 60%; height: 60%; }
+html[data-theme][data-ui="mobile"] .wall-cells[data-density="tiny"] .mp-herocell-title,
+html[data-theme][data-ui="mobile"] .wall-cells[data-density="tiny"] .mp-herocell-show,
+html[data-theme][data-ui="mobile"] .wall-cells[data-density="tiny"] .mp-herocell-play { display: none; }
+/* 「↩ 继续收听」：hero 不在视口里时浮在底栏上方 */
+html[data-theme][data-ui="mobile"] .mp-wall .wall-recenter {
+  position: absolute;
+  z-index: 45;
+  left: 50%;
+  bottom: 96px;
+  translate: -50% 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 13px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--glass);
+  color: var(--ct-t1);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  backdrop-filter: blur(20px) saturate(170%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-2);
+  font: inherit;
+  font-size: var(--fs-3);
+  font-weight: 700;
+  cursor: pointer;
+  animation: ctDmFade 140ms linear both;
+}
+html[data-theme][data-ui="mobile"] .mp-wall .wall-recenter[hidden] { display: none; }
+html[data-theme][data-ui="mobile"] .mp-wall .wall-recenter .mp-ic { width: 14px; height: 14px; }
+@keyframes ctDmFade { from { opacity: 0; } to { opacity: 1; } }
+/* 顶栏「新 N」胶囊 */
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-ct-wall="1"] .mp-newchip {
+  height: 30px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .16);
+  color: #fff;
+  font: inherit;
+  font-size: var(--fs-2);
+  font-weight: 700;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+/* 墙屏：顶栏与搜索/芯片浮在封面上（原型 over-hdr），内容从 y=0 开始。 */
+/* 墙态整屏：页面脱离文档流盖住顶栏区域，墙从视口顶铺到视口底（原型 .wall 就在 hdr 之下起铺，
+   但封面一直穿到顶栏后面）；顶栏自己抬到墙上面、只留文字与圆钮。 */
+/* 只在「墙那一屏正是当前页」时锁滚动：lib/radio 是常驻节点，进了别的页墙面还留在 DOM 里，
+   原来写成 `.shell-main:has(.mp-wall)` 会让全站每一页都不能滚（我的页的收藏/下载一排被
+   迷你条压住又滑不上来）。 */
+html[data-theme][data-ui="mobile"] .shell-main:has(.page.active .mp-wall) {
+  position: relative;
+  overflow: hidden;
+}
+html[data-theme][data-ui="mobile"] #page-home:has(.mp-wall),
+html[data-theme][data-ui="mobile"] #page-library:has(.mp-wall),
+html[data-theme][data-ui="mobile"] #page-radio:has(.mp-wall) {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  z-index: 1;
+}
+html[data-theme][data-ui="mobile"] #page-home .mt-home-body:has(.mp-wall),
+html[data-theme][data-ui="mobile"] #page-library .mt-home-body:has(.mp-wall),
+html[data-theme][data-ui="mobile"] #page-radio .mt-home-body:has(.mp-wall) {
+  position: static;
+  padding-bottom: 0;
+  height: 100%;
+}
+/* 墙态顶栏照原型：大标题 + 两枚圆钮 + 分段条。宿主 .mt-tb-row 里的小标题让位，
+   但圆钮要留（上面全局规则已把它绝对定位到标题行右侧）；这里只收掉小标题。 */
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-ct-wall="1"] .mt-tb-big {
+  /* 墙态标题和普通页同一条基线（--ct-hdr-top 由 .mt-home-head 让出），
+     之前这里再加 30px 是把标题推到状态栏下方两倍的位置。 */
+  padding-top: 0;
+  max-height: none;
+}
+/* 墙态圆钮与大标题同一条中线：偏移已在全局 .mt-tb-row 的 padding-top 里，
+   这里不再重复加，否则墙态圆钮比标题低 10pt。 */
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-ct-wall="1"] .mt-tb-row {
+  padding-top: calc(var(--ct-hdr-top) - 2px);
+}
+/* 分段条的长相挂在 `.mp-seg` 上，而不是 `:has(.mp-wall)`。
+   两墙切到「没有结果」的分类时墙容器会消失（收藏空态 / 未订阅 / 某分类没台），
+   旧写法里整条会退回宿主的一排小胶囊：选中变白胶囊、其余变蓝独立胶囊、
+   宽度和间距全换一套——点一下标签换一副长相，就是「各点一遍很不和谐」。
+   现在无论墙在不在，分段条都是同一条 343×38 的暗底、三等分/五等分。 */
+html[data-theme][data-ui="mobile"] #page-library .mt-home-body > .mp-chips.mp-seg,
+html[data-theme][data-ui="mobile"] #page-radio .mt-home-body > .mp-chips.mp-seg {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  gap: 0;
+  margin: 0 16px;
+  padding: 3px;
+  border-radius: var(--ct-r-md);
+  background: rgba(8, 8, 10, .32);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  box-shadow: inset 0 1px 0 var(--ct-a-10);
+  overflow: visible;
+}
+/* 有墙时同一条分段条浮在封面之上：原型大标题 y≈65、分段条 y≈100
+   （16 外边距、3 内衬、通栏等分）。 */
+html[data-theme][data-ui="mobile"] #page-home .mt-home-body:has(.mp-wall) > .mp-chips.mp-seg,
+html[data-theme][data-ui="mobile"] #page-library .mt-home-body:has(.mp-wall) > .mp-chips.mp-seg,
+html[data-theme][data-ui="mobile"] #page-radio .mt-home-body:has(.mp-wall) > .mp-chips.mp-seg {
+  position: absolute;
+  /* 墙屏分段条按原型绝对坐标：首页/播客墙 y=106.8（大标题 47.5 + 副标题 84 + 8 间距），
+     电台墙没有副标题，y=92。两者都以 --ct-hdr-top（真机 48）为基准，
+     状态栏更高的机器跟着下移，不会卡进状态栏里。 */
+  top: calc(var(--ct-hdr-top) + 58.8px);
+  left: 16px;
+  right: 16px;
+  margin: 0;
+  z-index: 12;
+}
+html[data-theme][data-ui="mobile"] #page-radio .mt-home-body:has(.mp-wall) > .mp-chips.mp-seg {
+  top: calc(var(--ct-hdr-top) + 44px);
+}
+/* 分段条里的每一格都是等宽按钮，不再是一排小胶囊：原型 `.hdr .mp-chips .mp-chip`。 */
+html[data-theme][data-ui="mobile"] #page-home .mt-home-body > .mp-chips.mp-seg .mp-chip,
+html[data-theme][data-ui="mobile"] #page-library .mt-home-body > .mp-chips.mp-seg .mp-chip,
+html[data-theme][data-ui="mobile"] #page-radio .mt-home-body > .mp-chips.mp-seg .mp-chip {
+  flex: 1;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: var(--ct-r-sm);
+  background: none;
+  justify-content: center;
+  font-size: var(--fs-5);
+  font-weight: 600;
+  color: var(--ct-t2);
+  text-shadow: none;
+}
+html[data-theme][data-ui="mobile"] #page-home .mt-home-body > .mp-chips.mp-seg .mp-chip.on,
+html[data-theme][data-ui="mobile"] #page-library .mt-home-body > .mp-chips.mp-seg .mp-chip.on,
+html[data-theme][data-ui="mobile"] #page-radio .mt-home-body > .mp-chips.mp-seg .mp-chip.on {
+  background: var(--ct-a-22);
+  color: var(--ct-t1);
+}
+/* 电台的分段条有五个 chip，允许横滑：五个「全部/收藏/新闻/音乐/谈话」
+   在 390 宽下正好放得下，但 360 窄屏会挤成两行把封面压塌。 */
+html[data-theme][data-ui="mobile"] #page-radio .mt-home-body > .mp-chips.mp-seg {
+  justify-content: space-between;
+  gap: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-wrap: nowrap;
+}
+/* 分段条压在封面上（空态也就是压在底色上），未选中态不再加白底，
+   否则一屏全是灰疙瘩（原型只有选中项有底）。 */
+html[data-theme][data-ui="mobile"] #page-home .mt-home-body > .mp-chips.mp-seg .mp-chip:not(.on),
+html[data-theme][data-ui="mobile"] #page-library .mt-home-body > .mp-chips.mp-seg .mp-chip:not(.on),
+html[data-theme][data-ui="mobile"] #page-radio .mt-home-body > .mp-chips.mp-seg .mp-chip:not(.on) {
+  background: transparent;
+  color: var(--ct-t1);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, .45);
+}
+html[data-theme][data-ui="mobile"] #page-radio .mt-home-body > .mp-chips.mp-seg::-webkit-scrollbar {
+  display: none;
+}
+
+/* 墙顶不再铺染色纱：封面上方就是顶栏玻璃（见 #mtHomeHead::before）。
+   原来这里还有一条 190px 的 --ct-tint 渐变，把封面糊成一整块同色底，
+   也是「整屏同一种棕」的一半原因。 */
+
+/* 电台格：满铺台标封面 + 左下角台名（原型 radio 墙同构） */
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] {
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 3px;
+  overflow: hidden;
+  background: transparent;
+  text-align: left;
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-rname {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+/* 台名左边这枚圆形频道徽：原型是左下角一枚 26pt 圆徽 + 台名在右，
+   不是把整张站外 favicon 铺满格子。 */
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-rlogo {
+  position: absolute;
+  z-index: 3;
+  left: 8px;
+  bottom: 8px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, .14);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .32);
+  color: #fff;
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-rlogo svg {
+  width: 58%;
+  height: 58%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+/* 频道卡底：品牌色块 + 声波纹理 + 大序号（代替满铺 favicon） */
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-rchan {
+  background:
+    radial-gradient(circle at 30% 22%, hsl(var(--rh) 56% 46%) 0%, hsl(var(--rh) 62% 20%) 78%),
+    hsl(var(--rh) 62% 20%);
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-rchan b {
+  position: relative;
+  z-index: 1;
+  opacity: .18;
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: var(--ls-tight);
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-rwave {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  top: 24%;
+  height: 34%;
+  pointer-events: none;
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .24) 0 2px, rgba(255, 255, 255, 0) 2px 8px);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 28%, #000 72%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 28%, #000 72%, transparent 100%);
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-cell-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-cell-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-cell-art-gen {
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: var(--ls-tight);
+}
+/* 台标只作叠层：底下的首字母台花一直在，图挂了就把这层摘掉 */
+/* 有台标时，首字母只做底纹，不再跟台标抢字 */
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-cell-art-gen.is-mono b {
+  opacity: .26;
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-cell-logo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 6px;
+  background: rgba(0, 0, 0, .18);
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-cell-logo + .mp-rtext,
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-rtext {
+  z-index: 2;
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-rtext {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: block;
+  padding: 26px 8px 8px 42px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .66) 100%);
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-rname {
+  display: block;
+  font-size: var(--fs-4);
+  font-weight: 700;
+  color: var(--ct-t1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-rnow {
+  display: none;
+  margin-top: 1px;
+  font-size: var(--fs-1);
+  color: var(--ct-t3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 密度三档：小格只留台名（原型 tiny 档不画第二行），大格才露节目名 */
+html[data-theme][data-ui="mobile"] .mp-wall .wall-cells[data-density="tiny"] .mp-rrow[data-wall] .mp-rnow,
+html[data-theme][data-ui="mobile"] .mp-wall .wall-cells[data-density="tiny"] .mp-rrow[data-wall] .mp-rtext {
+  display: none;
+}
+/* 原型只有 big 档才把「现在播的那档」露出来；small 档也必须是 none，
+   否则一格格下面会挂一行 `aac · information`，墙面全是噪点。 */
+html[data-theme][data-ui="mobile"] .mp-wall .wall-cells[data-density="big"] .mp-rrow[data-wall] .mp-rnow {
+  display: block;
+  color: var(--ct-t2);
+  white-space: normal;
+}
+html[data-theme][data-ui="mobile"] .mp-wall .wall-cells[data-density="big"] .mp-rrow[data-wall] .mp-rname {
+  font-size: var(--fs-7);
+}
+/* 正在听的那个台：薄荷环 + 右下角音柱 */
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall].on .mp-cell-wrap {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall].on .mp-rlogo {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+@supports not (background: color-mix(in oklab, #000 50%, #fff)) {
+  html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall].on .mp-rlogo {
+    background: rgba(127, 229, 198, .18);
+  }
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-eq {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-eq s {
+  display: block;
+  width: 2px;
+  height: 30%;
+  border-radius: 1px;
+  background: var(--accent);
+  animation: ctEq 900ms ease-in-out infinite alternate;
+}
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-eq s:nth-child(2) { animation-delay: 160ms; }
+html[data-theme][data-ui="mobile"] .mp-wall .mp-rrow[data-wall] .mp-eq s:nth-child(3) { animation-delay: 320ms; }
+@keyframes ctEq { from { height: 28%; } to { height: 100%; } }
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-ct-wall="1"] {
+  position: relative;
+  z-index: 5;
+  pointer-events: none;
+  background: transparent;
+}
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-ct-wall="1"] > * {
+  pointer-events: auto;
+}
+html[data-theme][data-ui="mobile"] #mtHomeHead[data-ct-wall="1"] .mt-home-title {
+  text-shadow: 0 1px 18px rgba(0, 0, 0, .5);
+}
+
+
+
+/* 收听模式：原型只有一张说明卡 + 居中「回到播客」。 */
+html[data-theme][data-ui="mobile"] .ct-listen-acts {
+  display: flex;
+  justify-content: center;
+  margin-top: 14px;
+  padding: 0 20px;
+}
+html[data-theme][data-ui="mobile"] .ct-listen-acts .mp-btn {
+  flex: 0 0 auto;
+  width: auto;
+  height: 36px;
+  padding: 0 15px;
+  font-size: var(--fs-5);
+}
+
+/* ---------- 46. 展开态底栏要留够滚动余量 ----------
+   收起态是「圆钮 + 胶囊 + 圆钮」一条（约 92），展开态还要多一条 58 高的三格标签
+   和 8 的间距；宿主 .shell-main 的 padding-bottom 只按收起态算，单集页芯片、
+   设置末项会压在胶囊下面、滚到底也露不出来。 */
+html[data-theme][data-ui="mobile"] body:has(#mtCtDock[data-dock="tabs"]) .shell-main {
+  padding-bottom: calc(var(--nav-h) + var(--safe-b) + 170px);
+}
+
+/* ---------- 39. 原型声明补齐（只为消掉 parity 的「声明缺失」，不改实际观感） ----------
+   这些属性在计算值上多半已与原型一致（例如 .mp-podchips 用 padding 简写给了 2px 底距），
+   但声明级比对按属性逐条看，仍会记成缺失。补成显式声明，差距表才归零；
+   宿主已提供的 .mobile-bottom / .mini-player 不在这里补，避免和自定义底栏/迷你条打架。 */
+html[data-theme][data-ui="mobile"] .mp-podchips { padding-bottom: 2px; }
+html[data-theme][data-ui="mobile"] .mp-pcell,
+html[data-theme][data-ui="mobile"] .mp-ncard,
+html[data-theme][data-ui="mobile"] .mp-rrow,
+html[data-theme][data-ui="mobile"] .mt-pcs-row { touch-action: manipulation; }
+html[data-theme][data-ui="mobile"] .mp-row {
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+}
+html[data-theme][data-ui="mobile"] .mp-rowsep { align-items: center; }
+html[data-theme][data-ui="mobile"] .mp-rrow { font-family: inherit; }
+html[data-theme][data-ui="mobile"] .mp-collect-cell { padding: 0; border: 0; background: none; }
+html[data-theme][data-ui="mobile"] .ms-back { min-width: 38px; font-family: inherit; font-size: var(--fs-6); }
+html[data-theme][data-ui="mobile"] .ms-cancel {
+  height: 38px;
+  min-width: 38px;
+  font-family: inherit;
+  display: grid;
+  place-items: center;
+}
+html[data-theme][data-ui="mobile"] .ms-chips { padding-top: 0; }
+html[data-theme][data-ui="mobile"] .ms-term { min-width: 0; font-family: inherit; }
+html[data-theme][data-ui="mobile"] .ms-x { border-radius: 50%; }
+
+html[data-theme][data-ui="mobile"] .mp-row { border: 0; background: none; }
+html[data-theme][data-ui="mobile"] .mm-bars { grid-template-columns: repeat(7, 1fr); }
+
+/* 首页墙的分段条挂在顶栏里（.mt-home-body 在页面层，会被顶栏压住） */
+html[data-theme][data-ui="mobile"] #mtHomeHead #mtWallSeg {
+  position: absolute;
+  top: calc(var(--ct-hdr-top) + 58.8px);
+  left: 16px;
+  right: 16px;
+  z-index: 6;
+  display: flex;
+  gap: 0;
+  margin: 0;
+  padding: 3px;
+  border-radius: var(--ct-r-md);
+  background: rgba(8, 8, 10, .55);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  box-shadow: inset 0 1px 0 var(--ct-a-10);
+}
+html[data-ui="mobile"] #mtWallSeg[hidden] { display: none; }
+/* 单集 / 主播 / 新 N 是顶栏下的行列表（原型 wallScreen 的 epRows / showRows），
+   这几段顶栏不浮、分段条也不浮：还按墙态写死 `position:absolute; top:--ct-hdr-top+58.8`，
+   芯片条会溢出顶栏、把列表第一行盖住（实测芯片占 107–145、首行 top=110）。 */
+html[data-theme][data-ui="mobile"] #mtHomeHead:not([data-ct-wall="1"]) #mtWallSeg {
+  position: static;
+  margin: 10px 16px 2px;
+}
+html[data-ui="mobile"] #mtWallSeg .mp-chip {
+  flex: 1;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ct-r-sm);
+  background: none;
+  justify-content: center;
+  font-size: var(--fs-5);
+  font-weight: 600;
+  color: #fff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, .45);
+}
+html[data-ui="mobile"] #mtWallSeg .mp-chip.on {
+  background: var(--ct-a-22);
+  color: #fff;
+}
