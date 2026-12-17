@@ -4363,7 +4363,39 @@ D 盘回收站另有 2 条真实条目（`.git/index.lock` + 一个 edge-cdp 临
 
 **没做的**：安卓触屏拖墙的 `touch-action`（用户明确先不查）；folia 的 `autoFocusOnSongChange`（切歌自动带镜头，用户未表态）。
 
+## 2026-12-17 · 桌面海报墙的入场、聚焦与连续换卡
+
+Windows WebView2 和桌面浏览器共用 `ct-pack-folia-poster` 的三列海报墙。动效逻辑在
+`src/player-js/07-routes-pages.js`，视觉状态在 `themes/folia-poster.css`。
+手机首页仍由 21 层和独立手机样式绘制。本次没有新增设置、存储键或平台能力。
+
+- **入场**只在建墙并完成初始滚动后运行。首屏在中列第二块，按 DOM 的前四项错峰会错过它。
+  `revealFoliaWall` 按海报中心到视口中心的归一化距离安排 0–175ms 延迟，卡片用 410ms
+  就位，画面用 560ms 回到原比例。Web Animations 的 `fill` 只用 `backwards`。
+  旧的 `both` 会把结束帧的 `transform` 留在每张卡上，盖住下一次展开的位移。
+  这时宽度仍逐帧变化，必须另测点击前后同一帧的位置才能发现跳动。
+- **悬停与聚焦**保持网格和点击区域固定，只推近封面、移动斜光并抬起标题 4px。
+  `IntersectionObserver` 给可见卡加 `is-wall-visible`，预留合成层，离开视口就释放。
+  仅贴边时 `isIntersecting` 也可能为真，所以按面积比例判断。预览卡移出视口时暗幕一并淡出。
+- **展开与收起**由 `flipTile` 先量屏幕上的当前矩形，再清理上一段动画、重排和即时居中。
+  一次换卡共用一条弹簧曲线（刚度 300、阻尼 34、质量 1，采样 4ms，单帧最多推进 34ms）。
+  只有主卡插值真实宽高。镜头经过的邻卡统一平移，换位的旧封面放进不可交互的
+  `.folia-outgoing` 层淡出，避免把横幅拉成竖幅。位移完成 86% 后显示标题，操作再晚 65ms。
+  缩放窗口后重新采集居中锚点，防止后续恢复滚动时把预览拉回半路。
+- **减少动态效果**跳过入场、悬停位移与弹簧，仍执行排版和居中。所有路径共用同一组操作按钮。
+
+改动后运行 `python scripts/build_player_js.py` 和 `python scripts/build_theme_packs.py`。
+前者会删除没有对应源分片的成品，后者需要全部主题包。本轮从已提交成品补齐了
+`23-cover-tint.js`、`24-radio-hls.js` 和 `themes/cover-tint.{css,json}`，重建核对了分片内容和主题版本。
+
+验收用 `python scripts/check_folia_motion.py`（本机 Edge + Python Playwright，与
+`theme_audit.py` 相同）。它从本地加载站点，在隔离的浏览器上下文里分别验证常规和减少动效模式，
+检查首屏分批、悬停、展开首帧、邻卡比例、中途反向、缩放居中、暗幕和 Esc 清理。
+安装新桌面包后再跑 `node scripts/check_ui.mjs --launch --diff` 核对真实壳和布局指纹。
+
 ## 2026-12-04 · 展开动效：真宽高逐帧插值（C 完整版）
+
+> 以下记录当时的实现。当前时序、邻卡换位和打断处理见上方 2026-12-17 一节。
 
 旧实现是「一帧到位 + 平移」：点击后 1 帧内卡片 195×294 → 589×589（面积 ×6），
 随后只有整块 `translate(-197px → 0)` 320ms `cubic-bezier(.22,.9,.2,1)`，标题字号另走

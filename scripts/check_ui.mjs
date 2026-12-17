@@ -624,7 +624,12 @@ async function main() {
       requestAnimationFrame(snap);
       const main = pick.querySelector('.pod-card-main');
       if (!main) return { skip: true };
+      // 宽度在变不代表位置连续。入场动画若保留 transform 终帧，
+      // 整张卡会先跳到目标左上角，然后才逐帧长大。
+      const before = pick.getBoundingClientRect();
       main.click();
+      const first = pick.getBoundingClientRect();
+      const jump = Math.round(Math.hypot(first.x - before.x, first.y - before.y));
       await new Promise(r => setTimeout(r, 1000));
       const end = pick.getBoundingClientRect();
       // 放大后必须落在视口正中：老实现靠 rAF 里量 card.getBoundingClientRect() 来算滚动，
@@ -638,11 +643,12 @@ async function main() {
       const back = pick.querySelector('[data-tile-collapse]');
       if (back) back.click();
       await new Promise(r => setTimeout(r, 900));
-      return { steps: new Set(samples).size, from: samples[0] || 0, to: Math.round(end.width), dirty, offX, offY };
+      return { steps: new Set(samples).size, from: samples[0] || 0, to: Math.round(end.width), jump, dirty, offX, offY };
     })()`);
     if (!grow || grow.skip) {
       info('当前没有可展开的卡，跳过「逐帧长尺寸」断言');
     } else {
+      check('展开首帧保持点击位置', grow.jump <= 2, `jump=${grow.jump}px`);
       check('展开是逐帧长尺寸而不是一帧跳完', grow.steps >= 8 && grow.to > grow.from,
         `steps=${grow.steps} ${grow.from}→${grow.to}`);
       check('展开收尾不留内联样式', grow.dirty === 0, `dirty=${grow.dirty}`);

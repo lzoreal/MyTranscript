@@ -768,16 +768,15 @@ function ensureTilePeek(card) {
   return peek;
 }
 
-function collapseTiles(except) {
-  let closed = false;
-  document.querySelectorAll('#homeRecommended .pod-card.is-peek').forEach(card => {
-    if (card !== except) {
-      closed = true;
-      flipTile(card, () => { resetWallCameraShift(); card.classList.remove('is-peek'); restoreTileSpan(card); });
-    }
+function collapseTiles() {
+  const card = document.querySelector('#homeRecommended .pod-card.is-peek');
+  if (!card) return;
+  flipTile(card, () => {
+    resetWallCameraShift();
+    card.classList.remove('is-peek');
+    restoreTileSpan(card);
   });
-  
-  if (closed) setTimeout(schedulePlayingSync, 320);
+  setTimeout(schedulePlayingSync, 320);
 }
 
 
@@ -1074,15 +1073,40 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
 else bindCoverStage();
 
 
-// 展开/收回：真宽高飞行。
-//
-// 卡片是 grid 子项，轨道尺寸由容器宽（cqw）算出来，跟卡片自身尺寸无关；所以直接逐帧插值
-// width/height 不会推动别的格子——尺寸变了只重排卡片自己内部的文字，位置用 transform 平移。
-// 以前是「一帧跳到终尺寸 + 平移 320ms」，看着是啪一下变大再慢慢滑一点，没有重量；
-// 现在是尺寸真的从旧值长到新值，曲线用 folia 那条弹簧（stiffness 300 / damping 34，
-// ζ≈0.98 不回弹）现场积分采样，块内所有卡同一时刻起步、同一条曲线。
-const WALL_FLIGHT = { stiffness: 180, damping: 27, mass: 1, restDelta: 0.5, restSpeed: 2 };
-const WALL_FLIGHT_MS = { min: 260, max: 720, step: 4 };
+// 入场只在建墙时播放一次。无限墙首屏在中列第二块，DOM 序号不代表可见位置。
+// 先批量读布局，再让海报从视口中央向外依次就位；画面比纸边晚一点停下。
+function revealFoliaWall(plane, sc) {
+  if (!homeActive() || motionReduced() || document.hidden || !plane.animate ||
+      document.documentElement.dataset.ui === 'mobile') return;
+  const view = sc.getBoundingClientRect();
+  const tiles = [];
+  for (const card of plane.querySelectorAll('.pod-card')) {
+    const r = card.getBoundingClientRect();
+    if (r.right <= view.left || r.left >= view.right || r.bottom <= view.top || r.top >= view.bottom ||
+        !r.width || card.classList.contains('is-tile-flight')) continue;
+    const x = (r.left + r.width / 2 - view.left) / view.width - 0.5;
+    const y = (r.top + r.height / 2 - view.top) / view.height - 0.5;
+    tiles.push({ card, distance: Math.hypot(x, y) });
+  }
+  if (!tiles.length) return;
+  const first = Math.min(...tiles.map(t => t.distance));
+  for (const { card, distance } of tiles) {
+    const delay = Math.min(175, Math.round((distance - first) * 360));
+    // backwards 只在等待期保持首帧。forwards 会盖住后续 FLIP 写进 style 的 transform。
+    const timing = { id: 'folia-enter', delay, fill: 'backwards', easing: 'cubic-bezier(.18,.78,.2,1)' };
+    card.animate([
+      { opacity: 0.18, transform: 'translateY(9px) scale(.93)' },
+      { opacity: 1, transform: 'none' },
+    ], { ...timing, duration: 410 });
+    card.querySelector('.pod-art')?.animate([
+      { transform: 'scale(1.12)' }, { transform: 'none' },
+    ], { ...timing, duration: 560 });
+  }
+}
+
+// 接近临界阻尼，先快速让出空间，最后减速贴合 2px 格缝。
+const WALL_FLIGHT = { stiffness: 300, damping: 34, mass: 1, restDelta: 0.5, restSpeed: 2 };
+const WALL_FLIGHT_MS = { min: 260, max: 560, step: 4 };
 
 function wallSpringTrack(distance) {
   const span = Math.max(1, Math.abs(distance));
@@ -1103,11 +1127,9 @@ function wallSpringTrack(distance) {
     }
     if (t > 0.08 && Math.abs(span - x) <= WALL_FLIGHT.restDelta && Math.abs(v) <= WALL_FLIGHT.restSpeed) break;
   }
-  points.push(1);
   const durationMs = Math.max(WALL_FLIGHT_MS.min, Math.min(WALL_FLIGHT_MS.max, Math.round(t * 1000)));
-  points.length = Math.max(2, Math.round(durationMs / WALL_FLIGHT_MS.step) + 1);
-  points[points.length - 1] = 1;
   const ease = (elapsedMs) => {
+    if (elapsedMs >= durationMs) return 1;
     const at = Math.max(0, Math.min(points.length - 1, elapsedMs / WALL_FLIGHT_MS.step));
     const i = Math.floor(at);
     const f = at - i;
@@ -1118,109 +1140,135 @@ function wallSpringTrack(distance) {
   return { durationMs, ease };
 }
 
-const wallFlights = new Map();
+// 只暂存发生换位的旧封面。旧网格与新网格在移动的主卡下交接，
+// 相邻格从横幅变竖幅也不必拉伸图片、挤压文字，或互相穿过。
+// 只克隆图层，不能复制带 data-open-podcast 的链接、按钮或播放状态。
+function wallCoverPrint(card, rect, origin) {
+  const art = card.querySelector('.pod-art');
+  if (!art) return null;
+  const print = art.cloneNode(true);
+  // 快照只用已解码的封面，避免换位时把屏外懒加载图片又请求一遍。
+  if (!art.querySelector('img')?.naturalWidth) print.querySelector('img')?.remove();
+  print.classList.add('folia-print');
+  Object.assign(print.style, {
+    left: (rect.left - origin.left) + 'px', top: (rect.top - origin.top) + 'px',
+    width: rect.width + 'px', height: rect.height + 'px',
+  });
+  return print;
+}
+
+let wallFlight = null;
 
 function flipTile(card, mutate, opts) {
   if (!card || !card.isConnected) return null;
-  const reduced = typeof motionReduced === 'function' && motionReduced();
-  const col = card.closest('#homeRecommended');
-  const all = col ? [...col.querySelectorAll('.pod-card')] : [card];
-  const running = col ? wallFlights.get(col) : null;
-  if (running) running.finish();   // 上一段还没收尾就再来一次：先把它落到终点，别叠着跑
-
-  const before = new Map();
-  all.forEach(c => before.set(c, c.getBoundingClientRect()));
-  mutate();
-  const after = new Map();
-  all.forEach(c => after.set(c, c.getBoundingClientRect()));
-  let finalRect = after.get(card) || card.getBoundingClientRect();
-  // 居中必须在起飞前做：相机的 scroll 一动，所有卡的布局坐标整体位移，
-  // 事后（rAF 里）再滚就等于让整面墙在飞行途中瞬移，卡片会从半空里弹一下。
-  // 这里滚动 + 重新量一次，dx/dy 直接算进这次位移，视觉上从旧位置连续长到新槽位。
-  if (opts && opts.recenter && !reduced) {
-    const seq = foliaWorldSeq;
-    centerTileAnywhere(card, finalRect, { instant: true });
-    // 目标列在墙的两端时会整面墙换列，坐标体系已经换了，飞过去就是长距离横移。
-    if (foliaWorldSeq !== seq) return card.getBoundingClientRect();
-    all.forEach(c => after.set(c, c.getBoundingClientRect()));
-    finalRect = after.get(card) || finalRect;
+  const plane = foliaPlane();
+  const animate = plane && document.documentElement.dataset.ui !== 'mobile' &&
+    !motionReduced() && !document.hidden && homeActive();
+  // 先记住眼前这一帧，再撤旧动画。反向点击不能先闪到上一次的终点。
+  const origin = animate && plane.getBoundingClientRect();
+  if (origin && wallFlight) {
+    origin.x += wallFlight.x;
+    origin.y += wallFlight.y;
   }
-  if (reduced || !col) return finalRect;
-
-  let reach = 0;
-  const moving = [];
-  all.forEach(c => {
-    const a = before.get(c), b = after.get(c);
-    if (!a || !b || !a.width || !b.width) return;
-    const dx = a.left - b.left, dy = a.top - b.top;
-    const dw = a.width - b.width, dh = a.height - b.height;
-    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(dw) < 0.5 && Math.abs(dh) < 0.5) return;
-    reach = Math.max(reach, Math.hypot(dx, dy), Math.abs(dw), Math.abs(dh));
-    // 只有展开/收起的那张走真宽高（内部文字逐帧重排，清晰）；块里让位的邻居走合成层上的
-    // translate + scale —— 十几张卡同时改宽高会让 WebView 掉到 15fps（实测 68 帧/1s），
-    // 邻居卡片小、又在焦点外，缩放看不出来，但尺寸变化一多就卡。
-    moving.push({ el: c, dx, dy, dw, dh, w: b.width, h: b.height, real: c === card });
-  });
-  if (!moving.length) return finalRect;
-
-  const art = card.querySelector('.pod-art img');
-  moving.forEach(m => {
-    m.sx = m.real ? 1 : (m.w + m.dw) / m.w;
-    m.sy = m.real ? 1 : (m.h + m.dh) / m.h;
-    if (m.real) {
-      m.el.style.width = (m.w + m.dw) + 'px';
-      m.el.style.height = (m.h + m.dh) + 'px';
-      m.el.style.zIndex = '8';
-    }
-    m.el.style.transformOrigin = '0 0';
-    m.el.style.transform = m.real
-      ? 'translate(' + m.dx + 'px,' + m.dy + 'px)'
-      : 'translate(' + m.dx + 'px,' + m.dy + 'px) scale(' + m.sx + ',' + m.sy + ')';
-    m.el.classList.add('is-tile-flight');
-  });
-  if (art) art.style.setProperty('transition', 'none');
-
-  const track = wallSpringTrack(reach);
-  const t0 = performance.now();
-  let raf = 0, done = false;
-  const finish = () => {
-    if (done) return;
-    done = true;
-    if (raf) cancelAnimationFrame(raf);
-    moving.forEach(m => {
-      m.el.style.removeProperty('width');
-      m.el.style.removeProperty('height');
-      m.el.style.removeProperty('transform');
-      m.el.style.removeProperty('transform-origin');
-      m.el.style.removeProperty('z-index');
-      m.el.classList.remove('is-tile-flight');
-    });
-    card.style.removeProperty('--fly-art');
-    if (art) { art.style.removeProperty('transform'); art.style.removeProperty('transition'); }
-    wallFlights.delete(col);
-    if (typeof syncPlayingTiles === 'function') syncPlayingTiles();
-  };
-  wallFlights.set(col, { finish });
-
-  const tick = (now) => {
-    const p = track.ease(now - t0);
-    const k = 1 - p;
-    moving.forEach(m => {
-      if (m.real) {
-        if (Math.abs(m.dw) > 0.5) m.el.style.width = (m.w + m.dw * k) + 'px';
-        if (Math.abs(m.dh) > 0.5) m.el.style.height = (m.h + m.dh * k) + 'px';
-        m.el.style.transform = 'translate(' + (m.dx * k) + 'px,' + (m.dy * k) + 'px)';
-        return;
+  const before = new Map();
+  if (animate) {
+    for (const c of plane.querySelectorAll('.pod-card')) {
+      const r = c.getBoundingClientRect();
+      if (c === card || (r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight)) {
+        before.set(c, r);
       }
-      m.el.style.transform = 'translate(' + (m.dx * k) + 'px,' + (m.dy * k) + 'px) scale(' +
-        (1 + (m.sx - 1) * k) + ',' + (1 + (m.sy - 1) * k) + ')';
-    });
-    if (art) art.style.transform = 'scale(' + (1 + 0.06 * k) + ')';
-    if (p >= 1) { finish(); return; }
+    }
+  }
+  wallFlight?.finish();
+  plane?.getAnimations({ subtree: true }).forEach(a => {
+    if (a.id === 'folia-enter') a.cancel();
+  });
+  mutate();
+  const seq = foliaWorldSeq;
+  // 减少动态效果也要拿到相同的最终取景。换列后坐标系变了，直接落定。
+  if (opts?.recenter) centerTileAnywhere(card, card.getBoundingClientRect(), { instant: true });
+  const end = card.getBoundingClientRect();
+  const start = before.get(card);
+  if (!start?.width || !end.width || seq !== foliaWorldSeq) return end;
+
+  // 主卡从当前矩形飞到最终矩形。其余海报只跟镜头平移，不改变长宽比。
+  const dest = plane.getBoundingClientRect();
+  const panX = origin.left - dest.left, panY = origin.top - dest.top;
+  const dx = start.left - end.left, dy = start.top - end.top;
+  const dw = start.width - end.width, dh = start.height - end.height;
+  const reach = Math.max(Math.hypot(dx, dy), Math.hypot(panX, panY), Math.abs(dw), Math.abs(dh));
+  if (reach < 0.5) return end;
+
+  const outgoing = document.createElement('div');
+  outgoing.className = 'folia-outgoing';
+  outgoing.inert = true;
+  const neighbors = [];
+  const pan = [];
+  for (const c of plane.querySelectorAll('.pod-card')) {
+    if (c === card) continue;
+    const to = c.getBoundingClientRect();
+    // 不把 3 列 × 4 块的整面墙提升为一张巨型纹理，冷启动第一次平移会卡住。
+    if ((panX || panY) && to.right + Math.max(0, panX) > 0 && to.left + Math.min(0, panX) < innerWidth &&
+        to.bottom + Math.max(0, panY) > 0 && to.top + Math.min(0, panY) < innerHeight) pan.push(c);
+    const from = before.get(c);
+    if (!from) continue;
+    if (Math.abs(from.left - to.left - panX) < 0.5 && Math.abs(from.top - to.top - panY) < 0.5 &&
+        Math.abs(from.width - to.width) < 0.5 && Math.abs(from.height - to.height) < 0.5) continue;
+    const print = wallCoverPrint(c, from, origin);
+    if (print) outgoing.appendChild(print);
+    neighbors.push(c);
+  }
+
+  if (outgoing.childElementCount) {
+    plane.appendChild(outgoing);
+    pan.push(outgoing);
+  }
+  for (const c of neighbors) c.classList.add('is-tile-swap');
+  card.classList.add('is-tile-flight');
+  const track = wallSpringTrack(reach);
+  let last = performance.now(), elapsed = 0;
+  let raf = 0, revealed = false;
+  const finish = () => {
+    if (raf) cancelAnimationFrame(raf);
+    outgoing.remove();
+    for (const c of pan) c.style.removeProperty('transform');
+    for (const c of neighbors) c.classList.remove('is-tile-swap');
+    card.classList.remove('is-tile-flight', 'is-tile-ready');
+    for (const prop of ['width', 'height', 'transform', 'z-index']) card.style.removeProperty(prop);
+    wallFlight = null;
+  };
+  wallFlight = { finish, x: 0, y: 0 };
+  card.style.zIndex = '8';
+  const tick = now => {
+    // 限制单帧步长，避免偶发长帧跨过整段展开。
+    elapsed += Math.max(0, Math.min(34, now - last));
+    last = now;
+    const p = track.ease(elapsed);
+    if (p >= 1 || !card.isConnected || seq !== foliaWorldSeq || document.hidden || motionReduced()) {
+      finish();
+      syncPlayingTiles();
+      return;
+    }
+    const k = 1 - p;
+    wallFlight.x = panX * k;
+    wallFlight.y = panY * k;
+    const shift = 'translate3d(' + wallFlight.x + 'px,' + wallFlight.y + 'px,0)';
+    for (const c of pan) c.style.transform = shift;
+    // 只有主卡插值真宽高，网格轨道由 cqw 固定，封面始终按当前比例裁切。
+    card.style.width = (end.width + dw * k) + 'px';
+    card.style.height = (end.height + dh * k) + 'px';
+    card.style.transform = 'translate(' + (dx * k) + 'px,' + (dy * k) + 'px)';
+    outgoing.style.opacity = String(1 - p * p);
+    // 让标题和操作的淡入与最后一段减速重叠。
+    if (!revealed && p >= 0.86) {
+      revealed = true;
+      card.classList.add('is-tile-ready');
+      for (const c of neighbors) c.classList.remove('is-tile-swap');
+    }
     raf = requestAnimationFrame(tick);
   };
-  raf = requestAnimationFrame(tick);
-  return finalRect;
+  tick(last);
+  return end;
 }
 
 function bindTilePeek() {
@@ -1259,14 +1307,17 @@ function bindTilePeek() {
     e.stopPropagation();
     setWallCursor(card, { pan: false });
     if (card.classList.contains('is-peek')) {
-      flipTile(card, () => { resetWallCameraShift(); card.classList.remove('is-peek'); restoreTileSpan(card); });
-      setTimeout(schedulePlayingSync, 320);
+      collapseTiles();
       return;
     }
-    collapseTiles(card);
     // 居中交给 flipTile 在处理函数里、飞行开始之前做完（见 opts.recenter）：
     // 相机一滚，全部布局坐标整体位移，飞行必须按滚后的坐标算，卡片才不会中途弹一下。
     flipTile(card, () => {
+      const previous = wall.querySelector('.pod-card.is-peek');
+      if (previous) {
+        previous.classList.remove('is-peek');
+        if (wallColumnOf(previous) !== wallColumnOf(card)) restoreTileSpan(previous);
+      }
       card.classList.add('is-peek');
       applyBlockLayout(card.closest('#homeRecommended'));
       ensureTilePeek(card);
@@ -1892,7 +1943,9 @@ function resizeFoliaPlane() {
   if (!plane || !sc) return;
   const oldW = Number(plane.dataset.blockW);
   const newW = Math.round(sc.clientWidth || (plane.parentElement && plane.parentElement.clientWidth) || 0);
-  if (!newW || Math.abs(newW - oldW) < 2) return;
+  const focus = plane.querySelector('.pod-card.is-peek');
+  if (!newW || (!focus && Math.abs(newW - oldW) < 2)) return;
+  wallFlight?.finish();
   const cols = wallColumns().slice().sort((a, b) => Number(a.dataset.foliaX) - Number(b.dataset.foliaX));
   const prevBehavior = sc.style.scrollBehavior;
   const prevLeft = sc.scrollLeft;
@@ -1908,14 +1961,10 @@ function resizeFoliaPlane() {
   const maxLeft = Math.max(0, sc.scrollWidth - sc.clientWidth);
   sc.scrollLeft = Math.min(maxLeft, Math.max(0, Math.round(prevLeft * (oldW ? newW / oldW : 1))));
   
-  const focus = sc.querySelector('.pod-card.is-peek');
   if (focus) {
-    const r = focus.getBoundingClientRect();
-    const sr = sc.getBoundingClientRect();
-    const top = sc.scrollTop + (r.top - sr.top) - Math.max(0, (sc.clientHeight - r.height) / 2);
-    const left = sc.scrollLeft + (r.left - sr.left) - Math.max(0, (sc.clientWidth - r.width) / 2);
-    foliaRecycleLock = Date.now() + 900;
-    sc.scrollTo({ top, left: Math.min(maxLeft, Math.max(0, left)), behavior: 'auto' });
+    centerTileAnywhere(focus, null, { instant: true });
+    // 后续两次 restoreWallAnchor 不能再把展开前或半途采到的位置写回来。
+    captureWallAnchor();
   }
   sc.style.scrollBehavior = prevBehavior;
   syncPlayingTiles();
@@ -2010,6 +2059,20 @@ function arrangeWallCycle(host) {
   });
   syncPlayingTiles();
 }
+// 只给可见海报预留合成层。开屏时已有入场动效，保留这些层可避免第一次
+// 点击又整批上传贴图；滚走就释放。暗幕也随预览卡离开视口而淡出。
+let wallVisibility = null;
+function observeWallTiles(plane) {
+  if (document.documentElement.dataset.ui === 'mobile') return;
+  if (!wallVisibility) {
+    wallVisibility = new IntersectionObserver(entries => {
+      // 仅贴边、可见面积为零时 isIntersecting 也可能为真。
+      for (const entry of entries) entry.target.classList.toggle('is-wall-visible', entry.intersectionRatio >= 0.001);
+    }, { threshold: 0.001 });
+  }
+  for (const card of plane.querySelectorAll('.pod-card')) wallVisibility.observe(card);
+}
+
 function setupFoliaPlane() {
   if (!foliaWall()) return;
   
@@ -2017,6 +2080,8 @@ function setupFoliaPlane() {
   const host = document.getElementById('homeRecommended');
   if (!host || !host.querySelectorAll('.pod-card').length) return;
   let plane = foliaPlane();
+  const entering = !plane;
+  wallFlight?.finish();  // 重建侧列前先清理临时样式，防止被 cloneNode 带到下一轮。
   if (!plane) {
     plane = document.createElement('div');
     plane.className = 'folia-wall-plane';
@@ -2047,6 +2112,10 @@ function setupFoliaPlane() {
     bindFoliaCamera(sc);
     bindWallDragPan(sc);
     bindWallCameraAnchor(sc);
+    observeWallTiles(plane);
+    if (entering) requestAnimationFrame(() => {
+      if (plane.isConnected && !wallFlight) revealFoliaWall(plane, sc);
+    });
   }
   if (!setupFoliaPlane.boundResize) {
     setupFoliaPlane.boundResize = true;
@@ -2083,6 +2152,7 @@ function syncFoliaPlane() {
     }
   }
   layoutFoliaPlane();
+  observeWallTiles(plane);
 }
 
 let foliaWorldSeq = 0;   // 每次换列/换行 +1：坐标体系变了，正在飞的 FLIP 就得作废
@@ -2183,6 +2253,9 @@ function rotateWallRows(dir) {
 function teardownFoliaPlane() {
   const plane = foliaPlane();
   if (!plane) return;
+  wallVisibility?.disconnect();
+  wallVisibility = null;
+  wallFlight?.finish();
   const host = document.getElementById('homeRecommended');
   wallColumns().forEach(col => { if (col !== host) col.remove(); });
   if (host && plane.parentNode) plane.parentNode.insertBefore(host, plane);
@@ -2192,7 +2265,10 @@ function teardownFoliaPlane() {
     host.style.left = '';
     host.style.width = '';
     
-    host.querySelectorAll('.pod-card').forEach(clearTileSpan);
+    host.querySelectorAll('.pod-card').forEach(card => {
+      card.classList.remove('is-wall-visible');
+      clearTileSpan(card);
+    });
   }
   plane.remove();
   const sc = document.querySelector('.main');

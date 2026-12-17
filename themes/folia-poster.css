@@ -378,6 +378,22 @@ html[data-theme] .folia-wall-plane > #homeRecommended {
   margin: 0;
 }
 
+/* 一层暗幕统一压低周围封面的亮度，避免给整面墙逐张做滤镜。 */
+html[data-theme] .folia-wall-plane::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  background: #07070c;
+  opacity: 0;
+  transition: opacity 280ms var(--ease);
+  pointer-events: none;
+}
+html[data-theme] .folia-wall-plane:has(.pod-card.is-peek.is-wall-visible)::after { opacity: .48; }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-theme]:not(.decor-idle) .folia-wall-plane .pod-card.is-wall-visible { will-change: transform; }
+}
+
 html[data-theme] .main.is-panning { cursor: grabbing; user-select: none; }
 
 html[data-theme] #homeRecommended {
@@ -480,6 +496,9 @@ html[data-theme] #homeRecommended .pod-card.is-playing-tile::after {
       rgba(0, 0, 0, 0.50) 52%,
       rgba(0, 0, 0, 0.08) 100%);
 }
+html[data-theme] #homeRecommended .pod-card.is-peek:not(.is-playing-tile)::after {
+  background: linear-gradient(180deg, transparent 24%, rgba(5,5,9,.28) 51%, rgba(5,5,9,.82) 82%, rgba(5,5,9,.96));
+}
 
 /* 标题直接压在封面下半部分：靠 .pod-card::after 那条渐变暗场托字，
    不再铺实底字幕板——实底会切出一条硬边黑条，把封面下半截整块吃掉。 */
@@ -547,17 +566,50 @@ html[data-theme] .pod-card .pod-card-main::before {
   font-variant-numeric: tabular-nums;
 }
 
-html[data-theme] #homeRecommended .pod-card:hover { filter: saturate(1.08) brightness(1.05); z-index: 3; }
 html[data-theme] .pod-card:hover { filter: saturate(1.08) brightness(1.05); z-index: 3; }
 
-html[data-theme] #homeRecommended .pod-card { transition: filter var(--motion-slow) var(--ease), box-shadow var(--motion-slow) var(--ease), scale var(--motion-fast) var(--ease); }
-html[data-theme] #homeRecommended .pod-card:active { scale: 0.985; }
-html[data-theme] #homeRecommended .pod-card .pod-art img {
-  transform: scale(1.001);
-  transition: transform 0.7s var(--ease);
+/* 海报的裁切边和鼠标命中面始终钉在格线上。封面推近，字稍稍抬起，
+   斜光只经过图层，不把标题、播放描边和按钮一起提亮。 */
+html[data-theme] #homeRecommended .pod-card {
+  --poster-ease: cubic-bezier(.2,.76,.22,1);
+  translate: none;
+  filter: none;
+  transition: box-shadow var(--motion-slow) var(--ease);
 }
-html[data-theme] #homeRecommended .pod-card:hover .pod-art img { transform: scale(1.035); }
-html[data-theme] #homeRecommended .pod-card .pod-card-main > strong { transition: font-size var(--motion-slow) var(--ease), color var(--motion-slow) var(--ease); }
+html[data-theme] #homeRecommended .pod-card .pod-art img {
+  transition: transform 560ms var(--poster-ease);
+}
+html[data-theme] #homeRecommended .pod-card .pod-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(116deg, rgba(255,248,226,.18), rgba(255,248,226,.04) 40%, transparent 40.2%);
+  opacity: var(--poster-light, 0);
+  transform: translateX(var(--poster-shift, -18%));
+  transition: opacity 180ms ease-out, transform 460ms var(--poster-ease);
+}
+html[data-theme] #homeRecommended .pod-card .pod-card-main::before,
+html[data-theme] #homeRecommended .pod-card .pod-card-main > strong,
+html[data-theme] #homeRecommended .pod-card .pod-meta {
+  translate: var(--poster-lift, none);
+  transition: translate 320ms var(--poster-ease), opacity 200ms ease-out, color 180ms ease-out;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  html[data-theme]:not(.wall-scrolling) #homeRecommended .pod-card:not(.is-tile-flight,.is-peek,.is-playing-tile):is(:hover,:focus-within) {
+    --poster-zoom: 1.055;
+    --poster-lift: 0 -4px;
+    --poster-light: 1;
+    --poster-shift: 0;
+  }
+  html[data-theme] #homeRecommended .pod-card:not(.is-playing-tile) .pod-art img {
+    transform: scale(var(--poster-zoom, 1));
+  }
+  html[data-theme] #homeRecommended .pod-card .pod-card-main:active .pod-art img {
+    transform: scale(1.018);
+    transition-duration: 90ms;
+  }
+}
 
 
 html[data-theme] .pod-card.is-playing-tile {
@@ -720,21 +772,45 @@ html[data-theme] #page-home #homeRecommended .pod-card.is-playing-tile .pod-card
 html[data-theme] #page-home #homeRecommended .pod-card.is-peek .pod-meta,
 html[data-theme] #page-home #homeRecommended .pod-card.is-playing-tile .pod-meta { font-size: 14px; }
 
-html[data-theme] #homeRecommended .pod-card.is-peek {
+html[data-theme] #page-home #homeRecommended .pod-card.is-peek {
   contain: layout style;
-  will-change: width, height;
+  z-index: 8;
 }
 
-/* 展开/收回的飞行期（见 flipTile）：卡片尺寸在逐帧插值，这里只做两件事——
-   封面图从 1.06 收到 1，给「往里长」一点纵深；控件行压住，等飞行走完再按
-   自己的 180ms 淡入，不再在窗口还在变大的时候就挂在角上。 */
+/* 真宽高变化时先让封面接住视线，待文字换行稳定再带出标题和操作。 */
 html[data-theme] .pod-card.is-tile-flight {
   contain: layout paint;
   will-change: transform;
 }
-html[data-theme] .pod-card.is-tile-flight .pod-art img { transition: none; }
-html[data-theme] #homeRecommended .pod-card.is-tile-flight .tile-peek {
+html[data-theme] .folia-outgoing {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  pointer-events: none;
+}
+html[data-theme] .folia-print {
+  position: absolute;
+  border-radius: 0;
+  font-size: 34px;
+}
+html[data-theme] .folia-print::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 34%, rgba(0,0,0,.72));
+}
+html[data-theme] #homeRecommended .pod-card:is(.is-tile-flight,.is-tile-swap):not(.is-tile-ready) .pod-card-main::before,
+html[data-theme] #homeRecommended .pod-card:is(.is-tile-flight,.is-tile-swap):not(.is-tile-ready) .pod-card-main > strong,
+html[data-theme] #homeRecommended .pod-card:is(.is-tile-flight,.is-tile-swap):not(.is-tile-ready) .pod-meta {
   opacity: 0;
+  translate: 0 10px;
+  transition: none;
+}
+html[data-theme] #homeRecommended .pod-card.is-tile-flight:not(.is-tile-ready) .tile-peek {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transform: translateY(10px);
   transition: none;
 }
 /* 右上角那颗 ✓（订阅/管理中）挂在 :hover / :focus-within 上，点开的瞬间卡片正被指针
@@ -761,9 +837,16 @@ html[data-theme] #homeRecommended .tile-peek {
   opacity: 0;
   transform: translateY(6px);
   pointer-events: none;
-  transition: opacity var(--motion-normal) var(--ease), transform var(--motion-normal) var(--ease);
+  visibility: hidden;
+  transition: opacity 180ms ease-out, transform 260ms var(--poster-ease), visibility 0s 180ms;
 }
-html[data-theme] #homeRecommended .pod-card.is-peek .tile-peek { opacity: 1; transform: none; pointer-events: auto; }
+html[data-theme] #homeRecommended .pod-card.is-peek .tile-peek {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  pointer-events: auto;
+  transition-delay: 65ms, 65ms, 65ms;
+}
 html[data-theme] #homeRecommended .tile-peek-kicker {
   margin-right: auto;
   font: 700 11px/1 var(--sans);
@@ -1309,15 +1392,10 @@ html[data-theme] #page-podcast .ep-row:nth-child(5n + 5) { animation-delay: 0.52
 }
 
 
-html[data-theme] #homeRecommended .pod-card { animation: foliaTileIn 0.56s var(--ease) both; }
-html[data-theme] #homeRecommended .pod-card:nth-child(1) { animation-delay: 0.02s; }
-html[data-theme] #homeRecommended .pod-card:nth-child(2) { animation-delay: 0.08s; }
-html[data-theme] #homeRecommended .pod-card:nth-child(3) { animation-delay: var(--motion-fast); }
-html[data-theme] #homeRecommended .pod-card:nth-child(4) { animation-delay: 0.20s; }
-@keyframes foliaTileIn {
-  from { opacity: 0; transform: scale(0.985); }
-  to   { opacity: 1; transform: scale(1); }
-}
+/* 入场由 revealFoliaWall 在镜头就位后编排。补墙的通用 wallTileIn 带 forwards，
+   留在卡片上会一直盖住下一次展开的 transform。 */
+html[data-theme] #homeRecommended .pod-card[data-wall-fresh] { animation: none; }
+html[data-theme] #page-home.active:not(.anim-page-leave) { animation-duration: 160ms; }
 
 
 html[data-theme] .reader { animation: foliaPageIn var(--motion-slow) var(--ease) both; }
