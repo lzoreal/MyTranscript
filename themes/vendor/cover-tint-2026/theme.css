@@ -1,0 +1,222 @@
+/* ============================================================
+   封面染色 · 可搬主题层（token + 组件）
+   ---------------------------------------------------------------------
+   这一份是**要搬进 `themes/cover-tint.json` 的 `cssMobile`** 的内容。
+   写法约束（为了能直接搬）：
+   1. 选择器只用应用真实存在的类名与 id（mp-* / mt-* / st-* / ms-* / msheet-* /
+      me-* / nav / #mobileNav / #mtPlayerCover …），不自造类名；
+   2. 变量只用应用真实存在的自定义属性（--bg / --card / --ink / --muted / --line /
+      --accent / --ctl-h / --fs-* / --r-* …），新增的染色变量以 --ct- 前缀命名，
+      避免和宿主撞名；
+   3. 覆盖宿主时带 `html[data-theme]` 前缀（与现有 9 张主题卡一致），需要压过
+      宿主规则的地方才加 `!important`；
+   4. 尺寸全部走 token，不写死 px —— 宿主改 `--ctl-h` 时这里跟着变。
+
+   主题规则一句话：界面自己没有任何颜色，颜色全部来自当前封面。
+   白字四档 1 / .62 / .42 / .28；一层玻璃；唯一例外是薄荷色 #7fe5c6 的「正在播放」。
+   没有浅色模式 —— 浅色会破坏「颜色只来自封面」这条。
+
+   演示板外壳（板子自己的布局、手机外框、总览网格）不在这里，在 board.css。
+   ============================================================ */
+
+/* ---------- token：染色层 ----------
+   --ct-tint / --ct-deep 由渲染器按当前封面写到 .screen 上（对应真机里
+   21-mobile-shell.js 的 paintPlayerAccent → --accent-runtime）。
+   这里只定义「怎么用」，不定义「用哪个色」。
+
+   入口选择器为什么是 html[data-theme="cover-tint"] 而不是 .screen：
+   真机手机壳**没有 .screen / .body 这层**——21-mobile-shell.js 是直接
+   host.innerHTML 往 #mtHomeBody / #mtLibraryBody / #mtPlayerCover 里写的，
+   屏幕骨架归 site/player-mobile.css 的 html[data-ui="mobile"] 管。
+   所以主题卡的入口只能挂在 <html> 上（和现有 9 张卡一致），
+   原型里 index.html 的 <html> 也带 data-theme="cover-tint"，两边同一条规则。 */
+html[data-theme="cover-tint"] {
+  /* 染色来源：真机给 --accent-runtime；原型由渲染器写内联 --ct-tint（内联优先于这条）。
+     --ct-deep 刻意不用 color-mix：Android WebView 110 不支持，主题卡会整条失效
+     （见 docs/handover.md 的令牌桥说明）。宿主离线算好压深色时用 --accent-runtime-deep 覆盖；
+     没有就退回一层半透明黑，叠在封面色上同样能压出暗角。 */
+  --ct-tint: var(--accent-runtime, #1063c7);
+  --ct-deep: var(--accent-runtime-deep, rgba(0, 0, 0, 0.55));
+
+  /* 覆盖宿主同名变量：整屏就是封面色，没有中性底 */
+  --bg: var(--ct-tint);
+  --card: var(--ct-a-06);
+  --card2: var(--ct-a-04);
+  --ink: #fff;
+  --bright: #fff;
+  --muted: var(--ct-t2);
+  --meta: var(--ct-t3);
+  --dim: var(--ct-t4);
+  --line: var(--ct-a-14);
+  --line2: var(--ct-a-06);
+  --accent: #7fe5c6;
+  --accent-ink: #06231b;
+  --glass: var(--ct-a-10);
+  --coverbg: var(--ct-a-06);
+
+  /* 语义尺寸：宿主改 --ctl-h 时跟着变 */
+  --ct-tap: var(--ctl-h, 44px);
+  --ct-tap-sm: var(--ctl-h-sm, 36px);
+  --ct-gap: var(--gap, 12px);
+  --ct-pad: var(--edge, 16px);
+  --ct-r: var(--r, 14px);
+  --ct-r-lg: var(--r-lg, 20px);
+  --ct-r-pill: 999px;
+
+  /* ---- 尺度 token（本主题唯一允许的字号/圆角/透明度/图标来源）----
+     字号 10 档：micro 10 / label 11 / meta 12 / body-s 13 / body 14 /
+     body-l 15 / title 17 / display 20 / hero 24 / big 28 / numeral 32。
+     0.5px 的中间值一律归到相邻档，不再出现 9.5 / 10.5 / 12.5 / 15.5。 */
+  --fs-1: 10px; --fs-2: 11px; --fs-3: 12px; --fs-4: 13px; --fs-5: 14px;
+  --fs-6: 15px; --fs-7: 17px; --fs-8: 20px; --fs-9: 24px; --fs-10: 28px; --fs-11: 32px;
+
+  /* 行高 4 档：紧凑标题 / 正文 / 宽松说明 / 单行 */
+  --lh-tight: 1.25; --lh-body: 1.45; --lh-loose: 1.6; --lh-none: 1;
+
+  /* 字距 3 档：大标题收紧 / 常规 / 全大写小标签放开 */
+  --ls-tight: -0.03em; --ls-none: 0; --ls-wide: 0.04em;
+
+  /* 圆角 5 档：墙格 7 / 小件 10 / 卡片 14 / 大面板 20 / 胶囊 token */
+  --ct-r-2xs: 4px; --ct-r-xs: 7px; --ct-r-sm: 10px; --ct-r-md: 14px;
+
+  /* 白色透明度 6 档：只做底/描边，文字一律用四档白字 */
+  --ct-a-04: rgba(255, 255, 255, 0.04);
+  --ct-a-06: rgba(255, 255, 255, 0.06);
+  --ct-a-10: rgba(255, 255, 255, 0.10);
+  --ct-a-14: rgba(255, 255, 255, 0.14);
+  --ct-a-22: rgba(255, 255, 255, 0.22);
+  --ct-a-28: rgba(255, 255, 255, 0.28);
+
+  /* 阴影 2 档 + 玻璃内高光 */
+  --ct-elev-1: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --ct-elev-2: 0 10px 24px -14px rgba(0, 0, 0, 0.7);
+  --ct-elev-3: 0 18px 40px -22px rgba(0, 0, 0, 0.6);
+  --ct-bevel: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+
+  /* 顶栏/二级页圆钮与页头安全区：同一个角色只留一个数 */
+  --ct-ctl: 38px;
+  --hdr-pad-top: 46px;
+  --hdr-pad-bottom: 8px;
+
+  /* 图标 5 档：14 / 16 / 18 / 20 / 24 */
+  --icon-1: 14px; --icon-2: 16px; --icon-3: 18px; --icon-4: 20px; --icon-5: 24px;
+
+  /* 语义色：直播红与未读红分开命名，不再各写各的 */
+  --ct-live: #ff5a52;
+  --ct-danger: #e5484d;
+
+  /* 白字四档；t3 只用于 ≥12px 的次要信息，t4 只做非文本 */
+  --ct-t1: rgba(255, 255, 255, 1);
+  --ct-t2: rgba(255, 255, 255, 0.78);
+  --ct-t3: rgba(255, 255, 255, 0.66);
+  --ct-t4: rgba(255, 255, 255, 0.28);
+
+
+  color: var(--ct-t1);
+}
+
+/* 整屏染色：主色铺满，下半压一点点深，顶部留给封面原图。
+   真机没有 .screen，染色落在手机壳的主列 .main 上（base.html 的 <div class="main">）；
+   原型里 .screen 顶替它。移植时如果宿主根容器不是 .main，只改这一条选择器。 */
+.screen,
+html[data-theme="cover-tint"] .main { background: var(--ct-tint); }
+.screen::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, var(--ct-deep) 100%);
+  opacity: 0.55;
+}
+
+/* ---------- 封面 / 台标 ----------
+   真机里封面是 <img>（coverHTML），这里用双主色渐变 + 缩写大字占位。
+   移植时这两条规则都不用搬：宿主已经有 .mp-cell-art / .mp-hero-art 的图片规则，
+   要搬的只有「圆角 / 比例 / 染色阴影」这几条。 */
+.cover, .st-logo {
+  position: relative; overflow: hidden; border-radius: var(--ct-r);
+  background: linear-gradient(140deg, var(--c1) 0%, var(--c2) 100%);
+  display: grid; place-items: center;
+  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.7);
+}
+.cover > b, .st-logo > b {
+  font-size: calc(var(--fs, 30) * 1px); font-weight: 800; letter-spacing: var(--ls-tight);
+  color: var(--ct-t2); line-height: 1;
+}
+.cover::after, .st-logo::after {
+  content: ''; position: absolute; inset: 0;
+  background:
+    radial-gradient(120% 80% at 20% 26%, var(--ct-a-22) 0%, rgba(255, 255, 255, 0) 58%),
+    radial-gradient(90% 70% at 86% 80%, rgba(0, 0, 0, 0.3) 0%, rgba(0, 0, 0, 0) 62%);
+}
+.st-logo { border-radius: 50%; }
+
+/* 有真封面时：图片铺满裁切，原图自己的明暗已经够看，
+   只留一层很淡的高光（原来那层径向渐变会把封面洗成雾面）。 */
+.cover-img {
+  position: absolute; inset: 0; z-index: 0;
+  width: 100%; height: 100%; object-fit: cover; display: block;
+  pointer-events: none; -webkit-user-drag: none; user-select: none;
+}
+.cover.has-art::after, .st-logo.has-art::after {
+  background: linear-gradient(180deg, var(--ct-a-06) 0%, rgba(0, 0, 0, 0.10) 100%);
+}
+/* 图挂了会自己摘掉 <img>，梯度兜底还在；缩写大字本来就压在 <img> 下面看不见，不用藏。 */
+
+/* 台标（电台）：能拿到官方图形标的台铺白色单色标，标是「标」不是封面，所以只占中间一块 */
+.st-mark {
+  width: 46%; height: 46%; object-fit: contain; display: block;
+  pointer-events: none; -webkit-user-drag: none; user-select: none;
+}
+.st-logo .st-mark { width: 56%; height: 56%; }
+
+/* ---------- 玻璃 ----------
+   全应用只有一层玻璃：白 16% + blur 26 + saturate 180 + 上沿高光。 */
+.ct-glass,
+.mp-field,
+.msheet-panel,
+.mp-qnow,
+.mt-pcs-panel {
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-3);
+}
+
+/* ---------- 正在播放：唯一的品牌色 ---------- */
+.eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+.eq > i {
+  width: 3px; border-radius: 1px; background: var(--accent);
+  animation: ct-eq 0.9s ease-in-out infinite;
+}
+.eq > i:nth-child(1) { height: 5px; animation-delay: 0s; }
+.eq > i:nth-child(2) { height: 12px; animation-delay: 0.18s; }
+.eq > i:nth-child(3) { height: 8px; animation-delay: 0.36s; }
+@keyframes ct-eq { 0%, 100% { transform: scaleY(0.45); } 50% { transform: scaleY(1); } }
+.mp-rstar, .mp-cell-badge { color: var(--accent); }
+
+/* 直播红点（电台）：不是品牌色，是语义色 */
+.live-dot {
+  display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: #ff5a52; margin-right: 5px; vertical-align: 1px;
+}
+
+/* ---------- 触摸目标 ----------
+   宿主已有 .mp-btn / .mp-chip 规则；这里只保证最小可点面积，不改视觉。
+   .mp-more / .mp-refresh 是区块右上角的文字按钮，宿主只有 padding 没有 min-height，
+   实测 27px，低于 32px 门禁线。 */
+.mp-btn, .mp-chip, .mp-epbtn, .mp-step, .mp-setrow, .mt-rd-tab, .mt-pc-btn,
+.msheet-panel button, #mobileNav button, .me-row, .me-grid button {
+  min-height: var(--ct-tap-sm);
+}
+.mp-more, .mp-refresh {
+  min-height: var(--ct-tap-sm);
+  display: inline-flex; align-items: center;
+}
+
+/* ---------- 无障碍：动效开关 ----------
+   宿主有 --motion-* token；这里只补「用户明确要求减少动效」时的兜底。 */
+@media (prefers-reduced-motion: reduce) {
+  .eq > i { animation: none; }
+  html[data-theme="cover-tint"] * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}
+
+
+

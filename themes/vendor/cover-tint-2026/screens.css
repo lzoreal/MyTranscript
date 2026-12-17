@@ -1,0 +1,1331 @@
+/* ============================================================
+   封面染色 · 可搬主题层（布局与组件）
+   ---------------------------------------------------------------------
+   和 theme.css 一起搬进 themes/cover-tint.json 的 cssMobile。
+   这里的每个选择器都是应用真实存在的类名（对照 21-mobile-shell.js /
+   17-mobile-nav.js / 20-radio.js / src/skeletons/base.html），
+   所以规则能原样生效；宿主已有同名规则的，这里只补「染色主题特有」的那几条。
+
+   尺寸一律走 token（--ct-* / 宿主 --ctl-h / --edge / --r），
+   断点用 .screen.small（对应真机 html[data-ui=mobile] 下的窄屏）。
+   ============================================================ */
+
+/* ---------- 屏幕与骨架 ---------- */
+.screen {
+  position: relative; overflow: hidden; display: flex; flex-direction: column;
+  width: var(--sw); height: var(--sh);
+  font-family: -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+/* 长页面（首页 / 播客库 / 我的 / 设置 / 二级列表）靠 .body 自己滚。
+   封面墙、节目页、阅读页这些绝对定位的屏不受影响（绝对子项不计入 scrollHeight），
+   它们各自有 .wall / .show-scroll / .mt-rd 的滚动容器。
+   零滚动条：滚动条一律不画，但必须还能滚（规格 §2.1 + 门禁 sbRule）。
+   padding-bottom 给悬浮底栏让位：内容滚到底时最后一行仍能被读全。 */
+.body { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; padding-bottom: 104px; }
+.body::-webkit-scrollbar { display: none; }
+.screen.dim .body { opacity: 0.5; }
+
+/* 状态栏与灵动岛：演示板外壳，不搬（真机是系统状态栏） */
+.sbar {
+  position: absolute; z-index: 60; top: 0; left: 0; right: 0; height: 50px;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 26px 0; font-size: var(--fs-6); font-weight: 700; pointer-events: none;
+}
+.sbar .sb-r { display: flex; align-items: center; gap: 5px; }
+.island {
+  position: absolute; z-index: 61; top: 11px; left: 50%; translate: -50% 0;
+  width: 122px; height: 35px; border-radius: var(--ct-r-lg); background: #000;
+}
+.gesture {
+  position: absolute; z-index: 60; bottom: 8px; left: 50%; translate: -50% 0;
+  width: 134px; height: 5px; border-radius: 3px; background: var(--ct-a-28);
+}
+
+/* ---------- 顶栏：.mt-home-head ----------
+   参考图（Apple Music 那种「标题 + 圆钮 + 浮在封面上的分段条」）：
+   · 只有「状态栏 + 标题行」被模糊压暗，模糊带到标题行底边就淡出；
+   · 分段条不再被整块黑底盖住，直接浮在清晰封面上，自己带一层薄玻璃；
+   · 墙屏不画副标题（header({ sub: '' })），省下一行给封面。
+   模糊 / 渐变 / 遮罩都放在 ::before 上：直接挂在 .hdr 上会用 mask
+   把下面的分段条一起淡出（mask 的透明段正好落在它身上）。 */
+.hdr {
+  position: relative; z-index: 30;
+  padding: var(--hdr-pad-top) 0 var(--hdr-pad-bottom);
+  pointer-events: none;
+}
+/* 通栏屏（封面墙 / 台标墙）才浮在内容上；其余屏在文档流里占位 */
+.screen.over-hdr .hdr { position: absolute; top: 0; left: 0; right: 0; }
+.hdr::before {
+  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 150px; z-index: -1; pointer-events: none;
+  /* 实封面之后模糊带下的内容更花了（封面本身就是高饱和拼贴），
+     压暗比加一层：0.70 → 0.54 到 55% 再淡出，blur 加到 26px。
+     高度从 104 拉到 150、淡出区从 82% 拉到 55%：模糊带要在封面墙上「化开」，
+     硬边切在一排封面中间会露出一条缝。实心段仍盖死标题行（0–55% = 0–82pt）。 */
+  background: linear-gradient(180deg, rgba(6, 6, 8, 0.70) 0%, rgba(6, 6, 8, 0.54) 55%, rgba(6, 6, 8, 0) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+  backdrop-filter: blur(26px) saturate(150%);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
+}
+.hdr > * { pointer-events: auto; }
+.hdr-row, .mt-tb-big { display: flex; align-items: center; justify-content: space-between; padding: 0 16px 0 20px; }
+/* tab 根（封面墙 / 播客网格·列表 / 电台 / 首页）的标题是纯文本：
+   不放 ‹ 假返回，也不放点了没反应的 ▾ 装饰箭头。回封面墙走长按底栏菜单的「封面墙」一行。 */
+/* 标题选择器带 .mt-home-head 前缀（0,2,0）：演示板自己的 `.board h1`（0,1,1）会压过
+   单类名规则，原型里顶栏标题一直是 46px。带前缀后与应用真实结构一致，也不怕这条漏进来的规则。 */
+.mt-home-head .hdr-title, .mt-home-head .mt-home-title {
+  display: flex; align-items: center; gap: 5px; margin: 0;
+  font-size: var(--fs-9); font-weight: 700; letter-spacing: var(--ls-tight);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
+}
+.mt-home-head .hdr-title .mp-ic { width: var(--icon-1); height: var(--icon-1); opacity: 0.55; margin-top: 4px; }
+.hdr-sub, .mt-home-kicker { margin-top: 0; padding: 0 20px; font-size: var(--fs-2); line-height: 1.35; color: var(--ct-t2); }
+.hdr-acts { display: flex; gap: 8px; }
+/* 顶栏里的圆钮跟着收一档（36pt，仍过 32pt 触摸门禁），把封面让出来 */
+.hdr .mt-ib { width: var(--ct-ctl); height: var(--ct-ctl); }
+.hdr .mt-ib .mp-ic { width: var(--icon-3); height: var(--icon-3); }
+
+/* 顶栏圆钮：.mt-ib（真机 mtIb 产出的就是它） */
+.mt-ib {
+  width: var(--ct-ctl); height: var(--ct-ctl); border-radius: 50%; border: 0; padding: 0;
+  display: grid; place-items: center; cursor: pointer;
+  color: var(--ct-t1); background: var(--glass);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: inset 0 1px 0 var(--ct-a-22);
+}
+.mt-ib .mp-ic { width: var(--icon-4); height: var(--icon-4); }
+.mt-ib .mp-ic.mint { color: var(--accent); }
+
+/* 二级页顶栏：.crumb（真机 base.html 的 .crumb + #mtBack + #crumbName） */
+.crumb {
+  position: relative; z-index: 30;
+  display: flex; align-items: center; gap: 8px;
+  padding: 56px 16px 14px 14px;
+  background: linear-gradient(180deg, rgba(6, 6, 8, 0.72) 0%, rgba(6, 6, 8, 0) 100%);
+}
+.crumb b { font-size: var(--fs-7); font-weight: 700; }
+.mt-back {
+  width: var(--ct-ctl); height: var(--ct-ctl); border-radius: 50%; border: 0; padding: 0;
+  display: grid; place-items: center; cursor: pointer;
+  color: var(--ct-t1); background: var(--glass);
+}
+.mt-back .mp-ic { width: var(--icon-4); height: var(--icon-4); }
+
+/* 顶部分段：片子里的通栏分段。
+   类名走真机的 .mp-chips > .mp-chip（21-mobile-shell.js），通栏等分的观感是本主题给的；
+   挂点是原型的 data-act="seg"（封面墙是原型专属路由，真机对应 library 的 data-libchip）。 */
+.hdr .mp-chips {
+  display: flex; gap: 0; margin: 8px 16px 0; padding: 3px;
+  border-radius: var(--ct-r-md); background: rgba(8, 8, 10, 0.32); overflow: visible;
+  /* 参考图里分段条直接浮在清晰封面上：只给一层薄玻璃，不再用整块黑底盖住封面 */
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  box-shadow: inset 0 1px 0 var(--ct-a-10);
+}
+.hdr .mp-chips .mp-chip {
+  flex: 1; height: 32px; min-height: 32px; padding: 0; border: 0; border-radius: var(--ct-r-sm);
+  background: none; justify-content: center;
+  font-size: var(--fs-5); font-weight: 600; color: var(--ct-t2);
+}
+.hdr .mp-chips .mp-chip.on { background: var(--ct-a-22); color: var(--ct-t1); }
+
+/* ---------- 通用：区块 / 列表 / 芯片 / 按钮 ---------- */
+.mp-sec { padding: 20px 0 4px; }
+.mp-sec.first { padding-top: 0; }
+.mp-sec-pad { padding-left: 20px; padding-right: 20px; }
+.mp-head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 20px 10px; }
+.mp-head h2 { margin: 0; font-size: var(--fs-8); font-weight: 700; letter-spacing: var(--ls-tight); }
+.mp-sub, .mp-sec-hint { font-size: var(--fs-3); color: var(--ct-t3); }
+.mp-more {
+  display: inline-flex; align-items: center; gap: 2px; border: 0; background: none; cursor: pointer;
+  font-family: inherit; font-size: var(--fs-4); color: var(--accent); padding: 4px 0;
+}
+.mp-more .mp-ic { width: var(--icon-1); height: var(--icon-1); }
+.mp-empty { margin: 0; padding: 12px 20px; font-size: var(--fs-5); color: var(--ct-t3); line-height: 1.6; }
+.mp-note { margin: 0 20px; padding: 13px 15px; border-radius: var(--ct-r); background: var(--card2); font-size: var(--fs-4); line-height: 1.6; color: var(--ct-t2); }
+.mp-grp { padding: 18px 20px 8px; font-size: var(--fs-3); font-weight: 700; letter-spacing: var(--ls-wide); color: var(--ct-t3); }
+
+.mp-rows { display: flex; flex-direction: column; }
+.mp-row {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 9px 20px; border: 0; background: none; text-align: left; cursor: pointer;
+  color: inherit; font-family: inherit;
+}
+.mp-row .mp-art, .mp-row .cover { width: 48px; height: 48px; flex: none; border-radius: var(--ct-r-sm); }
+.mp-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+/* 单集标题常是「S4E6 "Happily Ever After" — 那个被换掉的角色」这种长句，单行在 390 宽下
+   只能显示到「— 那…」。允许折到两行（短标题自然只占一行，不强制行高）。 */
+.mp-row-t {
+  font-size: var(--fs-6); font-weight: 600; line-height: 1.3;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; overflow-wrap: anywhere;
+}
+.mp-row-s { font-size: var(--fs-3); color: var(--ct-t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-rowsep { flex: none; font-size: var(--fs-3); color: var(--ct-t3); display: flex; align-items: center; }
+.mp-rowsep .mp-ic { width: var(--icon-2); height: var(--icon-2); }
+.mp-row-act { flex: none; display: flex; align-items: center; gap: 6px; }
+.mp-row[data-unread="1"] .mp-row-t::before {
+  content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--accent); margin-right: 6px; vertical-align: 2px;
+}
+
+.mp-chips { display: flex; gap: 8px; padding: 0 20px 12px; overflow-x: auto; scrollbar-width: none; }
+.mp-chips::-webkit-scrollbar { display: none; }
+.mp-chip {
+  flex: none; display: inline-flex; align-items: center; gap: 5px;
+  height: 34px; padding: 0 14px; border: 0; border-radius: var(--ct-r-pill);
+  background: var(--ct-a-10); color: var(--ct-t1);
+  font-family: inherit; font-size: var(--fs-4); font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.mp-chip.on { background: var(--ct-t1); color: #101014; }
+.mp-chip.icon { padding: 0 12px; }
+.mp-chip .mp-ic { width: var(--icon-2); height: var(--icon-2); }
+
+.mp-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 36px; padding: 0 15px; border: 0; border-radius: var(--ct-r-pill);
+  font-family: inherit; font-size: var(--fs-5); font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.mp-btn.primary { background: var(--ct-t1); color: #101014; }
+.mp-btn.soft { background: var(--ct-a-14); color: var(--ct-t1); }
+.mp-btn.soft.on { background: var(--ct-a-14); color: var(--ct-t1); box-shadow: inset 0 0 0 1px var(--ct-a-22); }
+.mp-btn.big { height: 46px; font-size: var(--fs-6); flex: 1; }
+.mp-btn .mp-ic { width: var(--icon-2); height: var(--icon-2); }
+.mp-ic { width: var(--icon-3); height: var(--icon-3); flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.mp-ic.fill, .mp-ic.play { fill: currentColor; stroke: none; }
+
+.mp-field {
+  display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 13px;
+  border-radius: var(--ct-r-md); color: var(--ct-t2);
+}
+.mp-field input {
+  flex: 1; min-width: 0; border: 0; background: none; outline: none;
+  font-family: inherit; font-size: var(--fs-6); color: var(--ct-t1);
+}
+.mp-field input::placeholder { color: var(--ct-t3); }
+.mlib-search { padding: 0 20px 12px; }
+
+.mp-hscroll { display: flex; gap: 12px; padding: 0 20px 4px; overflow-x: auto; scrollbar-width: none; }
+.mp-hscroll::-webkit-scrollbar { display: none; }
+
+/* ---------- 封面墙（二维无限，原型决策） ----------
+   格子仍用真机类名 .mp-pcell / .mp-rrow + 真机挂点 data-open-podcast / data-radio-row；
+   定位由原型专属的 data-wall 属性负责（无限墙需要绝对定位，真机有限网格不需要）。
+   播客墙与电台墙共用同一套 1/2 格拼贴与同一套几何，只是格子内容不同。
+   所以「可搬 CSS」里不含这几条 [data-wall] 规则，它们只在原型里生效。 */
+.wall { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; }
+.wall:active { cursor: grabbing; }
+.wall-cells { position: absolute; inset: 0; }
+/* 镜头档位（--wz 由渲染器写在 .wall-cells 上）：格子边长已按档位算进内联 width/height，
+   这里只让格子里的字、徽标、音柱跟着放大缩小，且都带下限，缩到 8 栏也读得出来。 */
+.wall [data-wall] .mp-cell-art > b { font-size: max(9px, calc(var(--fs, 17) * var(--wz, 1) * 1px)); }
+.wall [data-wall] {
+  position: absolute; left: 0; top: 0; padding: 0; border: 0; background: none;
+  display: block; cursor: pointer; color: inherit; font-family: inherit;
+}
+.wall [data-wall] .mp-cell-wrap { position: relative; width: 100%; height: 100%; }
+.wall [data-wall] .mp-cell-art { width: 100%; height: 100%; border-radius: var(--ct-r-xs); }
+.wall [data-wall] .mp-cell-badge {
+  position: absolute; top: 5px; right: 5px; padding: 0 4px;
+  min-width: max(15px, calc(17px * var(--wz, 1))); height: max(15px, calc(17px * var(--wz, 1)));
+  border-radius: var(--ct-r-sm); background: rgba(0, 0, 0, 0.62); color: var(--ct-t1);
+  font-size: max(9px, calc(10px * var(--wz, 1))); font-weight: 700; display: grid; place-items: center;
+}
+.wall [data-wall] .eq { position: absolute; right: 7px; bottom: 7px; transform: scale(var(--wz, 1)); transform-origin: right bottom; }
+.wall [data-wall].mp-rrow { display: block; --rb: max(16px, calc(20px * var(--wz, 1))); }
+/* 电台封面墙：与播客完全同构（满铺封面 + 1/2 格拼贴），格子内容换成台标封面，
+   左下角压一枚圆形台标徽标 + 台名；正在听的那格徽标外一圈薄荷环、台名后跟真机红点。 */
+.wall [data-wall].mp-rrow .mp-cell-wrap::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 46%;
+  border-radius: 0 0 var(--ct-r-xs) var(--ct-r-xs); pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.5) 100%);
+}
+.wall [data-wall].mp-rrow .mp-rlogo {
+  position: absolute; left: 6px; bottom: 6px; z-index: 1; width: var(--rb); height: var(--rb); border-radius: 50%;
+  display: grid; place-items: center; background: var(--ct-a-22); color: var(--ct-t1);
+}
+.wall [data-wall].mp-rrow .mp-rlogo .mp-ic { width: calc(var(--rb) * 0.6); height: calc(var(--rb) * 0.6); }
+.wall [data-wall].mp-rrow .mp-rtext {
+  position: absolute; z-index: 1; left: calc(var(--rb) + 10px); right: 6px; bottom: 6px; min-width: 0;
+  display: flex; flex-direction: row; align-items: center; gap: 4px;
+}
+.wall [data-wall].mp-rrow .mp-rname {
+  min-width: 0; color: var(--ct-t1); font-size: max(9px, calc(10px * var(--wz, 1))); line-height: 1.2; font-weight: 700;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.wall [data-wall].mp-rrow .mp-rprog, .wall [data-wall].mp-rrow .mp-rmeta, .wall [data-wall].mp-rrow .mp-rchev { display: none; }
+/* 现在播的那档：默认收起，只有 big 档（2/3 栏）才画 */
+.wall [data-wall].mp-rrow .mp-rnow { display: none; }
+
+/* ---------- 编辑卡：重复格换排版 ----------
+   14 个节目撑不满一面无限墙，同一张封面必然重复。按位置哈希挑出约 1/5 的格子，
+   把封面换成一块「版面」：分类 / 节目名 / 最新一集 / 时长。
+   底色仍取该节目的封面主色，所以整面墙的颜色还是从封面来的。 */
+.wall [data-wall].mp-pcard .mp-cell-wrap {
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 9px;
+  border-radius: var(--ct-r-xs); background: linear-gradient(155deg, var(--c1) 0%, var(--c2) 100%);
+  box-shadow: inset 0 1px 0 var(--ct-a-10);
+  transition: transform 0.16s var(--m-std);
+}
+.wall [data-wall].mp-pcard .mp-card-kicker {
+  flex: 0 0 auto;
+  font-size: var(--fs-1); font-weight: 700; letter-spacing: var(--ls-wide); color: var(--ct-t2);
+}
+.wall [data-wall].mp-pcard .mp-card-name {
+  flex: 0 0 auto;
+  font-size: var(--fs-4); font-weight: 800; line-height: 1.18; letter-spacing: var(--ls-tight); color: #fff;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+/* 最新一集那行只在 big 档出现：95pt 的 1 格里塞四层会把节目名压成半行字
+   （第一版就是这样，第二行只剩顶部一截，看着像两条破折号）。 */
+.wall [data-wall].mp-pcard .mp-card-ep { display: none; }
+.wall [data-wall].mp-pcard .mp-card-meta {
+  flex: 0 0 auto; margin-top: auto;
+  font-size: var(--fs-1); color: var(--ct-t2); font-variant-numeric: tabular-nums;
+}
+.wall [data-wall].mp-pcard:active .mp-cell-wrap { transform: scale(0.97); }
+/* big 档（2/3 栏）：格子大到能当版面读，四层一起画、字一起放大 */
+.wall-cells[data-density="big"] .mp-pcard .mp-cell-wrap { gap: 3px; padding: 10px 14px 10px 11px; }
+.wall-cells[data-density="big"] .mp-pcard .mp-card-kicker { font-size: var(--fs-1); }
+/* 191pt 的格子里 18px 加粗的「The Rest Is History」会顶到右边缘，落到 16px 才留得住气口 */
+.wall-cells[data-density="big"] .mp-pcard .mp-card-name { font-size: var(--fs-6); -webkit-line-clamp: 3; }
+.wall-cells[data-density="big"] .mp-pcard .mp-card-ep {
+  display: -webkit-box;
+  font-size: var(--fs-3); line-height: 1.3; color: var(--ct-t2);
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.wall-cells[data-density="big"] .mp-pcard .mp-card-meta { font-size: var(--fs-2); }
+.screen.small .wall [data-wall].mp-pcard .mp-cell-wrap { border-radius: var(--ct-r-xs); }
+/* 电台格不是「假封面」：台标是商标，没有稳定的官方图片可接，
+   所以这里不做封面，做「频道卡」——品牌色块上叠一圈细细的声波纹理，避免一整片平涂。 */
+.wall [data-wall].mp-rrow .mp-cell-art::before {
+  content: ''; position: absolute; inset: -24%; pointer-events: none;
+  background: repeating-radial-gradient(circle at 82% 118%, var(--ct-a-10) 0 1.5px, rgba(255, 255, 255, 0) 1.5px 24px);
+}
+.wall [data-wall].mp-rrow .mp-rrow-dot { margin: 0; flex: none; }
+/* 密度分级（渲染器按 1 栏边长写 data-density）：
+   tiny = 6/8 栏（48–64pt）。台名在这个尺寸里只能截成「N…」，是噪点不是信息，
+   这一档整组收掉（scrim / 徽标 / 台名），只留缩写大字——与播客墙同密度；
+   正在听的那格改画一圈内描边 + 右下音柱。 */
+.wall-cells[data-density="tiny"] .mp-rrow .mp-cell-wrap::after { display: none; }
+.wall-cells[data-density="tiny"] .mp-rrow .mp-rlogo { display: none; }
+.wall-cells[data-density="tiny"] .mp-rrow .mp-rtext { display: none; }
+.wall-cells[data-density="tiny"] .mp-rrow.on .mp-cell-wrap::after {
+  display: block; inset: 0; height: auto; border-radius: var(--ct-r-xs);
+  background: none; box-shadow: inset 0 0 0 2px var(--accent);
+}
+.screen.small .wall-cells[data-density="tiny"] .mp-rrow.on .mp-cell-wrap::after { border-radius: var(--ct-r-xs); }
+/* mid = 4/5 栏：1 格宽（76–95pt）扣掉徽标只剩 60pt，台名只能截成「ABC Radi…」，
+   同样是噪点 —— 收掉台名只留徽标，2 格宽（≈193pt）放得下整条，跟格子放大一档。 */
+.wall-cells[data-density="mid"] .mp-rrow[data-sp="1"] .mp-rtext { display: none; }
+.wall-cells[data-density="mid"] .mp-rrow[data-sp="1"] .mp-rlogo { left: 5px; bottom: 5px; }
+.wall [data-wall].mp-rrow[data-sp="2"] .mp-rname { font-size: max(10px, calc(11px * var(--wz, 1))); }
+.wall-cells[data-density="mid"] .mp-rrow[data-sp="2"] .mp-rname { font-size: var(--fs-2); }
+/* big = 2/3 栏：整格都是信息位。徽标 + 台名一起放大，台名允许折成两行
+   （191pt 单格扣掉 40pt 徽标只剩 135pt，18 个字符的名称单行怎么都放不下）。 */
+.wall-cells[data-density="big"] .mp-rrow { --rb: 34px; }
+.wall-cells[data-density="big"] .mp-rrow .mp-rlogo { left: 8px; bottom: 8px; }
+.wall-cells[data-density="big"] .mp-rrow .mp-rtext { align-items: flex-end; }
+.wall-cells[data-density="big"] .mp-rrow .mp-rname {
+  /* 字号按档位定值，不再乘 --wz：格子边长已经按档位算进内联宽高，
+     再乘一次会在 2 栏变成 20px 的大字。 */
+  font-size: var(--fs-4);
+  /* 只按空格自然折行（最长的「ABC Radio National」在 135pt 宽下正好两行），
+     不用 line-clamp：clamp 会把 scrollHeight 撑出 clientHeight，门禁按「文字被切」报红。 */
+  white-space: normal; overflow: visible; text-overflow: clip;
+}
+.wall-cells[data-density="big"] .mp-rrow[data-sp="2"] .mp-rname { font-size: var(--fs-5); }
+/* big 档多给一行「现在播的那档」：格子大到能当节目表看，封面墙才有信息量 */
+.wall-cells[data-density="big"] .mp-rrow .mp-rtext { flex-direction: column; align-items: flex-start; gap: 1px; }
+.wall-cells[data-density="big"] .mp-rrow .mp-rnow {
+  display: block; max-width: 100%; font-size: var(--fs-1); line-height: 1.25;
+  color: var(--ct-t2); white-space: normal;
+}
+.wall-cells[data-density="big"] .mp-rrow .mp-rrow-dot { position: absolute; right: -6px; bottom: 2px; }
+/* 正在听：真机行是 .on 底色，墙上换成徽标外一圈薄荷环（格子满铺，底色会变成补丁）；
+   台名让出右下角给音柱。 */
+.wall [data-wall].mp-rrow.on { background: none; }
+.wall [data-wall].mp-rrow.on .mp-rlogo { box-shadow: 0 0 0 2px var(--accent); }
+.wall [data-wall].mp-rrow.on .mp-rtext { right: max(22px, calc(22px * var(--wz, 1))); }
+.screen.small .wall [data-wall] .mp-cell-art { border-radius: var(--ct-r-xs); }
+.screen.small .wall [data-wall].mp-rrow .mp-cell-wrap::after { border-radius: 0 0 var(--ct-r-xs) var(--ct-r-xs); }
+
+/* ---------- 播客库网格 / 列表 ---------- */
+.mp-pgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; padding: 4px 20px 24px; }
+.mp-pcell {
+  display: flex; flex-direction: column; gap: 6px; padding: 0; border: 0; background: none;
+  text-align: left; cursor: pointer; color: inherit; font-family: inherit;
+}
+.mp-cell-wrap { position: relative; width: 100%; aspect-ratio: 1; }
+.mp-cell-art { width: 100%; height: 100%; border-radius: var(--ct-r-md); }
+.mp-cell-badge {
+  position: absolute; top: 7px; right: 7px; min-width: 20px; height: 20px; padding: 0 5px;
+  border-radius: var(--ct-r-sm); background: rgba(0, 0, 0, 0.62); color: var(--ct-t1);
+  font-size: var(--fs-2); font-weight: 700; display: grid; place-items: center;
+}
+.mp-pname { height: 37px; font-size: var(--fs-5); font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mp-pmeta { font-size: var(--fs-3); color: var(--ct-t2); }
+
+/* ---------- 首页 ---------- */
+.mp-hero {
+  flex: none; width: 296px; padding: 14px; border-radius: var(--ct-r-md);
+  background: var(--card); display: flex; flex-direction: column; gap: 12px;
+}
+.screen.small .mp-hero { width: 268px; }
+.mp-hero-top { display: flex; gap: 12px; align-items: center; }
+.mp-hero-art { width: 56px; height: 56px; border-radius: var(--ct-r-sm); flex: none; }
+.mp-hero-txt { flex: 1; min-width: 0; }
+.mp-hero-show { font-size: var(--fs-3); color: var(--ct-t2); display: block; }
+.mp-hero-title { font-size: var(--fs-6); font-weight: 700; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mp-hero-prog { display: flex; align-items: center; gap: 10px; font-size: var(--fs-3); color: var(--ct-t2); }
+.mp-prog { flex: 1; height: 4px; border-radius: 2px; background: var(--ct-a-22); overflow: hidden; }
+.mp-prog > i { display: block; height: 100%; border-radius: 2px; background: var(--ct-t1); }
+.mp-hero-act { display: flex; gap: 8px; }
+.mp-hero-act .mp-btn { flex: 1; }
+
+.mp-qcard {
+  flex: none; width: 132px; padding: 0; border: 0; background: none; cursor: pointer;
+  display: flex; flex-direction: column; gap: 6px; text-align: left; color: inherit; font-family: inherit;
+}
+.mp-ql-art { width: 132px; height: 132px; border-radius: var(--ct-r-md); }
+.mp-q-t { font-size: var(--fs-4); font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mp-q-m { font-size: var(--fs-2); color: var(--ct-t2); }
+
+.mp-week { margin: 0 20px; padding: 15px 16px; border-radius: var(--ct-r-lg); background: var(--card); display: flex; align-items: center; gap: 16px; }
+.mp-week-nums { flex: none; }
+.mp-week-big { font-size: var(--fs-10); font-weight: 800; letter-spacing: var(--ls-tight); line-height: 1; }
+.mp-week-big small { font-size: var(--fs-4); font-weight: 600; margin: 0 6px 0 2px; color: var(--ct-t2); }
+.mp-week-sub { margin-top: 5px; font-size: var(--fs-3); color: var(--ct-t2); }
+.mp-week-bars { flex: 1; display: flex; align-items: flex-end; justify-content: space-between; gap: 4px; height: 50px; }
+.mp-week-bars > div { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.mp-week-bars i { display: block; width: 100%; max-width: 14px; border-radius: 4px; background: var(--ct-a-28); }
+.mp-week-bars i.on { background: var(--accent); }
+.mp-week-bars span { font-size: var(--fs-1); color: var(--ct-t3); }
+
+.mp-rec {
+  flex: none; width: 232px; padding: 14px; border-radius: var(--ct-r-md); background: var(--card);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.mp-rec-top { display: flex; gap: 11px; align-items: center; }
+.mp-rec-art { width: 52px; height: 52px; border-radius: var(--ct-r-sm); flex: none; }
+.mp-rec-txt { flex: 1; min-width: 0; }
+.mp-rec-t { font-size: var(--fs-6); font-weight: 700; line-height: 1.25; }
+.mp-rec-s { font-size: var(--fs-3); color: var(--ct-t2); margin-top: 2px; }
+.mp-rec-d { font-size: var(--fs-3); color: var(--ct-t2); line-height: 1.5; }
+.mp-rec-foot { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-3); color: var(--ct-t2); }
+
+.mp-onboard { margin: 0 20px; padding: 18px; border-radius: var(--ct-r-lg); background: var(--card); }
+.mp-onboard h2 { margin: 0 0 4px; font-size: var(--fs-8); }
+.mp-onboard p { margin: 0 0 14px; font-size: var(--fs-4); color: var(--ct-t2); }
+.mp-steps { display: flex; flex-direction: column; gap: 8px; }
+.mp-step {
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 0; border-radius: var(--ct-r);
+  background: var(--card2); color: inherit; font-family: inherit; text-align: left; cursor: pointer;
+}
+.mp-step-n { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--ct-t1); color: #101014; font-size: var(--fs-4); font-weight: 700; display: grid; place-items: center; }
+.mp-step-t { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.mp-step-t b { font-size: var(--fs-5); }
+.mp-step-t small { font-size: var(--fs-3); color: var(--ct-t2); }
+
+/* ---------- 发现 ---------- */
+.mp-charts { gap: 14px; }
+.mp-chart { flex: none; width: 138px; display: flex; flex-direction: column; }
+.mp-chart-hit { position: relative; display: block; width: 138px; height: 138px; padding: 0; border: 0; background: none; cursor: pointer; }
+.mp-chart-art { width: 100%; height: 100%; border-radius: var(--ct-r-md); }
+/* 序号不进封面：这 14 张是真发行封面，左下角本身就有字标（99% / The Daily），
+   号码压上去会和封面自己的字打架。改成标题行左侧悬挂的小号数字，和章节行的编号同一套。 */
+.mp-rank {
+  position: absolute; left: 0; top: 1px;
+  font-size: var(--fs-3); font-weight: 800; color: var(--ct-t3);
+  font-variant-numeric: tabular-nums; letter-spacing: 0;
+}
+/* 两行定高：标题一行/两行都不影响下面「已订阅」的对齐 */
+.mp-chart-name { position: relative; margin-top: 7px; padding-left: 17px; height: 34px; font-size: var(--fs-4); font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mp-chart-host { font-size: var(--fs-2); color: var(--ct-t2); margin-top: 1px; }
+.mp-chart-sub { margin-top: 6px; }
+.mp-chart-sub .mp-btn { height: 30px; font-size: var(--fs-3); padding: 0 12px; }
+
+.mp-collect { margin: 0 20px 12px; padding: 15px; border-radius: var(--ct-r-lg); background: var(--card); }
+.mp-collect-h { display: flex; gap: 12px; align-items: center; }
+.mp-collect-art { width: 46px; height: 46px; border-radius: var(--ct-r-sm); flex: none; }
+.mp-collect-t { font-size: var(--fs-6); font-weight: 700; }
+.mp-collect-s { font-size: var(--fs-3); color: var(--ct-t2); margin-top: 2px; }
+.mp-collect-b { margin-top: 10px; font-size: var(--fs-4); line-height: 1.55; color: var(--ct-t2); }
+.mp-collect-row { display: flex; gap: 8px; margin-top: 12px; }
+.mp-collect-cell { width: 54px; height: 54px; padding: 0; border: 0; background: none; cursor: pointer; }
+.mp-collect-thumb { width: 100%; height: 100%; border-radius: var(--ct-r-sm); }
+
+/* ---------- 电台 ---------- */
+.mp-live { margin: 0 20px; padding: 16px; border-radius: var(--ct-r-lg); background: var(--card); }
+.mp-live-main { display: flex; gap: 13px; align-items: center; }
+.mp-live-logo { width: 62px; height: 62px; border-radius: 50%; flex: none; }
+.mp-live-text { flex: 1; min-width: 0; }
+.mp-live-kicker { display: flex; align-items: center; font-size: var(--fs-2); font-weight: 700; letter-spacing: var(--ls-wide); color: var(--ct-t2); }
+.mp-live-kicker i { width: 6px; height: 6px; border-radius: 50%; background: var(--ct-live); margin-right: 6px; }
+.mp-live-text h3 { margin: 3px 0 2px; font-size: var(--fs-8); font-weight: 700; letter-spacing: var(--ls-tight); }
+.mp-live-sub { font-size: var(--fs-4); color: var(--ct-t2); }
+.mp-live-bar { height: 3px; margin-top: 14px; border-radius: 2px; background: var(--ct-a-22); overflow: hidden; }
+.mp-live-bar > span { display: block; height: 100%; background: var(--ct-t1); }
+.mp-live-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; font-size: var(--fs-3); color: var(--ct-t2); }
+.mp-live-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 16px;
+  border: 0; border-radius: var(--ct-r-pill); background: var(--ct-t1); color: #101014;
+  font-family: inherit; font-size: var(--fs-5); font-weight: 600; cursor: pointer;
+}
+.mp-live-btn .mp-ic { width: var(--icon-1); height: var(--icon-1); }
+.mp-live-skel { height: 150px; margin: 0 20px; border-radius: var(--ct-r-lg); }
+
+.mp-radio-list { display: flex; flex-direction: column; }
+.mp-rrow {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 10px 20px; border: 0; background: none; text-align: left; cursor: pointer;
+  color: inherit; font-family: inherit;
+}
+.mp-rlogo { width: 48px; height: 48px; border-radius: 50%; flex: none; }
+.mp-rtext { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mp-rname { font-size: var(--fs-6); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-rprog { font-size: var(--fs-3); color: var(--ct-t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-rmeta { font-size: var(--fs-2); color: var(--ct-t3); }
+.mp-rchev { flex: none; color: var(--ct-t3); display: flex; }
+.mp-rchev .mp-ic { width: var(--icon-2); height: var(--icon-2); }
+.mp-rstar { font-style: normal; color: var(--accent); margin-left: 5px; font-size: var(--fs-3); }
+.mp-rrow.on { background: var(--ct-a-06); }
+/* 正在播的红点：宿主 player-mobile.css 5065 已有一条（真机 .mp-rrow-dot），
+   这里复制给演示板；搬进主题时可以删掉——应用自己就有。 */
+.mp-rrow-dot {
+  display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--ct-danger); vertical-align: 1px;
+  animation: mp-live-pulse 1.6s ease-in-out infinite;
+}
+@keyframes mp-live-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
+
+/* ---------- 节目页 / 单集页 ---------- */
+.bleed { position: absolute; top: 0; left: 0; right: 0; height: 210px; }
+/* 封面底纹到 268 就断，会留下一条横贯整屏的硬边；用 mask 让最后 40% 渐隐，
+   底下的整屏染色接着走，看不出「一块图结束」。电台的 .st 不套（圆形台标会被切） */
+.bleed:not(.st) { -webkit-mask-image: linear-gradient(180deg, #000 0, #000 58%, transparent 100%); mask-image: linear-gradient(180deg, #000 0, #000 58%, transparent 100%); }
+.bleed.st { -webkit-mask-image: none; mask-image: none; }
+.bleed .mp-podart, .bleed .cover, .bleed .rs-logo { width: 100%; height: 100%; border-radius: 0; }
+/* 真封面铺顶不能原图拉伸：1:1 方图铺 390×400 等于放大 2.8 倍，
+   字被撑成巨幅、边缘还发虚。改成「封面当底纹」——放大 1.3 再 blur 26，
+   颜色仍然来自这张封面，标题压在上面清晰可读。 */
+.bleed .cover.has-art .cover-img { filter: blur(26px) saturate(120%); transform: scale(1.3); }
+.bleed .cover::after, .bleed .rs-logo::after {
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 40%, var(--ct-tint) 100%);
+  opacity: 1;
+}
+/* 亮封面（如黄底海报）铺顶时会把状态栏和白钮冲掉：顶段压一层深纱，\n   越往下越透明，到遮罩渐隐处正好接上整屏染色 */
+.bleed:not(.st)::after { content: ''; position: absolute; inset: 0; z-index: 2; pointer-events: none; background: linear-gradient(180deg, rgba(4, 8, 12, 0.5) 0, rgba(4, 8, 12, 0.16) 52%, transparent 78%); }
+.screen.small .bleed { height: 170px; }
+.bleed.st { height: 360px; display: grid; place-items: center; }
+.bleed.st .rs-logo { width: 188px; height: 188px; border-radius: 50%; --fs: 42; box-shadow: 0 34px 60px -26px rgba(0, 0, 0, 0.75); }
+.bleed.st .rs-logo::after { background: none; }
+.screen.small .bleed.st { height: 280px; }
+.screen.small .bleed.st .rs-logo { width: 148px; height: 148px; }
+
+.show-top { position: absolute; z-index: 20; top: 56px; left: 16px; right: 16px; display: flex; justify-content: space-between; }
+.show-scroll { position: absolute; inset: 0; padding: 128px 0 120px; overflow-y: auto; scrollbar-width: none; }
+.show-scroll::-webkit-scrollbar { display: none; }
+.show-scroll.st { padding-top: 290px; }
+.screen.small .show-scroll { padding-top: 112px; }
+.screen.small .show-scroll.st { padding-top: 216px; }
+
+.mp-podhead { display: flex; gap: 12px; padding: 0 20px; }
+.mp-podartbox { flex: none; width: 84px; height: 84px; border-radius: var(--ct-r-md); cursor: pointer; }
+.mp-podhead .mp-podart { width: 84px; height: 84px; border-radius: var(--ct-r-md); flex: none; box-shadow: 0 10px 22px -12px rgba(0, 0, 0, 0.7); }
+.mp-podtext { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.mp-podtext h2 { margin: 0; font-size: var(--fs-8); font-weight: 800; letter-spacing: var(--ls-tight); line-height: 1.16; }
+.mp-podmeta { margin-top: 4px; font-size: var(--fs-4); color: var(--ct-t2); }
+.mp-podacts { display: flex; gap: 6px; margin-top: 10px; }
+/* 节目页两枚主按钮放回封面右侧那栏（真机的排法）：一屏能多让出 44pt 给单集列表。
+   封面只有 84pt，两枚按钮放进栏里正好把栏撑满，不会再像 400pt 时代那样「浮在渐变边上」。 */
+.podacts-row { padding: 0; margin: 8px 0 0; }
+.podacts-row .mp-btn { flex: 1; height: 32px; padding: 0 10px; font-size: var(--fs-4); }
+.mp-poddesc { margin: 14px 20px 0; font-size: var(--fs-5); line-height: 1.6; color: var(--ct-t2); }
+.mp-podmore { margin: 6px 20px 0; padding: 0; border: 0; background: none; color: var(--accent); font-family: inherit; font-size: var(--fs-4); cursor: pointer; }
+/* 芯片行允许横滑，右侧留渐隐，别让最后一枚被硬切 */
+.mp-podchips { margin-top: 10px; padding-bottom: 2px; -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 24px), transparent); }
+.mp-podchips .mp-chip { height: 30px; padding: 0 13px; font-size: var(--fs-4); }
+
+/* 单集列表按「卡」排（真机 mp-epcard 是 surface 卡），但压到 12pt 圆角 / 8pt 间距 / 10pt 内边距：
+   一屏至少能看到 3 整张 + 第 4 张开头，低于这个密度就不像「节目页」而像「播放页」。 */
+.mp-eplist { display: flex; flex-direction: column; gap: 8px; padding: 0 20px 28px; }
+.mp-epcard { position: relative; padding: 10px 12px; border-radius: var(--ct-r-md); background: var(--card); cursor: pointer; }
+.mp-epcard[data-on="1"] { box-shadow: inset 0 0 0 1px var(--ct-a-22); }
+/* 元信息一行到底：时间 · 时长 + 两枚小旗（有文字稿 / 已听完），不再单独占一整行 badge */
+.mp-epmeta { display: flex; align-items: center; gap: 6px; font-size: var(--fs-3); color: var(--ct-t3); }
+.mp-epflag { flex: none; padding: 1px 6px; border-radius: var(--ct-r-2xs); background: var(--ct-a-10); font-size: var(--fs-2); font-weight: 600; color: var(--ct-t2); }
+.mp-epflag.dim { background: none; padding: 0; color: var(--ct-t3); }
+.mp-eptitle { margin: 3px 0 0; font-size: var(--fs-6); font-weight: 600; line-height: 1.36; }
+.mp-epbadges { display: flex; gap: 6px; flex-wrap: wrap; }
+.mp-badge { padding: 2px 8px; border-radius: var(--ct-r-xs); background: var(--ct-a-14); font-size: var(--fs-2); font-weight: 600; color: var(--ct-t2); }
+.mp-epprog { height: 2px; margin-top: 7px; border-radius: 1px; background: var(--ct-a-22); }
+.mp-epprog > i { display: block; height: 100%; background: var(--ct-t1); }
+.mp-epacts { display: flex; align-items: center; gap: 6px; margin-top: 7px; }
+.mp-epbtn {
+  display: inline-flex; align-items: center; gap: 5px; height: 29px; padding: 0 12px;
+  border: 0; border-radius: var(--ct-r-pill); font-family: inherit; font-size: var(--fs-4); font-weight: 600; cursor: pointer;
+}
+.mp-epbtn.play { background: var(--ct-t1); color: #101014; }
+.mp-epbtn.soft { background: var(--ct-a-14); color: var(--ct-t1); }
+.mp-epbtn .mp-ic { width: var(--icon-1); height: var(--icon-1); }
+.mp-epmore { margin-left: auto; width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; color: var(--ct-t2); display: grid; place-items: center; cursor: pointer; }
+.mp-epmore .mp-ic { width: var(--icon-3); height: var(--icon-3); }
+.mp-epcard > .eq { position: absolute; right: 12px; top: 11px; }
+
+.mp-eph { display: grid; place-items: center; padding: 66px 0 0; }
+.mp-epart { width: 132px; height: 132px; border-radius: var(--ct-r-md); }
+/* 单集页标题：选择器必须带一个类前缀。演示板 `board.css` 的 `.board h1`（0,1,1）会压过
+   单类名规则（0,1,0），标题会被渲染成 46px 的演示板大标题，3 行把播放键挤到屏幕中间。 */
+.screen .mp-ephead { margin: 16px 20px 0; font-size: var(--fs-8); font-weight: 800; letter-spacing: var(--ls-tight); line-height: 1.25; text-align: center; }
+.mp-epsub { margin: 7px 20px 0; font-size: var(--fs-4); color: var(--ct-t2); text-align: center; }
+.mp-epbig { display: flex; gap: 10px; padding: 18px 20px 0; }
+.mp-epchips { display: flex; gap: 8px; padding: 14px 20px 0; overflow-x: auto; scrollbar-width: none; }
+.mp-epchips::-webkit-scrollbar { display: none; }
+
+.mp-chapters { display: flex; flex-direction: column; }
+.mp-chap {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 11px 0; border: 0; border-top: 1px solid var(--line2); background: none;
+  text-align: left; cursor: pointer; color: inherit; font-family: inherit;
+}
+.mp-chap:first-child { border-top: 0; }
+.mp-chap-num { flex: none; width: 24px; font-size: var(--fs-4); font-weight: 700; color: var(--ct-t3); }
+/* 电台节目单的左列是「05:00」这种钟点，不是序号：24pt 的盒子装不下，内容会溢出盖到节目名上
+   （实测「05:00Early Birds」粘在一起）；宽度按钟点给，并让数字等宽。 */
+.mp-chap-num.num { width: 38px; font-variant-numeric: tabular-nums; letter-spacing: var(--ls-tight); }
+.mp-chap-name { flex: 1; min-width: 0; font-size: var(--fs-6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-chap-time { flex: none; font-size: var(--fs-3); color: var(--ct-t3); font-variant-numeric: tabular-nums; }
+.mp-chap.on .mp-chap-name { font-weight: 700; }
+.mp-chap.done { opacity: 0.45; }
+.mp-chap.empty { cursor: default; color: var(--ct-t3); }
+
+.mp-tx { display: flex; flex-direction: column; gap: 12px; }
+.mp-txline { display: flex; flex-direction: column; gap: 3px; }
+.mp-txq { font-size: var(--fs-6); line-height: 1.5; }
+.mp-txzh { font-size: var(--fs-4); line-height: 1.5; color: var(--ct-t2); }
+.mp-shownotes { font-size: var(--fs-5); line-height: 1.65; color: var(--ct-t2); }
+
+/* 电台详情：rs-*（真机 20-radio.js） */
+.rs-name { margin: 0 20px; font-size: var(--fs-9); font-weight: 800; letter-spacing: var(--ls-tight); text-align: center; }
+.rs-meta { margin: 6px 20px 0; font-size: var(--fs-4); color: var(--ct-t2); text-align: center; }
+.rs-text { margin: 12px 20px 0; font-size: var(--fs-5); line-height: 1.6; color: var(--ct-t2); text-align: center; }
+.show-scroll.st .mp-podacts { padding: 0 20px; }
+.show-scroll.st .mp-chapters { padding: 0 20px 20px; }
+
+/* ---------- 播放封面页：#mtPlayerCover ---------- */
+.mt-pcover {
+  position: absolute; z-index: 40; inset: 0; padding: 58px 24px 28px;
+  display: flex; flex-direction: column;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.18) 0%, rgba(0, 0, 0, 0.42) 100%);
+}
+.mt-pc-grab { display: flex; align-items: center; justify-content: space-between; }
+.mt-pc-close, .mt-pc-more {
+  width: 38px; height: 38px; border: 0; border-radius: 50%; background: var(--ct-a-14);
+  color: var(--ct-t1); display: grid; place-items: center; cursor: pointer;
+}
+.mt-pc-close .mp-ic, .mt-pc-more .mp-ic { width: var(--icon-4); height: var(--icon-4); }
+.mt-pc-kicker { font-size: var(--fs-3); font-weight: 700; letter-spacing: var(--ls-wide); color: var(--ct-t2); }
+.mt-pc-artbox { margin: 22px auto 0; width: 100%; max-width: 318px; aspect-ratio: 1; cursor: pointer; }
+.mt-pc-artbox .mt-pc-art, .mt-pc-artbox .cover, .mt-pc-artbox .mp-live-logo { width: 100%; height: 100%; border-radius: var(--ct-r-lg); }
+.mt-pc-artbox .mp-live-logo { border-radius: 50%; }
+#mtPcTitle { margin: 20px 0 0; font-size: var(--fs-8); font-weight: 800; letter-spacing: var(--ls-tight); line-height: 1.2; cursor: pointer; }
+.mt-pc-show { margin-top: 5px; font-size: var(--fs-5); color: var(--ct-t2); }
+.mt-pc-seek { margin-top: 18px; padding: 8px 0; cursor: pointer; touch-action: none; }
+.mt-pc-track { position: relative; height: 5px; border-radius: 3px; background: var(--ct-a-22); }
+#mtPcFill { display: block; height: 100%; border-radius: 3px; background: var(--ct-t1); }
+.mt-pc-knob {
+  position: absolute; top: 50%; translate: -50% -50%; width: 13px; height: 13px; border-radius: 50%;
+  background: var(--ct-t1); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+.mt-pc-times { display: flex; justify-content: space-between; margin-top: 7px; font-size: var(--fs-3); color: var(--ct-t2); font-variant-numeric: tabular-nums; }
+.mt-pc-ctl { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; padding: 0 8px; }
+.mt-pc-btn {
+  min-width: 44px; height: 44px; padding: 0 8px; border: 0; border-radius: var(--ct-r-lg); background: none;
+  color: var(--ct-t1); font-family: inherit; font-size: var(--fs-5); font-weight: 700; cursor: pointer;
+  display: grid; place-items: center;
+}
+.mt-pc-btn .mp-ic { width: var(--icon-5); height: var(--icon-5); }
+.mt-pc-btn.skip { font-size: var(--fs-4); font-variant-numeric: tabular-nums; }
+.mt-pc-play {
+  width: 66px; height: 66px; border: 0; border-radius: 50%; background: var(--ct-t1); color: #101014;
+  display: grid; place-items: center; cursor: pointer;
+}
+.mt-pc-play .mp-ic { width: var(--icon-5); height: var(--icon-5); fill: currentColor; stroke: none; grid-area: 1 / 1; }
+.mt-pc-play .i-pause { display: none; }
+.mt-pc-play.playing .i-play { display: none; }
+.mt-pc-play.playing .i-pause { display: block; }
+.mt-pc-chips { display: flex; gap: 8px; margin-top: 16px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.mt-pc-chips::-webkit-scrollbar { display: none; }
+.mt-pc-chips .mp-chip { flex-direction: column; gap: 3px; height: 54px; min-width: 62px; padding: 7px 10px; border-radius: var(--ct-r-md); font-size: var(--fs-2); }
+.mt-pc-chips .mp-chip .mp-ic { width: var(--icon-4); height: var(--icon-4); }
+/* 播放页芯片浮层：真机 mtPcSheet 的结构（.mt-pcs > .mt-pcs-scrim + .mt-pcs-panel > h3 + .mt-pcs-row）。
+   几何归这里，玻璃底归 theme.css（它已经把 .mt-pcs-panel 收进「一层玻璃」那一组）。 */
+.mt-pcs { position: absolute; inset: 0; z-index: 60; display: flex; align-items: flex-end; }
+.mt-pcs-scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.42); }
+.mt-pcs-panel {
+  position: relative; width: 100%; max-height: 72%; overflow-y: auto; scrollbar-width: none;
+  padding: 6px 8px 34px; border-radius: var(--ct-r-lg) var(--ct-r-lg) 0 0;
+}
+.mt-pcs-panel::-webkit-scrollbar { display: none; }
+.mt-pcs-panel h3 { margin: 12px 14px 4px; font-size: var(--fs-4); font-weight: 600; color: var(--ct-t3); letter-spacing: var(--ls-none); }
+.mt-pcs-row {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 52px;
+  padding: 0 14px; border: 0; background: none; border-radius: var(--ct-r-md);
+  font: inherit; font-size: var(--fs-6); font-weight: 400; color: var(--ct-t1); text-align: left; cursor: pointer;
+}
+.mt-pcs-row:active { background: var(--ct-a-10); }
+.mt-pcs-row.on { color: var(--accent); font-weight: 600; }
+.mt-pcs-row i { font-style: normal; font-size: var(--fs-3); color: var(--accent); }
+
+/* ---------- 阅读页：.mt-rd ---------- */
+.mt-rd { position: absolute; inset: 0; z-index: 35; display: flex; flex-direction: column; padding: 54px 0 0; }
+.mt-rd-top { display: flex; align-items: center; gap: 6px; padding: 0 14px 10px; }
+.mt-rd-ib {
+  width: 36px; height: 36px; border: 0; border-radius: 50%; background: none;
+  color: var(--ct-t1); display: grid; place-items: center; cursor: pointer; flex: none;
+}
+.mt-rd-ib .mp-ic { width: var(--icon-4); height: var(--icon-4); }
+.mt-rd-title { flex: 1; min-width: 0; padding: 0 4px; font-size: var(--fs-6); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mt-rd-tabs { display: flex; gap: 4px; padding: 0 14px 10px; overflow-x: auto; scrollbar-width: none; }
+.mt-rd-tabs::-webkit-scrollbar { display: none; }
+.mt-rd-tab {
+  flex: none; height: 32px; padding: 0 13px; border: 0; border-radius: var(--ct-r-pill);
+  background: var(--ct-a-10); color: var(--ct-t2);
+  font-family: inherit; font-size: var(--fs-4); font-weight: 600; cursor: pointer;
+}
+.mt-rd-tab.on { background: var(--ct-t1); color: #101014; }
+.mt-rd-panel { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 20px 20px; scrollbar-width: none; }
+.mt-rd-panel::-webkit-scrollbar { display: none; }
+.mt-rd-list { display: flex; flex-direction: column; }
+.mt-rd-item {
+  display: flex; align-items: flex-start; gap: 12px; width: 100%;
+  padding: 12px 0; border: 0; border-top: 1px solid var(--line2); background: none;
+  text-align: left; cursor: pointer; color: inherit; font-family: inherit;
+}
+.mt-rd-item:first-child { border-top: 0; }
+.mt-rd-ic { flex: none; width: 26px; height: 26px; display: grid; place-items: center; color: var(--ct-t2); font-size: var(--fs-3); font-weight: 700; }
+.mt-rd-ic .mp-ic { width: var(--icon-3); height: var(--icon-3); }
+.mt-rd-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.mt-rd-t { font-size: var(--fs-6); font-weight: 600; line-height: 1.4; }
+.mt-rd-s { font-size: var(--fs-4); line-height: 1.5; color: var(--ct-t2); }
+.mt-rd-d { font-size: var(--fs-3); color: var(--ct-t3); }
+
+/* 书签 / 笔记引用卡：真机 mtNoteCard → .mp-ncard（player-mobile.css 6346 起）。
+   宿主是白底 + 阴影；这里换成一层薄玻璃 + 薄荷竖条引用。 */
+.mp-ncard {
+  margin: 0 20px 10px; padding: 14px; border-radius: var(--ct-r-lg);
+  background: var(--ct-a-10);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 4px 14px rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+}
+.mp-ncard:active { background: var(--ct-a-14); }
+.mp-nc-q {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: var(--fs-6); line-height: 1.5; color: var(--ct-t1);
+  padding-left: 12px; border-left: 2.5px solid var(--accent);
+}
+.mp-nc-line { margin-top: 6px; padding-left: 14.5px; font-size: var(--fs-4); line-height: 1.5; color: var(--ct-t2); }
+.mp-nc-f { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: var(--fs-3); color: var(--ct-t3); }
+.mp-nc-f .mp-ic { width: var(--icon-1); height: var(--icon-1); }
+
+/* 歌词行：类名走真机 .tl-line / .tl-word / .tl-label（07-routes-pages.js tileLyricHTML）。
+   真机行状态是 tl-prev / tl-cur / tl-next 三档，词状态是 on / past（不是 active）；
+   原型多出的 d2–d4 距离档与 .tl-en / .tl-zh 双语行是原型决策（见 CONTRACT §5）。 */
+.lyr { flex: 1; min-height: 0; overflow: hidden; padding: 6px 24px 0; display: flex; flex-direction: column; gap: 4px; }
+.tl-line {
+  display: flex; flex-direction: column; gap: 4px; width: 100%;
+  padding: 7px 0; border: 0; background: none; text-align: left; cursor: pointer;
+  color: var(--ct-t4); font-family: inherit;
+  transition: color 0.32s ease, filter 0.32s ease, font-size 0.32s ease;
+}
+.tl-en { font-size: var(--fs-8); font-weight: 700; line-height: 1.32; letter-spacing: var(--ls-tight); }
+.tl-zh { font-size: var(--fs-5); line-height: 1.45; color: inherit; opacity: 0.8; }
+.screen.small .tl-en { font-size: var(--fs-7); }
+.tl-line.tl-cur { color: var(--ct-t1); }
+.tl-line.tl-cur .tl-en { font-size: var(--fs-9); }
+.screen.small .tl-line.tl-cur .tl-en { font-size: var(--fs-8); }
+.tl-line.tl-prev { color: var(--ct-t3); }
+.tl-line.tl-next { color: var(--ct-t2); }
+.tl-line.tl-next.d2 { color: var(--ct-t3); filter: blur(0.5px); }
+.tl-line.tl-next.d3 { color: var(--ct-t4); filter: blur(1.1px); }
+.tl-line.tl-next.d4 { color: var(--ct-t4); filter: blur(1.8px); }
+.tl-word { color: var(--ct-t3); transition: color 0.18s ease; }
+.tl-word.past { color: var(--ct-t1); }
+.tl-word.on { color: var(--accent); }
+.tl-word.pending { color: var(--ct-t3); }
+
+/* ---------- mini 播放条（真机 base.html 的 #miniPlayer） ----------
+   阅读页的运输键。真机结构：
+   .mini-player > .mini-main > .mini-cover / .mini-info(strong + small) / .mini-controls / .mini-track */
+.mini-player {
+  position: absolute; z-index: 45; left: 12px; right: 12px; bottom: 22px;
+  padding: 8px 10px 9px; border-radius: var(--ct-r-lg);
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-3);
+}
+.mini-main { display: flex; align-items: center; gap: 10px; }
+.mini-cover { flex: none; width: 40px; height: 40px; cursor: pointer; }
+.mini-cover .mini-cover-art { width: 100%; height: 100%; border-radius: 50%; }
+.mini-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; cursor: pointer; }
+.mini-info strong { font-size: var(--fs-5); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-info small { font-size: var(--fs-3); color: var(--ct-t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-controls { flex: none; display: flex; align-items: center; gap: 2px; }
+.mini-step, .mini-back15, .mini-play {
+  width: 34px; height: 34px; border: 0; border-radius: 50%; background: none; padding: 0;
+  display: grid; place-items: center; color: var(--ct-t1); cursor: pointer;
+}
+.mini-play { width: 38px; height: 38px; background: var(--ct-a-22); }
+.mini-step .mp-ic, .mini-back15 .mp-ic, .mini-play .mp-ic { width: var(--icon-3); height: var(--icon-3); fill: currentColor; stroke: none; }
+.mini-back15 .mp-ic { fill: none; stroke: currentColor; stroke-width: 1.8; }
+.mini-play .i-pause { display: none; }
+.mini-play.playing .i-play { display: none; }
+.mini-play.playing .i-pause { display: block; }
+.mini-track { flex: none; width: 62px; display: flex; flex-direction: column; gap: 3px; }
+.mini-track .progress { height: 3px; border-radius: 2px; background: var(--ct-a-22); overflow: hidden; }
+.mini-track .progress i { display: block; height: 100%; border-radius: 2px; background: var(--ct-t1); }
+.mini-track small { font-size: var(--fs-1); color: var(--ct-t3); text-align: right; }
+
+/* ---------- 直播播放页 ---------- */
+.lv { position: absolute; inset: 0; z-index: 40; padding: 58px 24px 30px; display: flex; flex-direction: column; align-items: center; }
+/* 子项一律不收缩：屏矮（360×640）时多出来的内容不能把圆角关闭钮压成 38×24
+   （触摸门禁 32pt，实测被压到 24 就报 small）。 */
+.lv > * { flex: none; }
+.lv > .mt-pc-close { align-self: flex-start; }
+.lv-art { position: relative; margin-top: 30px; width: 188px; height: 188px; }
+.lv-art .mp-live-logo { width: 100%; height: 100%; border-radius: 50%; --fs: 44; }
+.lv-pulse {
+  position: absolute; inset: -10px; border-radius: 50%; border: 1.5px solid var(--ct-a-28);
+  animation: ct-pulse 2.4s ease-out infinite;
+}
+.lv-pulse.d2 { animation-delay: 1.2s; }
+@keyframes ct-pulse { 0% { transform: scale(0.94); opacity: 0.9; } 100% { transform: scale(1.22); opacity: 0; } }
+.lv-kicker { margin-top: 26px; font-size: var(--fs-3); font-weight: 700; letter-spacing: var(--ls-wide); color: var(--ct-t2); }
+.lv-title { margin: 8px 0 0; font-size: var(--fs-9); font-weight: 800; letter-spacing: var(--ls-tight); text-align: center; }
+.lv-sub { margin-top: 5px; font-size: var(--fs-5); color: var(--ct-t2); }
+.lv .mp-live-bar { width: 100%; margin-top: 22px; }
+.lv .mt-pc-times { width: 100%; }
+.lv-next { margin-top: 12px; font-size: var(--fs-4); color: var(--ct-t2); }
+/* 直播页的「随后三档」：只占住中间那块空白，不做分隔线（整页是一层染色的底） */
+.lv-sched { width: 100%; max-width: 320px; margin-top: 26px; display: flex; flex-direction: column; gap: 2px; }
+.lv-sched-row { display: flex; align-items: center; gap: 12px; padding: 7px 12px; border-radius: var(--ct-r-sm); }
+.lv-sched-row .num { flex: none; width: 42px; font-size: var(--fs-3); font-weight: 700; color: var(--ct-t3); font-variant-numeric: tabular-nums; }
+.lv-sched-name { flex: 1; min-width: 0; font-size: var(--fs-4); color: var(--ct-t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 360×640：整页内容比 390×844 高，得把台标与间距各收一档，
+   否则「随后三档」会把底部三颗键挤出屏幕（实测 body 695 > 640）。 */
+.screen.small .lv { padding: 50px 20px 22px; }
+.screen.small .lv-art { width: 150px; height: 150px; margin-top: 14px; }
+.screen.small .lv-kicker { margin-top: 16px; }
+.screen.small .lv-title { font-size: var(--fs-8); }
+.screen.small .lv .mp-live-bar { margin-top: 14px; }
+.screen.small .lv-sched { margin-top: 14px; }
+.screen.small .lv-sched-row { padding: 5px 10px; }
+.lv .mt-pc-ctl { width: 100%; margin-top: auto; }
+
+/* ---------- 搜索：ms-* ---------- */
+.ms-top { display: flex; align-items: center; gap: 8px; padding: 56px 16px 12px; }
+.ms-back, .ms-cancel {
+  flex: none; height: 38px; min-width: 38px; border: 0; background: none; color: var(--ct-t1);
+  font-family: inherit; font-size: var(--fs-6); cursor: pointer; display: grid; place-items: center;
+}
+.ms-back { width: 38px; border-radius: 50%; background: var(--glass); }
+.ms-back .mp-ic { width: var(--icon-4); height: var(--icon-4); }
+.ms-field { flex: 1; }
+.ms-chips { padding-top: 0; }
+.ms-label { padding: 16px 20px 8px; font-size: var(--fs-3); font-weight: 700; letter-spacing: var(--ls-wide); color: var(--ct-t3); }
+.ms-row { display: flex; align-items: center; gap: 10px; padding: 4px 20px; }
+.ms-clock { flex: none; color: var(--ct-t3); display: grid; place-items: center; }
+.ms-clock .mp-ic { width: var(--icon-3); height: var(--icon-3); }
+.ms-term { flex: 1; min-width: 0; padding: 9px 0; border: 0; background: none; text-align: left; color: var(--ct-t1); font-family: inherit; font-size: var(--fs-6); cursor: pointer; }
+.ms-x { flex: none; width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; color: var(--ct-t3); font-size: var(--fs-7); cursor: pointer; }
+.ms-hint { padding: 8px 20px; font-size: var(--fs-5); color: var(--ct-t3); }
+.ms-trychips { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px; }
+.ms-results { padding-bottom: 20px; }
+
+/* ---------- 队列：mp-q* ---------- */
+.mp-qnow { display: flex; align-items: center; gap: 12px; margin: 0 20px; padding: 13px 14px; border-radius: var(--ct-r-lg); }
+.mp-ql-now { width: 44px; height: 44px; border-radius: var(--ct-r-sm); flex: none; }
+.mp-qnow-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mp-qnow-kicker { font-size: var(--fs-2); font-weight: 700; letter-spacing: var(--ls-wide); color: var(--accent); }
+.mp-qnow-text b { font-size: var(--fs-6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-qnow-play { flex: none; width: 38px; height: 38px; border: 0; border-radius: 50%; background: var(--ct-t1); color: #101014; display: grid; place-items: center; cursor: pointer; }
+.mp-qnow-play .mp-ic { width: var(--icon-2); height: var(--icon-2); }
+.mp-lrows { display: flex; flex-direction: column; }
+.mp-qrow { display: flex; align-items: center; gap: 10px; padding: 9px 20px; }
+/* 拖动把手的可点面积按 32×32 给，图标本身还是 16px（真机 check_mobile_ui.mjs 也量这个） */
+.mp-qdrag { flex: none; width: 32px; min-height: 32px; color: var(--ct-t3); cursor: grab; display: grid; place-items: center; touch-action: none; }
+.mp-qdrag .mp-ic { width: var(--icon-2); height: var(--icon-2); }
+.mp-qrow .mp-ql-art { width: 44px; height: 44px; border-radius: var(--ct-r-sm); flex: none; }
+.mp-qtext { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; color: inherit; font-family: inherit; }
+.mp-qname { font-size: var(--fs-5); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-qmeta { font-size: var(--fs-3); color: var(--ct-t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-qx { flex: none; width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; color: var(--ct-t3); display: grid; place-items: center; cursor: pointer; }
+.mp-qx .mp-ic { width: var(--icon-2); height: var(--icon-2); }
+.mp-qnote { display: flex; gap: 9px; margin: 14px 20px 0; padding: 13px 15px; border-radius: var(--ct-r); background: var(--card2); font-size: var(--fs-4); line-height: 1.6; color: var(--ct-t2); }
+.mp-qnote .mp-ic { width: var(--icon-3); height: var(--icon-3); flex: none; margin-top: 1px; }
+.mp-qnote-handle { display: inline-block; vertical-align: -3px; font-style: normal; }
+.mp-qnote-handle .mp-ic { width: var(--icon-1); height: var(--icon-1); margin: 0; }
+
+/* ---------- 统计：st-* ---------- */
+.st-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 58px 20px 4px; }
+.st-tile { padding: 14px 12px; border-radius: var(--ct-r-lg); background: var(--card); text-align: center; }
+.st-tile b { display: block; font-size: var(--fs-9); font-weight: 800; letter-spacing: var(--ls-tight); line-height: 1; }
+.st-tile b small { font-size: var(--fs-3); font-weight: 600; margin-left: 2px; color: var(--ct-t2); }
+.st-tile span { display: block; margin-top: 6px; font-size: var(--fs-3); color: var(--ct-t2); }
+.st-shows { display: flex; flex-direction: column; gap: 11px; padding: 0 20px; }
+.st-show { display: flex; align-items: center; gap: 10px; }
+.st-show-name { flex: none; width: 96px; font-size: var(--fs-4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-show-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--ct-a-14); overflow: hidden; }
+.st-show-bar > i { display: block; height: 100%; border-radius: 3px; background: var(--ct-t1); }
+/* 时长列要放下「1 小时 9 分」：46pt 只够「9 分钟」，宽度让给内容并按内容靠右对齐 */
+.st-show-h { flex: none; min-width: 46px; white-space: nowrap; text-align: right; font-size: var(--fs-3); color: var(--ct-t2); font-variant-numeric: tabular-nums; }
+.st-week { display: flex; align-items: flex-end; gap: 6px; padding: 0 20px; height: 108px; }
+.st-day {
+  flex: 1; height: 100%; padding: 0; border: 0; background: none; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px;
+  color: inherit; font-family: inherit;
+}
+.st-day-bar { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.st-day-bar > i { display: block; width: 100%; max-width: 16px; border-radius: var(--ct-r-2xs); background: var(--ct-a-22); }
+.st-day-bar > i.on { background: var(--ct-t1); }
+.st-day small { font-size: var(--fs-2); color: var(--ct-t3); }
+.st-day.today small { color: var(--ct-t2); font-weight: 700; }
+.st-day.sel small { color: var(--accent); font-weight: 700; }
+.st-day.sel .st-day-bar > i { background: var(--accent); }
+.st-detail { margin: 12px 20px 0; padding: 14px; border-radius: var(--ct-r); background: var(--card); }
+.st-detail-h { font-size: var(--fs-4); font-weight: 700; margin-bottom: 8px; }
+.st-detail-row { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; font-size: var(--fs-4); }
+.st-detail-t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-detail-s { flex: none; color: var(--ct-t2); font-variant-numeric: tabular-nums; }
+.st-detail .mp-btn { margin-top: 8px; }
+.st-year { display: flex; gap: 10px; padding: 0 20px 20px; overflow-x: auto; scrollbar-width: none; }
+.st-year::-webkit-scrollbar { display: none; }
+.st-ycard { flex: none; width: 168px; padding: 14px; border-radius: var(--ct-r-lg); background: var(--card); }
+.st-y-m { font-size: var(--fs-3); font-weight: 700; color: var(--ct-t2); }
+.st-y-b { margin-top: 5px; font-size: var(--fs-10); font-weight: 800; letter-spacing: var(--ls-tight); line-height: 1; }
+.st-y-b small { font-size: var(--fs-3); font-weight: 600; margin-left: 2px; color: var(--ct-t2); }
+.st-y-l { margin-top: 7px; font-size: var(--fs-3); line-height: 1.5; color: var(--ct-t2); }
+
+/* ---------- 设置：mp-set* ---------- */
+.mp-setlist { margin: 0 20px; border-radius: var(--ct-r-lg); background: var(--card); overflow: hidden; }
+.mp-setrow {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 12px 14px; border: 0; border-top: 1px solid var(--line2); background: none;
+  text-align: left; cursor: pointer; color: inherit; font-family: inherit;
+}
+.mp-setrow:first-child { border-top: 0; }
+.mp-icbox { flex: none; width: 32px; height: 32px; border-radius: var(--ct-r-sm); background: var(--ct-a-14); display: grid; place-items: center; }
+.mp-icbox .mp-ic { width: var(--icon-3); height: var(--icon-3); }
+.mp-setname { flex: 1; font-size: var(--fs-6); }
+.mp-setval { flex: none; font-size: var(--fs-4); color: var(--ct-t2); }
+.mp-setchev { flex: none; color: var(--ct-t3); display: grid; place-items: center; }
+.mp-setchev .mp-ic { width: var(--icon-2); height: var(--icon-2); }
+.mp-setnote { margin: 14px 20px 0; padding: 13px 15px; border-radius: var(--ct-r); background: var(--card2); font-size: var(--fs-4); line-height: 1.6; color: var(--ct-t2); }
+/* 分组页：顶部一排水芯片（点哪组跳哪组），一行「设置 · 播放」标出当前组 */
+.mp-setanchors { padding: 2px 20px 6px; -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 20px, #000 calc(100% - 26px), transparent); mask-image: linear-gradient(90deg, transparent 0, #000 20px, #000 calc(100% - 26px), transparent); }
+.mp-setpane-title { margin: 2px 20px 8px; font-size: var(--fs-3); font-weight: 700; letter-spacing: var(--ls-wide); color: var(--ct-t3); }
+/* 开关：只有长相和 data-on，行为在 delegate（S.tog） */
+.sw { position: relative; flex: none; width: 44px; height: 26px; border-radius: var(--ct-r-md); background: var(--ct-a-22); transition: background 160ms ease; }
+.sw::after {
+  content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.sw[data-on="1"] { background: var(--accent); }
+.sw[data-on="1"]::after { transform: translateX(18px); }
+
+/* ---------- 我的：me-* / mm-* ---------- */
+.me-head { display: flex; align-items: center; justify-content: space-between; padding: 58px 20px 14px; }
+.me-id h1 { margin: 0; font-size: var(--fs-10); font-weight: 800; letter-spacing: var(--ls-tight); }
+.me-id p { margin: 4px 0 0; font-size: var(--fs-4); color: var(--ct-t2); }
+.me-month { margin: 0 20px 16px; padding: 16px; border-radius: var(--ct-r-lg); background: var(--card); }
+.mm-k { font-size: var(--fs-3); font-weight: 700; letter-spacing: var(--ls-wide); color: var(--ct-t2); }
+.mm-big { margin-top: 6px; font-size: var(--fs-11); font-weight: 800; letter-spacing: var(--ls-tight); line-height: 1; }
+.mm-big small { font-size: var(--fs-4); font-weight: 600; margin: 0 8px 0 2px; color: var(--ct-t2); }
+.mm-bars { display: grid; grid-template-columns: repeat(7, 1fr); align-items: end; gap: 6px; margin-top: 14px; }
+/* 7 根细柱 + 星期；上一版 flex:1 把 7 天画成 7 块整宽灰块，像骨架屏 */
+.mm-bcol { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; height: 52px; }
+.mm-bcol i { display: block; width: 16px; border-radius: var(--ct-r-2xs); background: var(--ct-a-22); }
+.mm-bcol.on i { background: var(--ct-t1); }
+.mm-bcol small { font-size: var(--fs-1); line-height: 1; color: var(--ct-t3); }
+.mm-bcol.today small { color: var(--ct-t2); font-weight: 700; }
+.mm-bars i.on { background: var(--accent); }
+.mm-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+.mm-stats > div { text-align: center; }
+.mm-stats b { display: block; font-size: var(--fs-8); font-weight: 800; }
+.mm-stats span { display: block; margin-top: 2px; font-size: var(--fs-2); color: var(--ct-t2); }
+.me-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; padding: 0 20px 6px; }
+.me-grid button {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 7px;
+  padding: 13px 4px; border: 0; border-radius: var(--ct-r-lg); background: var(--card);
+  color: inherit; font-family: inherit; font-size: var(--fs-3); cursor: pointer;
+}
+.me-qi { width: 26px; height: 26px; display: grid; place-items: center; }
+.me-qi .mp-ic { width: var(--icon-5); height: var(--icon-5); }
+.me-grid b {
+  position: absolute; top: 6px; right: 8px; min-width: 17px; height: 17px; padding: 0 4px;
+  border-radius: var(--ct-r-sm); background: var(--accent); color: var(--accent-ink);
+  font-size: var(--fs-1); font-weight: 800; display: grid; place-items: center;
+}
+.me-sec { margin: 16px 20px 0; border-radius: var(--ct-r-lg); background: var(--card); overflow: hidden; }
+.me-sec h2 { margin: 0; padding: 12px 14px 6px; font-size: var(--fs-3); font-weight: 700; letter-spacing: var(--ls-wide); color: var(--ct-t3); }
+.me-row {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 13px 14px; border: 0; border-top: 1px solid var(--line2); background: none;
+  text-align: left; cursor: pointer; color: inherit; font-family: inherit; font-size: var(--fs-6);
+}
+.me-row:first-of-type { border-top: 0; }
+.me-row .mp-ic { width: var(--icon-4); height: var(--icon-4); flex: none; }
+.me-row span { flex: 1; }
+.me-row small { flex: none; font-size: var(--fs-4); color: var(--ct-t2); }
+.me-row i { flex: none; font-style: normal; color: var(--ct-t3); }
+.me-foot { display: flex; justify-content: space-between; padding: 20px 20px 110px; font-size: var(--fs-3); color: var(--ct-t3); }
+
+/* ---------- 全部功能面板：msheet-* ---------- */
+.msheet { position: absolute; inset: 0; z-index: 70; }
+.msheet-scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.5); }
+.msheet-panel {
+  position: absolute; left: 0; right: 0; bottom: 0; max-height: 82%;
+  display: flex; flex-direction: column;
+  /* 玻璃 + 一层深纱：长列表压在亮封面/亮海报上时，10% 白玻璃不够，\n     底下的封面会透成一块块亮斑，把行文字冲掉 */
+  background: linear-gradient(180deg, rgba(4, 8, 12, 0.5) 0, rgba(4, 8, 12, 0.66) 100%);
+  border-radius: var(--ct-r-lg) var(--ct-r-lg) 0 0; padding-bottom: 22px;
+}
+.msheet-handle { width: 38px; height: 5px; border-radius: 3px; background: var(--ct-a-28); margin: 9px auto 2px; flex: none; }
+.msheet-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 16px 10px 20px; flex: none; }
+.msheet-head h2 { margin: 0; font-size: var(--fs-8); font-weight: 800; }
+.msheet-close { width: 32px; height: 32px; border: 0; border-radius: 50%; background: var(--ct-a-14); color: var(--ct-t1); font-size: var(--fs-5); cursor: pointer; }
+.msheet-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px; scrollbar-width: none; }
+.msheet-body::-webkit-scrollbar { display: none; }
+.msheet-quick { display: flex; gap: 8px; padding-bottom: 12px; }
+.msheet-quick button {
+  flex: 1; height: 38px; border: 0; border-radius: var(--ct-r-pill);
+  background: var(--ct-a-14); color: var(--ct-t1);
+  font-family: inherit; font-size: var(--fs-5); font-weight: 600; cursor: pointer;
+}
+.msheet-group { padding: 10px 0 4px; }
+.msheet-gtitle { padding: 0 4px 6px; font-size: var(--fs-3); font-weight: 700; letter-spacing: var(--ls-wide); color: var(--ct-t3); }
+.msheet-group .nav { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.msheet-group .nav button {
+  display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 13px;
+  border: 0; border-radius: var(--ct-r); background: var(--ct-a-10);
+  color: var(--ct-t1); font-family: inherit; font-size: var(--fs-5); text-align: left; cursor: pointer;
+}
+.nav-ico { width: 19px; height: 19px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.msheet-add {
+  width: 100%; height: 44px; border: 0; border-radius: var(--ct-r);
+  background: var(--ct-a-14); color: var(--ct-t1);
+  font-family: inherit; font-size: var(--fs-6); font-weight: 600; cursor: pointer;
+}
+/* 功能浮层（sheet2）：单列动作表，比「全部功能」那张浅一档 */
+.msheet-acts { z-index: 80; }
+.msheet-acts .msheet-panel { max-height: 72%; }
+.msheet-field { margin: 2px 0 10px; background: var(--ct-a-10); }
+.msheet-actlist { border-radius: var(--ct-r-lg); background: var(--card); overflow: hidden; }
+.msheet-act {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 14px;
+  border: 0; border-top: 1px solid var(--line2); background: none; color: inherit;
+  font-family: inherit; text-align: left; cursor: pointer;
+}
+.msheet-act:first-child { border-top: 0; }
+.msheet-act.on { background: var(--ct-a-06); }
+.msheet-act-name { flex: 1; min-width: 0; font-size: var(--fs-6); }
+.msheet-act-val { flex: none; max-width: 46%; font-size: var(--fs-3); color: var(--ct-t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msheet-hint { margin: 12px 4px 2px; font-size: var(--fs-3); line-height: 1.6; color: var(--ct-t3); }
+
+/* ---------- 底栏（原型三段形态，类名走真机 dock region） ----------
+   真机结构：footer.dock[data-anchor=dock] > .dockpill#dockPill + nav.mobile-bottom#mobileNav
+   原型决策：真机底栏是固定五项，这里保留「圆钮 + 胶囊 + 圆钮 / 展开三段」两种形态，
+   用 data-dock="compact|tabs" 切换（挂点管行为，class 只管长相）。 */
+.dock {
+  position: absolute; z-index: 50; left: 14px; right: 14px; bottom: 22px;
+  display: flex; align-items: center; gap: 10px;
+}
+.dock .mt-ib { width: 50px; height: 50px; flex: none; }
+.dock .mt-ib .mp-ic { width: var(--icon-5); height: var(--icon-5); }
+
+.dockpill {
+  flex: 1; min-width: 0; padding: 7px 9px 9px; border-radius: var(--ct-r-pill); cursor: pointer;
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-3);
+}
+.pillrow { display: flex; align-items: center; gap: 10px; }
+.dockpill .pillcover { width: 44px; height: 44px; border-radius: 50%; flex: none; }
+.pilltext { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ptitle { font-size: var(--fs-5); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pmeta { font-size: var(--fs-3); color: var(--ct-t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.playbtn {
+  flex: none; width: var(--ct-ctl); height: var(--ct-ctl); border-radius: 50%;
+  display: grid; place-items: center; color: var(--ct-t1); cursor: pointer;
+}
+.playbtn .mp-ic { width: var(--icon-4); height: var(--icon-4); fill: currentColor; stroke: none; }
+.pillbar { margin-top: 6px; padding: 0 4px; }
+.pilltrack { height: 3px; border-radius: 2px; background: var(--ct-a-22); overflow: hidden; }
+.pfill { height: 100%; border-radius: 2px; background: var(--ct-t1); }
+
+/* 展开形态：胶囊在上，三段标签在下 */
+.dock[data-dock="tabs"] { flex-direction: column; align-items: stretch; gap: 8px; }
+.mobile-bottom {
+  display: flex; padding: 4px; border-radius: var(--ct-r-lg); background: rgba(0, 0, 0, 0.36);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+}
+.mobile-bottom button {
+  position: relative;
+  flex: 1; height: 50px; border: 0; border-radius: var(--ct-r-md); background: none; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  color: var(--ct-t2); font-family: inherit; font-size: var(--fs-2); font-weight: 600;
+}
+/* 选中块独立成一层：切换标签时动的是这块深色区（FLIP 200ms），图标本体不动 */
+.tab-pill {
+  position: absolute; inset: 0; z-index: 0; border-radius: inherit;
+  background: rgba(0, 0, 0, 0.38); pointer-events: none;
+}
+.mobile-bottom button > svg, .mobile-bottom button > em { position: relative; z-index: 1; }
+.mobile-bottom button em { font-style: normal; }
+/* 真机激活类名是 .active（17-mobile-nav.js syncMoreActive），不是 .on */
+.mobile-bottom button.active { color: var(--accent); }
+.mobile-bottom button svg {
+  width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.nav-badge {
+  position: absolute; margin: -18px 0 0 14px; min-width: 8px; height: 8px;
+  border-radius: 4px; background: var(--accent);
+}
+
+/* ---------- toast ---------- */
+.toast {
+  position: absolute; z-index: 80; left: 50%; bottom: 96px; translate: -50% 0;
+  padding: 9px 16px; border-radius: var(--ct-r-pill); background: rgba(0, 0, 0, 0.78);
+  font-size: var(--fs-4); white-space: nowrap; pointer-events: none;
+}
+
+/* ---------- 小屏（360×640）：对应真机窄屏 ---------- */
+.screen.small .mt-home-head .hdr-title, .screen.small .mt-home-head .mt-home-title { font-size: var(--fs-8); }
+.screen.small .mp-pgrid { gap: 14px 10px; }
+.screen.small .mt-pc-artbox { max-width: 280px; }
+.screen.small .st-tiles { padding-top: 54px; }
+.screen.small .me-head { padding-top: 54px; }
+.screen.small .ms-top { padding-top: 52px; }
+
+/* ---------- 下载管理：真实列表 + 进度条 ---------- */
+.dl-sum { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 20px 12px; padding: 14px; border-radius: var(--ct-r-lg); background: var(--card); }
+.dl-sum b { display: block; font-size: var(--fs-9); font-weight: 800; letter-spacing: var(--ls-tight); line-height: 1.1; }
+.dl-sum span { display: block; margin-top: 3px; font-size: var(--fs-3); color: var(--ct-t2); }
+.dl-sum .mp-btn { flex: none; }
+.dl-bar { display: block; height: 3px; margin-top: 4px; border-radius: 2px; background: var(--ct-a-14); overflow: hidden; }
+.dl-bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+.mp-row .dl-bar { width: 100%; }
+
+/* ---------- 排行榜浮层：22 地区 × 总榜/10 分类 × 前 50 ---------- */
+.msheet-chart .msheet-panel { max-height: 90%; }
+.chart-anchors, .chart-cats { padding: 0 0 8px; }
+.chart-cats { padding-bottom: 10px; }
+.chart-list { border-radius: var(--ct-r-lg); background: var(--card); overflow: hidden; }
+.mp-crow { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line2); }
+.mp-crow:first-child { border-top: 0; }
+.mp-crank { flex: none; width: 22px; text-align: center; font-size: var(--fs-4); font-weight: 800; color: var(--ct-t2); }
+.mp-cmain {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
+  padding: 0; border: 0; background: none; color: inherit; font-family: inherit; text-align: left; cursor: pointer;
+}
+.mp-cart, .mp-cmain .cover { flex: none; width: 40px; height: 40px; border-radius: var(--ct-r-sm); }
+.mp-ctext { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mp-cname { font-size: var(--fs-5); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-chost { font-size: var(--fs-2); color: var(--ct-t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chart-sub { flex: none; height: 30px; padding: 0 12px; font-size: var(--fs-3); }
+.chart-sub.on { background: var(--ct-a-14); color: var(--ct-t1); box-shadow: inset 0 0 0 1px var(--ct-a-22); }
+
+/* ---------- 句子长按卡 ---------- */
+.msheet-line .msheet-panel { max-height: 66%; }
+.line-quote { margin: 2px 0 12px; padding: 14px 16px; border-radius: var(--ct-r-lg); background: var(--card); }
+.lq-en { font-size: var(--fs-6); font-weight: 600; line-height: 1.5; }
+.lq-zh { margin-top: 6px; font-size: var(--fs-4); line-height: 1.6; color: var(--ct-t2); }
+.tl-line[data-li], .mp-txline[data-li] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+
+/* ---------- 年度回顾：12 个月横滑，当前月高亮 ---------- */
+.st-ycard.on { background: var(--accent-container, var(--card2)); box-shadow: inset 0 0 0 1px var(--ct-a-14); }
+.st-ycard.on .st-y-m { color: var(--ct-t1); }
+
+/* ---------- 视频单集（真机 video 页） ---------- */
+.vid-stage { position: relative; margin: 8px 20px 0; border-radius: var(--ct-r-lg); overflow: hidden; aspect-ratio: 16 / 9; background: #000; }
+.vid-art, .vid-stage .cover { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; }
+.vid-stage .cover img { filter: brightness(0.72) saturate(1.05); }
+.vid-play {
+  position: absolute; left: 50%; top: 50%; translate: -50% -50%;
+  width: 58px; height: 58px; border: 0; border-radius: 50%; cursor: pointer;
+  display: grid; place-items: center; color: #101014; background: var(--ct-a-28);
+  box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.7);
+}
+.vid-play .mp-ic { width: var(--icon-5); height: var(--icon-5); fill: currentColor; stroke: none; }
+.vid-badge {
+  position: absolute; left: 12px; top: 12px; display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 9px; border-radius: var(--ct-r-pill); background: rgba(0, 0, 0, 0.56);
+  font-size: var(--fs-2); font-weight: 700;
+}
+.vid-badge .mp-ic { width: var(--icon-1); height: var(--icon-1); }
+.screen .vid-title { margin: 12px 20px 0; font-size: var(--fs-8); font-weight: 800; line-height: 1.3; letter-spacing: var(--ls-tight); }
+.vid-tx { padding: 0 20px; }
+.screen .plug-title { margin: 8px 0 0; font-size: var(--fs-9); font-weight: 800; letter-spacing: var(--ls-tight); }
+.pad-x { padding: 0 20px; margin-bottom: 10px; }
+
+/* ---------- 插件页空壳（真机 renderPluginPage） ---------- */
+.plug-head { margin: 4px 20px 0; padding: 16px; border-radius: var(--ct-r-lg); background: var(--card); }
+.plug-badge { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-2); font-weight: 700; letter-spacing: var(--ls-wide); color: var(--ct-t2); }
+.plug-badge .mp-ic { width: var(--icon-1); height: var(--icon-1); }
+.plug-title { margin: 8px 0 0; font-size: var(--fs-9); font-weight: 800; letter-spacing: var(--ls-tight); }
+.plug-sub { margin: 7px 0 0; font-size: var(--fs-4); line-height: 1.6; color: var(--ct-t2); }
+.plug-cards { display: flex; flex-direction: column; gap: 8px; margin: 12px 20px 0; }
+.plug-card { padding: 14px; border-radius: var(--ct-r-lg); background: var(--card); }
+.plug-w { font-size: var(--fs-8); font-weight: 800; letter-spacing: var(--ls-tight); }
+.plug-m { margin-top: 3px; font-size: var(--fs-4); color: var(--ct-t2); }
+.plug-f { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 11px; }
+.plug-f .num { font-size: var(--fs-2); color: var(--ct-t3); font-variant-numeric: tabular-nums; }
+.plug-f .mp-btn { height: 30px; padding: 0 14px; font-size: var(--fs-3); }
+
+/* ---------- 47. 按下反馈：所有可点元素统一 --------
+   规则只写 scale / filter 与背景遮罩，不碰布局属性（width/padding/margin），
+   所以按下时不会引起重排，也不会把 FLIP 的 transform 顶掉（scale 是独立属性）。
+   程序化 .click() 不会产生反馈，真实手指/鼠标才有——门禁的 press 断言走 pointerdown。 */
+:root { --press-scale: 0.96; --press-scale-lg: 0.985; }
+
+button, [role="button"], a[href], summary,
+[data-route]:not(.screen), [data-act], [data-sheet2], [data-sheet-act], [data-sheet2-close],
+[data-open-podcast], [data-open-episode], [data-play-episode], [data-pod-play],
+[data-read-episode], [data-queue-episode], [data-remove-queue], [data-fav-episode],
+[data-sub-toggle], [data-pod-filter], [data-libchip], [data-libview], [data-discchip],
+[data-radio-row], [data-radio-hero], [data-radio-play], [data-radio-fav],
+[data-mtchap], [data-mtpc-close], [data-mtpc-toggle], [data-mtpc-prev], [data-mtpc-next],
+[data-mtpc-back], [data-mtpc-forward], [data-mtpc-action], [data-mtpc-more],
+[data-pcs], [data-pcs-close], [data-rd-collapse], [data-rd-tab], [data-rd-seek],
+[data-resume], [data-setpane], [data-setrow], [data-settings-anchor], [data-stday],
+[data-ms-tab], [data-ms-run], [data-ms-del], [data-ms-back], [data-ms-cancel],
+[data-inbox-played], [data-inbox-remove], [data-mobile-more], [data-msheet-close],
+[data-quick], [data-mt-onboard], [data-mtadd], [data-offline-episode], [data-copy-link],
+[data-rd-find], [data-rd-type], [data-rd-more], [data-chart-open], [data-chart-close],
+[data-chart-region], [data-chart-tab], [data-chart-sub], [data-line-close], [data-line-act],
+[data-dl-add], [data-dl-clear], [data-dl-remove], [data-local-batch], [data-local-del],
+[data-tog], [data-action], [data-wall],
+.mp-pcell, .mp-rrow, .mp-crow, .mp-ncard, .mt-pcs-row, .mp-qrow {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+button:active, [role="button"]:active, a[href]:active, summary:active,
+[data-route]:active:not(.screen), [data-act]:active, [data-sheet2]:active, [data-sheet-act]:active,
+[data-open-podcast]:active, [data-open-episode]:active, [data-play-episode]:active,
+[data-pod-play]:active, [data-mtpc-toggle]:active, [data-mtpc-close]:active,
+[data-mtpc-action]:active, [data-rd-tab]:active, [data-setrow]:active,
+[data-setpane]:active, [data-tog]:active, [data-wall]:active,
+.mp-pcell:active, .mp-rrow:active, .mp-crow:active, .mt-pcs-row:active {
+  scale: var(--press-scale);
+  filter: brightness(1.14);
+}
+
+/* JS 兜底：WebView 里 :active 有时要等 300ms 或干脆不来，pointerdown 直接打这个类 */
+.is-press { scale: var(--press-scale); filter: brightness(1.14); }
+.is-press.mp-epcard, .is-press.mp-pcell, .is-press.mp-pcard { scale: var(--press-scale-lg); }
+
+/* 大卡片按整块缩放会和内部按钮叠成 0.92，给卡片一层提亮就够 */
+.mp-epcard:active, .mp-pcard:active, .mp-hero:active, .mp-ncard:active, .mp-crow:active {
+  scale: var(--press-scale-lg);
+  filter: brightness(1.08);
+}
+
+/* 选中态元素按下再亮一档，避免「点了没反应」的观感 */
+.mp-chip.on:active, .mp-chip.on.is-press, .ms-chip.on:active, .ms-chip.on.is-press {
+  filter: brightness(1.22);
+}
+
+
+
+
+
+/* ---------- 48. 可见焦点 + 减少动效 ----------
+   触摸端不显示焦点环（:focus-visible 只在键盘/无障碍导航时命中），
+   键盘/外接键盘/读屏用户必须看得见当前焦点落在哪颗键上。 */
+button:focus-visible, [role="button"]:focus-visible, a[href]:focus-visible, summary:focus-visible,
+[data-route]:focus-visible, [data-act]:focus-visible, [data-sheet2]:focus-visible,
+[data-open-podcast]:focus-visible, [data-open-episode]:focus-visible, [data-setrow]:focus-visible,
+[data-setpane]:focus-visible, [data-libchip]:focus-visible, [data-discchip]:focus-visible,
+[data-radio-row]:focus-visible, [data-mtpc-action]:focus-visible, [data-quick]:focus-visible,
+[data-dl-remove]:focus-visible, [data-local-del]:focus-visible, [data-mtchap]:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="cover-tint"] *,
+  html[data-theme="cover-tint"] *::before,
+  html[data-theme="cover-tint"] *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  /* 减少动效时按压只提亮，不做位移（避免前庭敏感用户看到整屏缩放） */
+  .is-press, .is-press.mp-epcard, .is-press.mp-pcell, .is-press.mp-pcard { scale: none; }
+  /* 但菜单「出现」必须看得出来：位移取消，保留 120ms 淡入（淡入不属于前庭敏感的位移类动效）。
+     没有这条时，系统关了动画的用户看到的是「啪一下就在那了」——这正是用户两次说
+     「二级菜单还是没有出现动画」的场景之一。 */
+  .dockmenu, html[data-theme="cover-tint"] .dockmenu { animation: dmFade 120ms linear both !important; }
+  html[data-theme="cover-tint"] .dm-row { animation: none !important; }
+}
+@keyframes dmFade { from { opacity: 0; } }
+
+
+
+
+
+
+
+
+/* ---------- 底栏长按二级菜单 ----------
+   贴着底栏上沿的一张卡，不占整屏：按被按住的那颗对齐（左钮靠左、搜索靠右、胶囊居中）。
+   53% → 66% 深纱 + 玻璃模糊，保证压在任何封面上都能读。 */
+.dockmenu {
+  position: absolute; z-index: 60; bottom: calc(100% + 12px); min-width: 218px;
+  padding: 6px; border-radius: var(--ct-r-lg);
+  background: linear-gradient(180deg, rgba(4, 8, 12, 0.52) 0, rgba(4, 8, 12, 0.66) 100%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: var(--ct-bevel), var(--ct-elev-3);
+  animation: dmIn 260ms cubic-bezier(.16, 1, .3, 1) both;
+}
+.dockmenu[data-menu="library"] { left: 0; transform-origin: 28px 100%; }
+.dockmenu[data-menu="search"] { right: 0; transform-origin: calc(100% - 28px) 100%; }
+.dockmenu[data-menu="pill"] { left: 50%; translate: -50% 0; transform-origin: 50% 100%; }
+.dockmenu[data-menu="radio"] { left: 50%; translate: -50% 0; transform-origin: 50% 100%; }
+/* 面板从底栏上沿抬起来，行再依次落位（总时长仍在 200ms 量级，避免「点了要等一下」） */
+@keyframes dmIn { from { opacity: 0; transform: translateY(26px) scale(.9); } }
+@keyframes dmRow { from { opacity: 0; transform: translateY(8px); } }
+.dm-rows { display: flex; flex-direction: column; }
+.dm-row { animation: dmRow 240ms cubic-bezier(.16, 1, .3, 1) both; }
+.dm-row:nth-child(2) { animation-delay: 22ms; }
+.dm-row:nth-child(3) { animation-delay: 44ms; }
+.dm-row:nth-child(4) { animation-delay: 66ms; }
+.dm-row:nth-child(5) { animation-delay: 88ms; }
+.dm-row:nth-child(6) { animation-delay: 110ms; }
+.dm-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 2px 10px; }
+.dm-head span { font-size: var(--fs-3); font-weight: 700; letter-spacing: var(--ls-wide); color: var(--ct-t3); }
+.dm-close {
+  width: 32px; height: 32px; border: 0; border-radius: 50%; background: var(--ct-a-10);
+  color: var(--ct-t2); font-size: var(--fs-4); line-height: 1; cursor: pointer;
+}
+.dm-rows { display: flex; flex-direction: column; }
+.dm-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px;
+  padding: 0 10px; border: 0; border-radius: var(--ct-r-sm); background: none;
+  color: var(--ct-t1); font-family: inherit; font-size: var(--fs-5); text-align: left; cursor: pointer;
+}
+.dm-row .mp-ic { width: var(--icon-3); height: var(--icon-3); color: var(--ct-t2); flex: none; }
+.dm-row .dm-name { flex: 1; min-width: 0; white-space: nowrap; }
+.dm-row .dm-val { font-size: var(--fs-3); color: var(--ct-t3); }
+.dm-row:hover { background: var(--ct-a-06); }
+
